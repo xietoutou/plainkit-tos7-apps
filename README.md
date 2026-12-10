@@ -14,6 +14,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [ZenNotes](apps/plainkit-zennotes) | [ZenNotes/zennotes](https://github.com/ZenNotes/zennotes) | MIT | 17878 |
 | [PicoClaw](apps/plainkit-picoclaw) | [sipeed/picoclaw](https://github.com/sipeed/picoclaw) | MIT | 18800 |
 | [Sportarr](apps/plainkit-sportarr) | [Sportarr/Sportarr](https://github.com/Sportarr/Sportarr) | GPL-3.0 | 11867 |
+| [Tududi](apps/plainkit-tududi) | [chrisvel/tududi](https://github.com/chrisvel/tududi) | MIT | 13002 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

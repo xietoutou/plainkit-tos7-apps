@@ -1,0 +1,94 @@
+version: "3.8"
+
+services:
+  plainkit-tududi-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-tududi-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tududi/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-tududi/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password session_secret; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        umask 022
+        [ -s /login/admin-password.txt ] || head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/admin-password.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/session_secret && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-tududi-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-tududi-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-tududi-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tududi/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-tududi/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=tududi
+      - POSTGRES_USER=tududi
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tududi -d tududi"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-tududi:
+    image: chrisvel/tududi:2.1.7
+    container_name: plainkit-tududi
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-tududi-db:
+        condition: service_healthy
+    ports:
+      - "13002:3002"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tududi/uploads:/app/uploads
+      - /Volume1/DockerAppData/plainkit-tududi/backups:/app/backups
+      - /Volume1/DockerAppData/plainkit-tududi/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-tududi/login:/login:ro
+    environment:
+      - TZ=UTC
+      - TUDUDI_USER_EMAIL=admin@tududi.local
+    entrypoint:
+      - sh
+      - -c
+      - |
+        export DATABASE_URL="postgres://tududi:$$(cat /secrets/db_password)@plainkit-tududi-db:5432/tududi"
+        export TUDUDI_SESSION_SECRET="$$(cat /secrets/session_secret)"
+        export TUDUDI_USER_PASSWORD="$$(cat /login/admin-password.txt)"
+        exec dumb-init -- /app/backend/cmd/start.sh
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3002/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+x-app-meta:
+  web:
+    port: 13002
+    protocol: http

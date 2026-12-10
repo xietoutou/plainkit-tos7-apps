@@ -1,0 +1,129 @@
+{
+  "id": "plainkit-tududi",
+  "app_version": "2.1.7",
+  "pkg_rev": "",
+  "image": "chrisvel/tududi:2.1.7",
+  "images": ["chrisvel/tududi:2.1.7", "postgres:16.16-alpine3.25", "alpine:3.25.0"],
+  "port": 13002,
+  "help": "https://docs.tududi.com",
+  "official": "https://tududi.com",
+  "upstream_repo": "https://github.com/chrisvel/tududi",
+  "upstream_license": "MIT",
+  "category": ["Utilities", "Web_Services"],
+  "name": "Tududi",
+  "auth": "Chris Veleris and tududi contributors (packaged by PlainKit)",
+  "icon_note": "The icon is the upstream tududi logo (public/icon-logo.png), traced into a plain vector SVG because upstream ships it only as PNG.",
+  "data_paths": [
+    "login -> /login (admin-password.txt: the first admin password, created on first start)",
+    "secrets -> /secrets (random database password and session secret, created on first start, owner-only)",
+    "db -> /var/lib/postgresql/data (PostgreSQL database with all tasks, projects and notes)",
+    "uploads -> /app/uploads (attachments and profile pictures)",
+    "backups -> /app/backups (backups made from the tududi settings)"
+  ],
+  "lang": {
+    "en-us": {
+      "descript": "Tududi is a self-hosted task and project manager. Capture ideas in the inbox, then organise them into areas, projects, tasks and notes, plan your day in the Today view, track goals and habits, and use smart recurring tasks. It also offers tags, a roadmap, CalDAV sync, Telegram capture, sharing with family or team members, and a clean web interface in many languages.",
+      "important": "Sign in with the email admin@tududi.local and the password stored in DockerAppData/plainkit-tududi/login/admin-password.txt (open it with the File Manager). The account and its random password are created on first start; change the password afterwards under Profile > Security. A changed password is kept: the file is only used to create the account. Tasks and projects are stored in the PostgreSQL database in DockerAppData/plainkit-tududi/db."
+    },
+    "zh-cn": {
+      "descript": "Tududi 是一款可自托管的任务和项目管理工具。先把想法记进收件箱，再整理到领域、项目、任务和笔记中；在「今天」视图规划一天，跟踪目标和习惯，并支持智能重复任务。还提供标签、路线图、CalDAV 同步、Telegram 收集、与家人或团队成员共享，以及多语言的简洁网页界面。",
+      "important": "请用邮箱 admin@tududi.local 登录，密码保存在 DockerAppData/plainkit-tududi/login/admin-password.txt（用文件管理器打开）。该账号和随机密码在首次启动时自动创建，登录后请在 Profile > Security 中修改密码。修改后的密码会一直保留，该文件只用于创建账号。任务和项目保存在 DockerAppData/plainkit-tududi/db 的 PostgreSQL 数据库中。"
+    },
+    "zh-hk": {
+      "descript": "Tududi 是一款可自行託管的任務和專案管理工具。先把想法記進收件匣，再整理到領域、專案、任務和筆記中；在「今天」檢視規劃一天，追蹤目標和習慣，並支援智慧重複任務。另有標籤、路線圖、CalDAV 同步、Telegram 收集、與家人或團隊成員共享，以及多語言的簡潔網頁介面。",
+      "important": "請以電郵 admin@tududi.local 登入，密碼儲存在 DockerAppData/plainkit-tududi/login/admin-password.txt（用檔案管理員開啟）。此帳號和隨機密碼於首次啟動時自動建立，登入後請在 Profile > Security 中更改密碼。更改後的密碼會一直保留，該檔案只用於建立帳號。任務和專案儲存在 DockerAppData/plainkit-tududi/db 的 PostgreSQL 資料庫中。"
+    },
+    "ko-kr": {
+      "descript": "Tududi는 직접 호스팅하는 작업 및 프로젝트 관리 도구입니다. 아이디어를 받은편지함에 적어 두고 영역, 프로젝트, 작업, 노트로 정리하며, 오늘 보기에서 하루를 계획하고 목표와 습관을 추적하고 스마트 반복 작업을 사용할 수 있습니다. 태그, 로드맵, CalDAV 동기화, Telegram 수집, 가족이나 팀원과의 공유, 여러 언어의 깔끔한 웹 인터페이스도 제공합니다.",
+      "important": "이메일 admin@tududi.local과 DockerAppData/plainkit-tududi/login/admin-password.txt에 저장된 비밀번호로 로그인하세요(파일 관리자로 열기). 이 계정과 무작위 비밀번호는 처음 시작할 때 만들어지므로, 로그인 후 Profile > Security에서 비밀번호를 변경하세요. 변경한 비밀번호는 유지되며, 이 파일은 계정을 만들 때만 사용됩니다. 작업과 프로젝트는 DockerAppData/plainkit-tududi/db의 PostgreSQL 데이터베이스에 저장됩니다."
+    },
+    "ja-jp": {
+      "descript": "Tududi はセルフホスト型のタスク・プロジェクト管理ツールです。アイデアを受信箱に書き留め、エリア、プロジェクト、タスク、ノートに整理し、「今日」ビューで一日の計画を立て、目標や習慣を記録し、スマートな繰り返しタスクを使えます。タグ、ロードマップ、CalDAV 同期、Telegram からの取り込み、家族やチームとの共有、多言語のシンプルな Web 画面も備えています。",
+      "important": "メールアドレス admin@tududi.local と、DockerAppData/plainkit-tududi/login/admin-password.txt に保存されたパスワードでログインしてください（ファイルマネージャーで開けます）。このアカウントとランダムなパスワードは初回起動時に作成されます。ログイン後は Profile > Security でパスワードを変更してください。変更したパスワードは保持され、このファイルはアカウント作成時にのみ使われます。タスクとプロジェクトは DockerAppData/plainkit-tududi/db の PostgreSQL データベースに保存されます。"
+    },
+    "de-de": {
+      "descript": "Tududi ist eine selbst gehostete Aufgaben- und Projektverwaltung. Erfassen Sie Ideen im Eingang und ordnen Sie sie in Bereiche, Projekte, Aufgaben und Notizen, planen Sie Ihren Tag in der Ansicht Heute, verfolgen Sie Ziele und Gewohnheiten und nutzen Sie intelligente wiederkehrende Aufgaben. Dazu kommen Tags, eine Roadmap, CalDAV-Sync, Erfassung per Telegram, Teilen mit Familie oder Team und eine übersichtliche Weboberfläche in vielen Sprachen.",
+      "important": "Melden Sie sich mit der E-Mail admin@tududi.local und dem Passwort aus DockerAppData/plainkit-tududi/login/admin-password.txt an (mit dem Dateimanager öffnen). Konto und Zufallspasswort werden beim ersten Start angelegt; ändern Sie das Passwort danach unter Profile > Security. Ein geändertes Passwort bleibt erhalten, die Datei dient nur zum Anlegen des Kontos. Aufgaben und Projekte liegen in der PostgreSQL-Datenbank in DockerAppData/plainkit-tududi/db."
+    },
+    "fr-fr": {
+      "descript": "Tududi est un gestionnaire de tâches et de projets auto-hébergé. Notez vos idées dans la boîte de réception, puis organisez-les en domaines, projets, tâches et notes, planifiez votre journée dans la vue Aujourd'hui, suivez objectifs et habitudes et utilisez des tâches récurrentes intelligentes. Il propose aussi des étiquettes, une feuille de route, la synchronisation CalDAV, la capture via Telegram, le partage avec la famille ou l'équipe et une interface web claire en plusieurs langues.",
+      "important": "Connectez-vous avec l'e-mail admin@tududi.local et le mot de passe enregistré dans DockerAppData/plainkit-tududi/login/admin-password.txt (ouvrez-le avec le gestionnaire de fichiers). Le compte et son mot de passe aléatoire sont créés au premier démarrage ; changez ensuite le mot de passe dans Profile > Security. Un mot de passe modifié est conservé : le fichier sert uniquement à créer le compte. Les tâches et projets sont stockés dans la base PostgreSQL de DockerAppData/plainkit-tududi/db."
+    },
+    "it-it": {
+      "descript": "Tududi è un gestore di attività e progetti self-hosted. Annota le idee nella posta in arrivo e organizzale in aree, progetti, attività e note, pianifica la giornata nella vista Oggi, segui obiettivi e abitudini e usa attività ricorrenti intelligenti. Offre anche tag, una roadmap, sincronizzazione CalDAV, acquisizione da Telegram, condivisione con famiglia o team e un'interfaccia web pulita in molte lingue.",
+      "important": "Accedi con l'e-mail admin@tududi.local e la password salvata in DockerAppData/plainkit-tududi/login/admin-password.txt (aprila con il File Manager). L'account e la password casuale vengono creati al primo avvio; poi cambia la password in Profile > Security. Una password modificata viene mantenuta: il file serve solo a creare l'account. Attività e progetti sono salvati nel database PostgreSQL in DockerAppData/plainkit-tududi/db."
+    },
+    "es-es": {
+      "descript": "Tududi es un gestor de tareas y proyectos autoalojado. Anota ideas en la bandeja de entrada y organízalas en áreas, proyectos, tareas y notas, planifica el día en la vista Hoy, sigue objetivos y hábitos y usa tareas recurrentes inteligentes. También ofrece etiquetas, una hoja de ruta, sincronización CalDAV, captura desde Telegram, compartir con familia o equipo y una interfaz web limpia en muchos idiomas.",
+      "important": "Inicia sesión con el correo admin@tududi.local y la contraseña guardada en DockerAppData/plainkit-tududi/login/admin-password.txt (ábrela con el Administrador de archivos). La cuenta y su contraseña aleatoria se crean en el primer arranque; después cambia la contraseña en Profile > Security. Una contraseña cambiada se conserva: el archivo solo se usa para crear la cuenta. Las tareas y proyectos se guardan en la base de datos PostgreSQL de DockerAppData/plainkit-tududi/db."
+    },
+    "hu-hu": {
+      "descript": "A Tududi saját szerveren futtatható feladat- és projektkezelő. Jegyezze fel ötleteit a bejövő listába, majd rendezze őket területekbe, projektekbe, feladatokba és jegyzetekbe, tervezze meg a napot a Ma nézetben, kövesse céljait és szokásait, és használjon intelligens ismétlődő feladatokat. Címkék, ütemterv, CalDAV-szinkron, Telegram-rögzítés, megosztás családtagokkal vagy csapattal és letisztult, többnyelvű webes felület is van benne.",
+      "important": "Jelentkezzen be az admin@tududi.local e-mail-címmel és a DockerAppData/plainkit-tududi/login/admin-password.txt fájlban tárolt jelszóval (nyissa meg a Fájlkezelővel). A fiók és a véletlen jelszó az első indításkor jön létre; ezután változtassa meg a jelszót a Profile > Security alatt. A megváltoztatott jelszó megmarad, a fájl csak a fiók létrehozására szolgál. A feladatok és projektek a DockerAppData/plainkit-tududi/db PostgreSQL-adatbázisában vannak."
+    },
+    "pl-pl": {
+      "descript": "Tududi to samodzielnie hostowany menedżer zadań i projektów. Zapisuj pomysły w skrzynce odbiorczej, porządkuj je w obszary, projekty, zadania i notatki, planuj dzień w widoku Dziś, śledź cele i nawyki oraz korzystaj z inteligentnych zadań cyklicznych. Oferuje też tagi, plan działań, synchronizację CalDAV, dodawanie przez Telegram, udostępnianie rodzinie lub zespołowi i przejrzysty interfejs WWW w wielu językach.",
+      "important": "Zaloguj się adresem e-mail admin@tududi.local i hasłem zapisanym w DockerAppData/plainkit-tududi/login/admin-password.txt (otwórz go w Menedżerze plików). Konto i losowe hasło są tworzone przy pierwszym uruchomieniu; następnie zmień hasło w Profile > Security. Zmienione hasło zostaje zachowane, plik służy tylko do utworzenia konta. Zadania i projekty są przechowywane w bazie PostgreSQL w DockerAppData/plainkit-tududi/db."
+    },
+    "tr-tr": {
+      "descript": "Tududi, kendi sunucunuzda çalışan bir görev ve proje yöneticisidir. Fikirleri gelen kutusuna not alın, ardından alanlara, projelere, görevlere ve notlara düzenleyin; Bugün görünümünde gününüzü planlayın, hedefleri ve alışkanlıkları izleyin ve akıllı yinelenen görevleri kullanın. Etiketler, yol haritası, CalDAV eşitleme, Telegram ile ekleme, aile veya ekip üyeleriyle paylaşım ve birçok dilde sade bir web arayüzü de sunar.",
+      "important": "admin@tududi.local e-posta adresi ve DockerAppData/plainkit-tududi/login/admin-password.txt dosyasındaki parolayla oturum açın (Dosya Yöneticisi ile açın). Hesap ve rastgele parolası ilk başlatmada oluşturulur; ardından parolayı Profile > Security altından değiştirin. Değiştirilen parola korunur, dosya yalnızca hesabı oluşturmak için kullanılır. Görevler ve projeler DockerAppData/plainkit-tududi/db içindeki PostgreSQL veritabanında saklanır."
+    },
+    "ru-ru": {
+      "descript": "Tududi — самостоятельно размещаемый менеджер задач и проектов. Записывайте идеи во входящие, затем распределяйте их по областям, проектам, задачам и заметкам, планируйте день в представлении «Сегодня», отслеживайте цели и привычки и используйте умные повторяющиеся задачи. Также есть метки, дорожная карта, синхронизация CalDAV, добавление через Telegram, совместный доступ для семьи или команды и аккуратный веб-интерфейс на многих языках.",
+      "important": "Войдите с адресом admin@tududi.local и паролем из файла DockerAppData/plainkit-tududi/login/admin-password.txt (откройте его в Диспетчере файлов). Учётная запись и случайный пароль создаются при первом запуске; затем смените пароль в Profile > Security. Изменённый пароль сохраняется, файл используется только для создания учётной записи. Задачи и проекты хранятся в базе PostgreSQL в DockerAppData/plainkit-tududi/db."
+    },
+    "pt-pt": {
+      "descript": "O Tududi é um gestor de tarefas e projetos auto-alojado. Registe ideias na caixa de entrada e organize-as em áreas, projetos, tarefas e notas, planeie o dia na vista Hoje, acompanhe objetivos e hábitos e use tarefas recorrentes inteligentes. Inclui também etiquetas, um roteiro, sincronização CalDAV, captura pelo Telegram, partilha com a família ou a equipa e uma interface web simples em vários idiomas.",
+      "important": "Inicie sessão com o e-mail admin@tududi.local e a palavra-passe guardada em DockerAppData/plainkit-tududi/login/admin-password.txt (abra-o com o Gestor de Ficheiros). A conta e a palavra-passe aleatória são criadas no primeiro arranque; depois altere a palavra-passe em Profile > Security. Uma palavra-passe alterada é mantida: o ficheiro só serve para criar a conta. As tarefas e os projetos ficam na base de dados PostgreSQL em DockerAppData/plainkit-tududi/db."
+    },
+    "cs-cz": {
+      "descript": "Tududi je správce úkolů a projektů, který si provozujete sami. Zapisujte nápady do doručené pošty a pak je třiďte do oblastí, projektů, úkolů a poznámek, plánujte den v zobrazení Dnes, sledujte cíle a návyky a používejte chytré opakované úkoly. Nabízí také štítky, plán, synchronizaci CalDAV, zachytávání přes Telegram, sdílení s rodinou nebo týmem a přehledné webové rozhraní v mnoha jazycích.",
+      "important": "Přihlaste se e-mailem admin@tududi.local a heslem uloženým v DockerAppData/plainkit-tududi/login/admin-password.txt (otevřete jej Správcem souborů). Účet a náhodné heslo se vytvoří při prvním spuštění; poté heslo změňte v Profile > Security. Změněné heslo zůstane zachováno, soubor slouží jen k vytvoření účtu. Úkoly a projekty jsou uloženy v databázi PostgreSQL v DockerAppData/plainkit-tududi/db."
+    },
+    "da-dk": {
+      "descript": "Tududi er en selvhostet opgave- og projektstyring. Skriv idéer ned i indbakken, og organiser dem i områder, projekter, opgaver og noter, planlæg dagen i visningen I dag, følg mål og vaner, og brug smarte gentagne opgaver. Der er også tags, en køreplan, CalDAV-synkronisering, indsamling via Telegram, deling med familie eller team og en overskuelig webbrugerflade på mange sprog.",
+      "important": "Log ind med e-mailen admin@tududi.local og adgangskoden i DockerAppData/plainkit-tududi/login/admin-password.txt (åbn den med Filhåndtering). Kontoen og den tilfældige adgangskode oprettes ved første start; skift derefter adgangskoden under Profile > Security. En ændret adgangskode bevares, filen bruges kun til at oprette kontoen. Opgaver og projekter gemmes i PostgreSQL-databasen i DockerAppData/plainkit-tududi/db."
+    },
+    "nl-nl": {
+      "descript": "Tududi is een zelf gehoste taak- en projectbeheerder. Noteer ideeën in het postvak en orden ze in gebieden, projecten, taken en notities, plan je dag in de weergave Vandaag, volg doelen en gewoonten en gebruik slimme terugkerende taken. Het biedt ook labels, een roadmap, CalDAV-synchronisatie, vastleggen via Telegram, delen met familie of team en een overzichtelijke webinterface in veel talen.",
+      "important": "Log in met het e-mailadres admin@tududi.local en het wachtwoord in DockerAppData/plainkit-tududi/login/admin-password.txt (open het met Bestandsbeheer). Het account en het willekeurige wachtwoord worden bij de eerste start aangemaakt; wijzig daarna het wachtwoord onder Profile > Security. Een gewijzigd wachtwoord blijft behouden, het bestand dient alleen om het account aan te maken. Taken en projecten staan in de PostgreSQL-database in DockerAppData/plainkit-tududi/db."
+    },
+    "nb-no": {
+      "descript": "Tududi er et selvdriftet verktøy for oppgaver og prosjekter. Skriv ned ideer i innboksen, og organiser dem i områder, prosjekter, oppgaver og notater, planlegg dagen i visningen I dag, følg mål og vaner, og bruk smarte gjentakende oppgaver. Det har også tagger, et veikart, CalDAV-synkronisering, innsamling via Telegram, deling med familie eller team og et ryddig nettgrensesnitt på mange språk.",
+      "important": "Logg inn med e-postadressen admin@tududi.local og passordet i DockerAppData/plainkit-tududi/login/admin-password.txt (åpne den med Filbehandler). Kontoen og det tilfeldige passordet opprettes ved første oppstart; bytt deretter passordet under Profile > Security. Et endret passord beholdes, filen brukes bare til å opprette kontoen. Oppgaver og prosjekter lagres i PostgreSQL-databasen i DockerAppData/plainkit-tududi/db."
+    },
+    "sv-se": {
+      "descript": "Tududi är en självhostad uppgifts- och projekthanterare. Skriv ner idéer i inkorgen och ordna dem i områden, projekt, uppgifter och anteckningar, planera dagen i vyn Idag, följ mål och vanor och använd smarta återkommande uppgifter. Det finns även taggar, en färdplan, CalDAV-synk, insamling via Telegram, delning med familj eller team och ett tydligt webbgränssnitt på många språk.",
+      "important": "Logga in med e-postadressen admin@tududi.local och lösenordet i DockerAppData/plainkit-tududi/login/admin-password.txt (öppna den med Filhanteraren). Kontot och det slumpmässiga lösenordet skapas vid första starten; byt sedan lösenord under Profile > Security. Ett ändrat lösenord behålls, filen används bara för att skapa kontot. Uppgifter och projekt lagras i PostgreSQL-databasen i DockerAppData/plainkit-tududi/db."
+    },
+    "el-gr": {
+      "descript": "Το Tududi είναι ένα αυτο-φιλοξενούμενο εργαλείο διαχείρισης εργασιών και έργων. Καταγράψτε ιδέες στα εισερχόμενα και οργανώστε τες σε περιοχές, έργα, εργασίες και σημειώσεις, σχεδιάστε τη μέρα σας στην προβολή Σήμερα, παρακολουθήστε στόχους και συνήθειες και χρησιμοποιήστε έξυπνες επαναλαμβανόμενες εργασίες. Προσφέρει επίσης ετικέτες, οδικό χάρτη, συγχρονισμό CalDAV, καταγραφή μέσω Telegram, κοινή χρήση με οικογένεια ή ομάδα και καθαρό web περιβάλλον σε πολλές γλώσσες.",
+      "important": "Συνδεθείτε με το email admin@tududi.local και τον κωδικό που είναι αποθηκευμένος στο DockerAppData/plainkit-tududi/login/admin-password.txt (ανοίξτε το με τη Διαχείριση αρχείων). Ο λογαριασμός και ο τυχαίος κωδικός δημιουργούνται στην πρώτη εκκίνηση· στη συνέχεια αλλάξτε τον κωδικό στο Profile > Security. Ο αλλαγμένος κωδικός διατηρείται, το αρχείο χρησιμοποιείται μόνο για τη δημιουργία του λογαριασμού. Οι εργασίες και τα έργα αποθηκεύονται στη βάση PostgreSQL στο DockerAppData/plainkit-tududi/db."
+    },
+    "ro-ro": {
+      "descript": "Tududi este un manager de sarcini și proiecte găzduit de dumneavoastră. Notați ideile în căsuța de intrare, apoi organizați-le în zone, proiecte, sarcini și note, planificați ziua în vizualizarea Astăzi, urmăriți obiective și obiceiuri și folosiți sarcini recurente inteligente. Oferă și etichete, o foaie de parcurs, sincronizare CalDAV, captare prin Telegram, partajare cu familia sau echipa și o interfață web curată în multe limbi.",
+      "important": "Conectați-vă cu adresa de e-mail admin@tududi.local și parola salvată în DockerAppData/plainkit-tududi/login/admin-password.txt (deschideți-o cu Managerul de fișiere). Contul și parola aleatorie sunt create la prima pornire; apoi schimbați parola din Profile > Security. O parolă schimbată se păstrează, fișierul servește doar la crearea contului. Sarcinile și proiectele sunt stocate în baza de date PostgreSQL din DockerAppData/plainkit-tududi/db."
+    },
+    "th-th": {
+      "descript": "Tududi คือโปรแกรมจัดการงานและโปรเจกต์ที่โฮสต์เองได้ จดไอเดียไว้ในกล่องขาเข้า แล้วจัดเป็นหมวด โปรเจกต์ งาน และโน้ต วางแผนวันในมุมมองวันนี้ ติดตามเป้าหมายและนิสัย และใช้งานที่เกิดซ้ำแบบอัจฉริยะ มีแท็ก โรดแมป การซิงก์ CalDAV การบันทึกผ่าน Telegram การแชร์กับครอบครัวหรือทีม และหน้าเว็บที่เรียบง่ายหลายภาษา",
+      "important": "เข้าสู่ระบบด้วยอีเมล admin@tududi.local และรหัสผ่านที่เก็บไว้ใน DockerAppData/plainkit-tududi/login/admin-password.txt (เปิดด้วยตัวจัดการไฟล์) บัญชีและรหัสผ่านแบบสุ่มจะถูกสร้างเมื่อเริ่มครั้งแรก หลังเข้าสู่ระบบให้เปลี่ยนรหัสผ่านที่ Profile > Security รหัสผ่านที่เปลี่ยนแล้วจะคงอยู่ ไฟล์นี้ใช้สำหรับสร้างบัญชีเท่านั้น งานและโปรเจกต์จัดเก็บในฐานข้อมูล PostgreSQL ที่ DockerAppData/plainkit-tududi/db"
+    },
+    "vi-vn": {
+      "descript": "Tududi là công cụ quản lý công việc và dự án tự lưu trữ. Ghi ý tưởng vào hộp thư đến rồi sắp xếp thành lĩnh vực, dự án, công việc và ghi chú, lên kế hoạch trong ngày ở chế độ Hôm nay, theo dõi mục tiêu và thói quen, và dùng công việc lặp lại thông minh. Ngoài ra còn có thẻ, lộ trình, đồng bộ CalDAV, ghi nhanh qua Telegram, chia sẻ với gia đình hoặc nhóm và giao diện web gọn gàng nhiều ngôn ngữ.",
+      "important": "Đăng nhập bằng email admin@tududi.local và mật khẩu lưu trong DockerAppData/plainkit-tududi/login/admin-password.txt (mở bằng Trình quản lý tệp). Tài khoản và mật khẩu ngẫu nhiên được tạo khi khởi động lần đầu; sau đó hãy đổi mật khẩu trong Profile > Security. Mật khẩu đã đổi sẽ được giữ nguyên, tệp chỉ dùng để tạo tài khoản. Công việc và dự án được lưu trong cơ sở dữ liệu PostgreSQL tại DockerAppData/plainkit-tududi/db."
+    },
+    "id-id": {
+      "descript": "Tududi adalah pengelola tugas dan proyek yang di-hosting sendiri. Catat ide di kotak masuk lalu atur ke dalam area, proyek, tugas, dan catatan, rencanakan hari Anda di tampilan Hari Ini, pantau tujuan dan kebiasaan, serta gunakan tugas berulang yang cerdas. Tersedia juga tag, peta jalan, sinkronisasi CalDAV, pencatatan lewat Telegram, berbagi dengan keluarga atau tim, dan antarmuka web yang rapi dalam banyak bahasa.",
+      "important": "Masuk dengan email admin@tududi.local dan kata sandi yang tersimpan di DockerAppData/plainkit-tududi/login/admin-password.txt (buka dengan File Manager). Akun dan kata sandi acaknya dibuat saat pertama kali dijalankan; setelah itu ubah kata sandi di Profile > Security. Kata sandi yang sudah diubah tetap dipakai, file hanya digunakan untuk membuat akun. Tugas dan proyek disimpan di basis data PostgreSQL di DockerAppData/plainkit-tududi/db."
+    },
+    "ar-sa": {
+      "descript": "Tududi أداة لإدارة المهام والمشاريع تستضيفها بنفسك. دوّن أفكارك في صندوق الوارد ثم نظّمها في مجالات ومشاريع ومهام وملاحظات، وخطط ليومك في عرض اليوم، وتابع أهدافك وعاداتك، واستخدم المهام المتكررة الذكية. يوفر أيضًا الوسوم وخارطة الطريق ومزامنة CalDAV والإضافة عبر Telegram والمشاركة مع العائلة أو الفريق وواجهة ويب بسيطة بلغات عديدة.",
+      "important": "سجّل الدخول بالبريد admin@tududi.local وكلمة المرور المحفوظة في DockerAppData/plainkit-tududi/login/admin-password.txt (افتحه بمدير الملفات). يُنشأ الحساب وكلمة المرور العشوائية عند التشغيل الأول؛ بعد ذلك غيّر كلمة المرور من Profile > Security. تبقى كلمة المرور المعدّلة كما هي، ويُستخدم الملف لإنشاء الحساب فقط. تُحفظ المهام والمشاريع في قاعدة بيانات PostgreSQL في DockerAppData/plainkit-tududi/db."
+    },
+    "he-il": {
+      "descript": "Tududi הוא כלי לניהול משימות ופרויקטים באירוח עצמי. רשמו רעיונות בתיבת הדואר הנכנס וארגנו אותם לתחומים, פרויקטים, משימות והערות, תכננו את היום בתצוגת היום, עקבו אחר יעדים והרגלים והשתמשו במשימות חוזרות חכמות. יש גם תגיות, מפת דרכים, סנכרון CalDAV, הוספה דרך Telegram, שיתוף עם משפחה או צוות וממשק אינטרנט נקי בשפות רבות.",
+      "important": "התחברו עם הדוא\"ל admin@tududi.local והסיסמה השמורה ב-DockerAppData/plainkit-tududi/login/admin-password.txt (פתחו אותו במנהל הקבצים). החשבון והסיסמה האקראית נוצרים בהפעלה הראשונה; לאחר מכן שנו את הסיסמה ב-Profile > Security. סיסמה ששונתה נשמרת, והקובץ משמש רק ליצירת החשבון. המשימות והפרויקטים נשמרים במסד הנתונים PostgreSQL ב-DockerAppData/plainkit-tududi/db."
+    }
+  }
+}
