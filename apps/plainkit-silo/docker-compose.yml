@@ -1,0 +1,39 @@
+version: "3.8"
+
+services:
+  plainkit-silo:
+    image: pgsty/silo:RELEASE.2026-12-07T07-00-00Z
+    container_name: plainkit-silo
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "19000:9000"
+      - "19001:9001"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-silo/data:/data
+      - /Volume1/DockerAppData/plainkit-silo/login:/login
+    environment:
+      - MINIO_ROOT_USER=admin
+      - MINIO_BROWSER_REDIRECT=off
+      - TZ=UTC
+    entrypoint:
+      - sh
+      - -c
+      - |
+        if [ ! -s /login/admin-password.txt ]; then
+          (umask 022; head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/admin-password.txt)
+        fi
+        MINIO_ROOT_PASSWORD="$$(tr -d '\r\n' < /login/admin-password.txt)"
+        export MINIO_ROOT_PASSWORD
+        exec /usr/bin/docker-entrypoint.sh silo server /data --address :9000 --console-address :9001
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 19001
+    protocol: http

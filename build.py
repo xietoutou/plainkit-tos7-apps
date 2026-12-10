@@ -85,6 +85,7 @@ def readme(meta, compose):
         runtime = ("This app mounts no volumes and writes nothing to the NAS. "
                    + meta.get("no_data_note", "Its data stays in the user's browser."))
     icon_note = meta.get("icon_note", "The icon is the upstream project's logo.")
+    extra_rows = "".join(f"| Network: Port `{e['port']}` | {e['why']} |\n" for e in meta.get("extra_ports", []))
     return f"""# {meta['name']} for TerraMaster TOS 7
 
 Docker app package of [{meta['name']}]({meta['upstream_repo']}) for the TOS 7 App Center.
@@ -105,7 +106,7 @@ Packaged by {PUBLISHER}. Support and feedback: {SUPPORT}
 | Permission | Justification |
 |---|---|
 | Network: Port `{port}` | Web UI access (container port mapped to host port {port}) |
-{fs_row}
+{extra_rows}{fs_row}
 | User: `1000:1000` (non-root) | Isolated service execution |
 | Shared Folder: None | No user data access required |
 
