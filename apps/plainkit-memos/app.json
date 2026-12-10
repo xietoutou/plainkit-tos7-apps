@@ -1,0 +1,121 @@
+{
+  "id": "plainkit-memos",
+  "app_version": "26.11.3",
+  "pkg_rev": "",
+  "image": "neosmemo/memos:26.11.3",
+  "port": 15230,
+  "help": "https://usememos.com/docs",
+  "official": "https://usememos.com",
+  "upstream_repo": "https://github.com/usememos/memos",
+  "upstream_license": "MIT",
+  "category": ["Utilities", "Web_Services"],
+  "name": "Memos",
+  "auth": "usememos (packaged by PlainKit)",
+  "data_paths": ["data -> /var/opt/memos (SQLite database and uploaded attachments)"],
+  "lang": {
+    "en-us": {
+      "descript": "Memos is a lightweight, self-hosted note-taking service. Capture ideas, to-dos and snippets in Markdown on a timeline, organize them with tags, attach images and files, and keep every note on your own NAS. Supports multiple users, public or private memos, full-text search and an API.",
+      "important": "Open the app and create the first account; it becomes the administrator. All notes and attachments are stored in DockerAppData/plainkit-memos/data."
+    },
+    "zh-cn": {
+      "descript": "Memos 是一款轻量的自托管笔记服务。用 Markdown 在时间线上记录想法、待办和片段，用标签整理，可附加图片和文件，所有笔记都保存在你自己的 NAS 上。支持多用户、公开或私密笔记、全文搜索和 API。",
+      "important": "打开应用后先注册第一个账号，它会成为管理员。所有笔记和附件保存在 DockerAppData/plainkit-memos/data。"
+    },
+    "zh-hk": {
+      "descript": "Memos 是一款輕量的自託管筆記服務。用 Markdown 在時間線上記錄想法、待辦和片段，用標籤整理，可附加圖片和檔案，所有筆記都保存在你自己的 NAS 上。支援多用戶、公開或私密筆記、全文搜尋和 API。",
+      "important": "打開應用後先註冊第一個帳號，它會成為管理員。所有筆記和附件保存在 DockerAppData/plainkit-memos/data。"
+    },
+    "ko-kr": {
+      "descript": "Memos는 가벼운 셀프 호스팅 메모 서비스입니다. 아이디어, 할 일, 짧은 글을 Markdown으로 타임라인에 기록하고 태그로 정리하며 이미지와 파일을 첨부할 수 있습니다. 모든 메모는 내 NAS에 저장됩니다. 다중 사용자, 공개/비공개 메모, 전체 텍스트 검색, API를 지원합니다.",
+      "important": "앱을 연 뒤 첫 번째 계정을 만드세요. 이 계정이 관리자가 됩니다. 모든 메모와 첨부 파일은 DockerAppData/plainkit-memos/data에 저장됩니다."
+    },
+    "ja-jp": {
+      "descript": "Memos は軽量なセルフホスト型メモサービスです。アイデアや ToDo、メモを Markdown でタイムラインに記録し、タグで整理し、画像やファイルを添付できます。すべてのメモは自分の NAS に保存されます。マルチユーザー、公開・非公開メモ、全文検索、API に対応しています。",
+      "important": "アプリを開いたら最初のアカウントを作成してください。そのアカウントが管理者になります。メモと添付ファイルはすべて DockerAppData/plainkit-memos/data に保存されます。"
+    },
+    "de-de": {
+      "descript": "Memos ist ein schlanker, selbst gehosteter Notizdienst. Halten Sie Ideen, Aufgaben und Schnipsel in Markdown auf einer Zeitleiste fest, ordnen Sie sie mit Tags, hängen Sie Bilder und Dateien an und behalten Sie alle Notizen auf Ihrem eigenen NAS. Unterstützt mehrere Benutzer, öffentliche oder private Notizen, Volltextsuche und eine API.",
+      "important": "Öffnen Sie die App und legen Sie das erste Konto an; es wird zum Administrator. Alle Notizen und Anhänge werden in DockerAppData/plainkit-memos/data gespeichert."
+    },
+    "fr-fr": {
+      "descript": "Memos est un service de prise de notes léger et auto-hébergé. Notez idées, tâches et extraits en Markdown sur une chronologie, classez-les avec des tags, joignez images et fichiers, et gardez toutes vos notes sur votre propre NAS. Multi-utilisateur, notes publiques ou privées, recherche plein texte et API.",
+      "important": "Ouvrez l'application et créez le premier compte ; il devient administrateur. Toutes les notes et pièces jointes sont stockées dans DockerAppData/plainkit-memos/data."
+    },
+    "it-it": {
+      "descript": "Memos è un servizio di note leggero e self-hosted. Annota idee, attività e frammenti in Markdown su una timeline, organizzali con i tag, allega immagini e file e conserva tutte le note sul tuo NAS. Supporta più utenti, note pubbliche o private, ricerca full-text e API.",
+      "important": "Apri l'app e crea il primo account: diventerà l'amministratore. Tutte le note e gli allegati sono salvati in DockerAppData/plainkit-memos/data."
+    },
+    "es-es": {
+      "descript": "Memos es un servicio de notas ligero y autoalojado. Anota ideas, tareas y fragmentos en Markdown en una línea de tiempo, organízalos con etiquetas, adjunta imágenes y archivos y guarda todas tus notas en tu propio NAS. Admite varios usuarios, notas públicas o privadas, búsqueda de texto completo y API.",
+      "important": "Abre la aplicación y crea la primera cuenta; se convertirá en administrador. Todas las notas y adjuntos se guardan en DockerAppData/plainkit-memos/data."
+    },
+    "hu-hu": {
+      "descript": "A Memos egy könnyű, saját üzemeltetésű jegyzetszolgáltatás. Rögzíts ötleteket, teendőket és részleteket Markdownban egy idővonalon, rendezd őket címkékkel, csatolj képeket és fájlokat, és tárold az összes jegyzetet a saját NAS-odon. Több felhasználó, nyilvános vagy privát jegyzetek, teljes szöveges keresés és API.",
+      "important": "Nyisd meg az alkalmazást és hozd létre az első fiókot; ez lesz a rendszergazda. Minden jegyzet és melléklet a DockerAppData/plainkit-memos/data mappában tárolódik."
+    },
+    "pl-pl": {
+      "descript": "Memos to lekka, samodzielnie hostowana usługa notatek. Zapisuj pomysły, zadania i fragmenty w Markdown na osi czasu, porządkuj je tagami, dołączaj obrazy i pliki, a wszystkie notatki trzymaj na własnym NAS. Obsługuje wielu użytkowników, notatki publiczne lub prywatne, wyszukiwanie pełnotekstowe i API.",
+      "important": "Otwórz aplikację i utwórz pierwsze konto; stanie się ono administratorem. Wszystkie notatki i załączniki są przechowywane w DockerAppData/plainkit-memos/data."
+    },
+    "tr-tr": {
+      "descript": "Memos, hafif ve kendi sunucunuzda barındırılan bir not alma hizmetidir. Fikirleri, yapılacakları ve kısa notları Markdown ile bir zaman çizelgesine kaydedin, etiketlerle düzenleyin, resim ve dosya ekleyin ve tüm notlarınızı kendi NAS cihazınızda tutun. Çoklu kullanıcı, herkese açık veya özel notlar, tam metin arama ve API desteği sunar.",
+      "important": "Uygulamayı açın ve ilk hesabı oluşturun; bu hesap yönetici olur. Tüm notlar ve ekler DockerAppData/plainkit-memos/data klasöründe saklanır."
+    },
+    "ru-ru": {
+      "descript": "Memos — лёгкий сервис заметок с самостоятельным размещением. Записывайте идеи, задачи и фрагменты в Markdown на ленте, упорядочивайте их тегами, прикрепляйте изображения и файлы и храните все заметки на своём NAS. Поддерживает несколько пользователей, публичные и личные заметки, полнотекстовый поиск и API.",
+      "important": "Откройте приложение и создайте первую учётную запись — она станет администратором. Все заметки и вложения хранятся в DockerAppData/plainkit-memos/data."
+    },
+    "pt-pt": {
+      "descript": "O Memos é um serviço de notas leve e auto-alojado. Registe ideias, tarefas e excertos em Markdown numa cronologia, organize-os com etiquetas, anexe imagens e ficheiros e guarde todas as notas no seu próprio NAS. Suporta vários utilizadores, notas públicas ou privadas, pesquisa de texto completo e API.",
+      "important": "Abra a aplicação e crie a primeira conta; ela torna-se administradora. Todas as notas e anexos são guardados em DockerAppData/plainkit-memos/data."
+    },
+    "cs-cz": {
+      "descript": "Memos je lehká služba pro poznámky hostovaná na vlastním serveru. Zapisujte nápady, úkoly a útržky v Markdownu na časovou osu, třiďte je štítky, přikládejte obrázky a soubory a mějte všechny poznámky na vlastním NAS. Podporuje více uživatelů, veřejné i soukromé poznámky, fulltextové vyhledávání a API.",
+      "important": "Otevřete aplikaci a vytvořte první účet; stane se správcem. Všechny poznámky a přílohy jsou uloženy v DockerAppData/plainkit-memos/data."
+    },
+    "da-dk": {
+      "descript": "Memos er en let, selvhostet notetjeneste. Skriv idéer, opgaver og uddrag i Markdown på en tidslinje, organiser dem med tags, vedhæft billeder og filer, og gem alle noter på din egen NAS. Understøtter flere brugere, offentlige eller private noter, fuldtekstsøgning og API.",
+      "important": "Åbn appen og opret den første konto; den bliver administrator. Alle noter og vedhæftninger gemmes i DockerAppData/plainkit-memos/data."
+    },
+    "nl-nl": {
+      "descript": "Memos is een lichte, zelfgehoste notitiedienst. Leg ideeën, taken en fragmenten vast in Markdown op een tijdlijn, orden ze met tags, voeg afbeeldingen en bestanden toe en bewaar alle notities op je eigen NAS. Ondersteunt meerdere gebruikers, openbare of privénotities, zoeken in volledige tekst en een API.",
+      "important": "Open de app en maak het eerste account aan; dit wordt de beheerder. Alle notities en bijlagen worden opgeslagen in DockerAppData/plainkit-memos/data."
+    },
+    "nb-no": {
+      "descript": "Memos er en lett, selvhostet notattjeneste. Skriv ned idéer, gjøremål og utdrag i Markdown på en tidslinje, organiser dem med tagger, legg ved bilder og filer, og ha alle notater på din egen NAS. Støtter flere brukere, offentlige eller private notater, fulltekstsøk og API.",
+      "important": "Åpne appen og opprett den første kontoen; den blir administrator. Alle notater og vedlegg lagres i DockerAppData/plainkit-memos/data."
+    },
+    "sv-se": {
+      "descript": "Memos är en lätt, självhostad anteckningstjänst. Skriv ner idéer, uppgifter och utdrag i Markdown på en tidslinje, ordna dem med taggar, bifoga bilder och filer och ha alla anteckningar på din egen NAS. Stöder flera användare, offentliga eller privata anteckningar, fulltextsökning och API.",
+      "important": "Öppna appen och skapa det första kontot; det blir administratör. Alla anteckningar och bilagor sparas i DockerAppData/plainkit-memos/data."
+    },
+    "el-gr": {
+      "descript": "Το Memos είναι μια ελαφριά υπηρεσία σημειώσεων που φιλοξενείτε μόνοι σας. Καταγράψτε ιδέες, εργασίες και αποσπάσματα σε Markdown σε ένα χρονολόγιο, οργανώστε τα με ετικέτες, επισυνάψτε εικόνες και αρχεία και κρατήστε όλες τις σημειώσεις στο δικό σας NAS. Υποστηρίζει πολλούς χρήστες, δημόσιες ή ιδιωτικές σημειώσεις, αναζήτηση πλήρους κειμένου και API.",
+      "important": "Ανοίξτε την εφαρμογή και δημιουργήστε τον πρώτο λογαριασμό· θα γίνει διαχειριστής. Όλες οι σημειώσεις και τα συνημμένα αποθηκεύονται στο DockerAppData/plainkit-memos/data."
+    },
+    "ro-ro": {
+      "descript": "Memos este un serviciu de notițe ușor, găzduit de tine. Notează idei, sarcini și fragmente în Markdown pe o cronologie, organizează-le cu etichete, atașează imagini și fișiere și păstrează toate notițele pe propriul NAS. Suportă mai mulți utilizatori, notițe publice sau private, căutare în text complet și API.",
+      "important": "Deschide aplicația și creează primul cont; acesta devine administrator. Toate notițele și atașamentele sunt stocate în DockerAppData/plainkit-memos/data."
+    },
+    "th-th": {
+      "descript": "Memos คือบริการจดโน้ตแบบโฮสต์เองที่มีน้ำหนักเบา บันทึกไอเดีย สิ่งที่ต้องทำ และข้อความสั้นด้วย Markdown บนไทม์ไลน์ จัดระเบียบด้วยแท็ก แนบรูปภาพและไฟล์ และเก็บโน้ตทั้งหมดไว้บน NAS ของคุณเอง รองรับหลายผู้ใช้ โน้ตสาธารณะหรือส่วนตัว การค้นหาข้อความแบบเต็ม และ API",
+      "important": "เปิดแอปแล้วสร้างบัญชีแรก บัญชีนั้นจะเป็นผู้ดูแลระบบ โน้ตและไฟล์แนบทั้งหมดจัดเก็บไว้ที่ DockerAppData/plainkit-memos/data"
+    },
+    "vi-vn": {
+      "descript": "Memos là dịch vụ ghi chú tự lưu trữ, gọn nhẹ. Ghi lại ý tưởng, việc cần làm và đoạn ghi chú bằng Markdown trên dòng thời gian, sắp xếp bằng thẻ, đính kèm hình ảnh và tệp, và lưu mọi ghi chú trên NAS của riêng bạn. Hỗ trợ nhiều người dùng, ghi chú công khai hoặc riêng tư, tìm kiếm toàn văn và API.",
+      "important": "Mở ứng dụng và tạo tài khoản đầu tiên; tài khoản này sẽ là quản trị viên. Mọi ghi chú và tệp đính kèm được lưu trong DockerAppData/plainkit-memos/data."
+    },
+    "id-id": {
+      "descript": "Memos adalah layanan catatan ringan yang di-host sendiri. Catat ide, tugas, dan cuplikan dalam Markdown pada linimasa, atur dengan tag, lampirkan gambar dan file, dan simpan semua catatan di NAS Anda sendiri. Mendukung banyak pengguna, catatan publik atau pribadi, pencarian teks lengkap, dan API.",
+      "important": "Buka aplikasi dan buat akun pertama; akun ini menjadi administrator. Semua catatan dan lampiran disimpan di DockerAppData/plainkit-memos/data."
+    },
+    "ar-sa": {
+      "descript": "Memos خدمة ملاحظات خفيفة تستضيفها بنفسك. دوّن الأفكار والمهام والمقتطفات بصيغة Markdown على خط زمني، ونظّمها بالوسوم، وأرفق الصور والملفات، واحتفظ بكل ملاحظاتك على جهاز NAS الخاص بك. يدعم تعدد المستخدمين والملاحظات العامة أو الخاصة والبحث في النص الكامل وواجهة API.",
+      "important": "افتح التطبيق وأنشئ الحساب الأول؛ سيصبح هو المسؤول. تُحفظ جميع الملاحظات والمرفقات في DockerAppData/plainkit-memos/data."
+    },
+    "he-il": {
+      "descript": "Memos הוא שירות פתקים קל באירוח עצמי. רשמו רעיונות, משימות וקטעים ב-Markdown על ציר זמן, ארגנו אותם בתגיות, צרפו תמונות וקבצים ושמרו את כל הפתקים ב-NAS שלכם. תומך בריבוי משתמשים, פתקים ציבוריים או פרטיים, חיפוש טקסט מלא ו-API.",
+      "important": "פתחו את האפליקציה וצרו את החשבון הראשון; הוא יהפוך למנהל. כל הפתקים והקבצים המצורפים נשמרים ב-DockerAppData/plainkit-memos/data."
+    }
+  }
+}

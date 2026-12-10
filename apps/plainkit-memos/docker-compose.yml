@@ -1,0 +1,25 @@
+version: "3.8"
+
+services:
+  plainkit-memos:
+    image: neosmemo/memos:26.11.3
+    container_name: plainkit-memos
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "15230:5230"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-memos/data:/var/opt/memos
+    environment:
+      - MEMOS_PORT=5230
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5230/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 15230
+    protocol: http
