@@ -4,7 +4,8 @@ Output: dist/<id>_<arch>.tar.gz (+ .sha256) for x86_64 and aarch64,
 and apps/<id>/README.md with the permission table the guide asks for.
 Usage: python build.py [app_id ...]
 """
-import hashlib, io, json, re, sys, tarfile, time
+import gzip, hashlib, io, json, re, sys, tarfile
+import yaml
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -13,6 +14,9 @@ LANGS = ["zh-cn", "zh-hk", "en-us", "ko-kr", "ja-jp", "de-de", "fr-fr", "it-it",
          "sv-se", "el-gr", "ro-ro", "th-th", "vi-vn", "id-id", "ar-sa", "he-il"]
 ARCHES = ["x86_64", "aarch64"]
 PUBLISHER = "PlainKit"
+REPO_URL = "https://github.com/xietoutou/plainkit-tos7-apps"
+SUPPORT = REPO_URL + "/issues"
+RESERVED_PORTS = {22, 80, 443, 445, 3306, 5050, 5432, 6379, 8181, 8443}
 
 
 def q(s):
@@ -32,7 +36,9 @@ def build_lang(meta):
         out.append(f"auth = {q(meta['auth'])}")
         out.append(f"descript = {q(t['descript'])}")
         out.append(f"release_note = {q(t.get('release_note', ''))}")
-        out.append(f"important = {q(t.get('important', ''))}")
+        imp = t.get("important", "")
+        imp = (imp + " " if imp else "") + f"Support / feedback: {SUPPORT}"
+        out.append(f"important = {q(imp)}")
         out.append("")
     return "\n".join(out)
 
@@ -68,15 +74,22 @@ def build_config(meta, arch):
 
 def readme(meta, compose):
     port = meta["port"]
+    images = ", ".join(f"`{i}`" for i in meta.get("images", [meta["image"]]))
     data = "\n".join(f"- `{p}`" for p in meta["data_paths"])
     return f"""# {meta['name']} for TerraMaster TOS 7
 
 Docker app package of [{meta['name']}]({meta['upstream_repo']}) for the TOS 7 App Center.
-Upstream project: {meta['upstream_repo']} ({meta['upstream_license']} license). Image: `{meta['image']}` (Docker Hub).
+Upstream project: {meta['upstream_repo']} ({meta['upstream_license']} license). Images: {images} (Docker Hub).
 This package only adds the TOS 7 packaging files (config.ini, language file, icon, docker-compose.yml);
 the application itself is the unmodified upstream image. The icon is the upstream project's logo.
 
-Packaged by {PUBLISHER}.
+Packaged by {PUBLISHER}. Support and feedback: {SUPPORT}
+
+## License and source
+
+- Application: {meta['upstream_name'] if meta.get('upstream_name') else meta['name']}, {meta['upstream_license']} license, source code at {meta['upstream_repo']}.
+  The upstream copyright and license notices are kept unchanged inside the upstream images.
+- Packaging files in this folder: MIT license (see the repository root), build script `build.py` in this repository.
 
 ## Permissions
 
@@ -104,10 +117,23 @@ def build(app_dir):
     compose = (app_dir / "docker-compose.yml").read_text(encoding="utf-8")
     icon = (app_dir / "icon.svg").read_text(encoding="utf-8")
     assert meta["image"] in compose, "image mismatch between app.json and compose"
-    assert "latest" not in meta["image"]
-    assert re.search(r"^\s+user:\s*\"1000:1000\"", compose, re.M)
-    assert "privileged" not in compose and "network_mode" not in compose
-    assert "healthcheck" in compose
+    doc = yaml.safe_load(compose)
+    assert doc["x-app-meta"]["web"]["port"] == meta["port"]
+    assert meta["id"] in doc["services"], "main service must be named after the app id"
+    for name, svc in doc["services"].items():
+        img = svc["image"]
+        assert ":" in img.split("/")[-1] and not img.endswith(":latest"), f"{name}: pin the image tag"
+        assert "/" not in img.split("/")[0] or img.count("/") == 1 or img.startswith("docker.io"), f"{name}: Docker Hub only"
+        assert svc.get("healthcheck"), f"{name}: healthcheck required"
+        u = str(svc.get("user", ""))
+        assert u and not u.startswith("0") and u != "root", f"{name}: non-root user required"
+        assert not svc.get("privileged") and svc.get("network_mode") != "host" and not svc.get("cap_add")
+        assert svc.get("restart") == "unless-stopped", f"{name}: restart unless-stopped"
+        for pm in svc.get("ports", []):
+            host = int(str(pm).split(":")[0])
+            assert host not in RESERVED_PORTS, f"{name}: reserved port {host}"
+        for v in svc.get("volumes", []):
+            assert str(v).startswith(f"/Volume1/DockerAppData/{meta['id']}/"), f"{name}: volume outside data root: {v}"
     for f in ("\r",):
         assert f not in compose and f not in icon
     lang = build_lang(meta)
@@ -123,13 +149,13 @@ def build(app_dir):
         }
         json.loads(files["config.ini"])
         buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.GNU_FORMAT) as tar:
+        with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as gz,                 tarfile.open(fileobj=gz, mode="w", format=tarfile.GNU_FORMAT) as tar:
             for name, text in files.items():
                 data = text.encode("utf-8")
                 ti = tarfile.TarInfo(name)
                 ti.size = len(data)
                 ti.mode = 0o644
-                ti.mtime = int(time.time())
+                ti.mtime = 1767225600
                 tar.addfile(ti, io.BytesIO(data))
         out = dist / f"{app_id}_{arch}.tar.gz"
         out.write_bytes(buf.getvalue())
