@@ -1,0 +1,16 @@
+# PlainKit apps for TerraMaster TOS 7
+
+Docker app packages for the TerraMaster TOS 7 App Center. Each package wraps an unmodified
+open-source project's official Docker Hub image and adds only the TOS 7 packaging files
+(`config.ini`, language file, icon, `docker-compose.yml`).
+
+| App | Upstream | License | Port |
+|---|---|---|---|
+| [Memos](apps/plainkit-memos) | [usememos/memos](https://github.com/usememos/memos) | MIT | 15230 |
+
+Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
+All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
+their data under `/Volume<N>/DockerAppData/<id>/`.
+
+Build: `python build.py [id]`. The packaging files in this repository are MIT licensed; each upstream
+application keeps its own license.
