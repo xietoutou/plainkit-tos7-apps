@@ -10,6 +10,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [LocalAI](apps/plainkit-localai) | [mudler/LocalAI](https://github.com/mudler/LocalAI) | MIT | 18080 |
 | [Pinchflat](apps/plainkit-pinchflat) | [kieraneglin/pinchflat](https://github.com/kieraneglin/pinchflat) | AGPL-3.0 | 18945 |
 | [Lunalytics](apps/plainkit-lunalytics) | [KSJaay/Lunalytics](https://github.com/KSJaay/Lunalytics) | AGPL-3.0 | 12308 |
+| [MQTTX Web](apps/plainkit-mqttx) | [emqx/MQTTX](https://github.com/emqx/MQTTX) | Apache-2.0 | 18883 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

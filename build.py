@@ -76,12 +76,21 @@ def readme(meta, compose):
     port = meta["port"]
     images = ", ".join(f"`{i}`" for i in meta.get("images", [meta["image"]]))
     data = "\n".join(f"- `{p}`" for p in meta["data_paths"])
+    if meta["data_paths"]:
+        fs_row = f"| File System: `DockerAppData/{meta['id']}/` | Runtime data storage |"
+        runtime = (f"All runtime data is written under `/Volume<N>/DockerAppData/{meta['id']}/`:\n\n{data}\n\n"
+                   "No files are written outside the application data root.")
+    else:
+        fs_row = "| File System: None | Static web app, no data is stored on the NAS |"
+        runtime = ("This app mounts no volumes and writes nothing to the NAS. "
+                   + meta.get("no_data_note", "Its data stays in the user's browser."))
+    icon_note = meta.get("icon_note", "The icon is the upstream project's logo.")
     return f"""# {meta['name']} for TerraMaster TOS 7
 
 Docker app package of [{meta['name']}]({meta['upstream_repo']}) for the TOS 7 App Center.
 Upstream project: {meta['upstream_repo']} ({meta['upstream_license']} license). Images: {images} (Docker Hub).
 This package only adds the TOS 7 packaging files (config.ini, language file, icon, docker-compose.yml);
-the application itself is the unmodified upstream image. The icon is the upstream project's logo.
+the application itself is the unmodified upstream image. {icon_note}
 
 Packaged by {PUBLISHER}. Support and feedback: {SUPPORT}
 
@@ -96,17 +105,13 @@ Packaged by {PUBLISHER}. Support and feedback: {SUPPORT}
 | Permission | Justification |
 |---|---|
 | Network: Port `{port}` | Web UI access (container port mapped to host port {port}) |
-| File System: `DockerAppData/{meta['id']}/` | Runtime data storage |
+{fs_row}
 | User: `1000:1000` (non-root) | Isolated service execution |
 | Shared Folder: None | No user data access required |
 
 ## Runtime files
 
-All runtime data is written under `/Volume<N>/DockerAppData/{meta['id']}/`:
-
-{data}
-
-No files are written outside the application data root.
+{runtime}
 """
 
 

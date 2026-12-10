@@ -1,0 +1,130 @@
+{
+  "id": "plainkit-mqttx",
+  "app_version": "1.13.3",
+  "pkg_rev": "",
+  "image": "emqx/mqttx-web:v1.13.3",
+  "images": [
+    "emqx/mqttx-web:v1.13.3"
+  ],
+  "port": 18883,
+  "help": "https://mqttx.app/docs/web",
+  "official": "https://mqttx.app/",
+  "upstream_repo": "https://github.com/emqx/MQTTX",
+  "upstream_license": "Apache-2.0",
+  "upstream_name": "MQTTX Web",
+  "category": [
+    "Development_Tools",
+    "Utilities"
+  ],
+  "name": "MQTTX Web",
+  "auth": "EMQ Technologies and contributors (packaged by PlainKit)",
+  "icon_note": "The icon is the upstream MQTTX logo, redrawn as SVG (upstream only ships PNG).",
+  "no_data_note": "MQTTX Web saves connections and message history in the user's browser (IndexedDB).",
+  "data_paths": [],
+  "lang": {
+    "en-us": {
+      "descript": "MQTTX Web is a browser-based MQTT 5.0 client from EMQ. Connect to any MQTT broker over WebSocket, subscribe to topics with wildcards, publish messages as plain text, JSON, Base64 or Hex, and watch incoming messages in a chat-style view. Manage several connections at once, set QoS, retain flags, last-will messages and MQTT 5 properties. Handy for testing smart-home, IoT and Home Assistant setups from any computer on your network.",
+      "important": "Browsers can only reach brokers through MQTT over WebSocket (ws:// or wss://, for example port 8083 or 8084), not plain TCP port 1883. Connections and message history are saved in your own browser, not on the NAS. The app has no login of its own."
+    },
+    "zh-cn": {
+      "descript": "MQTTX Web 是 EMQ 出品的浏览器版 MQTT 5.0 客户端。可通过 WebSocket 连接任意 MQTT 服务器，用通配符订阅主题，以纯文本、JSON、Base64 或 Hex 格式发布消息，并以聊天界面查看收到的消息。支持同时管理多个连接，设置 QoS、保留消息、遗嘱消息和 MQTT 5 属性。适合在局域网内任意电脑上调试智能家居、物联网和 Home Assistant。",
+      "important": "浏览器只能通过 WebSocket 方式（ws:// 或 wss://，例如 8083 或 8084 端口）连接服务器，不能直接连 1883 TCP 端口。连接配置和消息记录保存在你自己的浏览器里，不在 NAS 上。本应用没有登录功能。"
+    },
+    "zh-hk": {
+      "descript": "MQTTX Web 是 EMQ 出品的瀏覽器版 MQTT 5.0 用戶端。可透過 WebSocket 連接任何 MQTT 伺服器，用萬用字元訂閱主題，以純文字、JSON、Base64 或 Hex 格式發佈訊息，並以聊天介面查看收到的訊息。支援同時管理多個連線，設定 QoS、保留訊息、遺囑訊息和 MQTT 5 屬性。適合在區域網內任何電腦上除錯智能家居、物聯網和 Home Assistant。",
+      "important": "瀏覽器只能透過 WebSocket 方式（ws:// 或 wss://，例如 8083 或 8084 連接埠）連接伺服器，不能直接連 1883 TCP 連接埠。連線設定和訊息紀錄保存在你自己的瀏覽器中，不在 NAS 上。本應用沒有登入功能。"
+    },
+    "ko-kr": {
+      "descript": "MQTTX Web은 EMQ가 만든 브라우저 기반 MQTT 5.0 클라이언트입니다. WebSocket으로 모든 MQTT 브로커에 연결하고, 와일드카드로 토픽을 구독하며, 일반 텍스트, JSON, Base64, Hex 형식으로 메시지를 발행하고 채팅 형태로 수신 메시지를 확인할 수 있습니다. 여러 연결을 동시에 관리하고 QoS, retain, Last Will, MQTT 5 속성을 설정할 수 있어 스마트홈, IoT, Home Assistant 테스트에 유용합니다.",
+      "important": "브라우저는 MQTT over WebSocket(ws:// 또는 wss://, 예: 8083 또는 8084 포트)으로만 브로커에 연결할 수 있으며 TCP 1883 포트에는 직접 연결할 수 없습니다. 연결 정보와 메시지 기록은 NAS가 아닌 사용자의 브라우저에 저장됩니다. 자체 로그인 기능은 없습니다."
+    },
+    "ja-jp": {
+      "descript": "MQTTX Web は EMQ が提供するブラウザー版の MQTT 5.0 クライアントです。WebSocket で任意の MQTT ブローカーに接続し、ワイルドカードでトピックを購読し、プレーンテキスト、JSON、Base64、Hex でメッセージを発行して、受信メッセージをチャット形式で確認できます。複数の接続を同時に管理し、QoS、Retain、Last Will、MQTT 5 プロパティを設定できるので、スマートホーム、IoT、Home Assistant の検証に便利です。",
+      "important": "ブラウザーからは MQTT over WebSocket（ws:// または wss://、例：8083 または 8084 番ポート）でのみ接続でき、TCP 1883 番ポートには直接接続できません。接続設定とメッセージ履歴は NAS ではなくお使いのブラウザーに保存されます。独自のログイン機能はありません。"
+    },
+    "de-de": {
+      "descript": "MQTTX Web ist ein browserbasierter MQTT-5.0-Client von EMQ. Verbinden Sie sich per WebSocket mit jedem MQTT-Broker, abonnieren Sie Topics mit Platzhaltern, veröffentlichen Sie Nachrichten als Text, JSON, Base64 oder Hex und verfolgen Sie eingehende Nachrichten in einer Chat-Ansicht. Verwalten Sie mehrere Verbindungen gleichzeitig und setzen Sie QoS, Retain, Last Will und MQTT-5-Eigenschaften. Praktisch zum Testen von Smart-Home-, IoT- und Home-Assistant-Installationen.",
+      "important": "Browser erreichen Broker nur über MQTT over WebSocket (ws:// oder wss://, z. B. Port 8083 oder 8084), nicht über TCP-Port 1883. Verbindungen und Nachrichtenverlauf werden in Ihrem Browser gespeichert, nicht auf dem NAS. Die App hat keine eigene Anmeldung."
+    },
+    "fr-fr": {
+      "descript": "MQTTX Web est un client MQTT 5.0 dans le navigateur, édité par EMQ. Connectez-vous à n'importe quel broker MQTT via WebSocket, abonnez-vous à des topics avec jokers, publiez des messages en texte, JSON, Base64 ou Hex et suivez les messages reçus dans une vue de type messagerie. Gérez plusieurs connexions, réglez QoS, retain, last will et propriétés MQTT 5. Pratique pour tester la domotique, l'IoT et Home Assistant depuis n'importe quel ordinateur du réseau.",
+      "important": "Le navigateur ne peut joindre un broker qu'en MQTT over WebSocket (ws:// ou wss://, par exemple port 8083 ou 8084), pas sur le port TCP 1883. Les connexions et l'historique des messages sont enregistrés dans votre navigateur, pas sur le NAS. L'application n'a pas de connexion propre."
+    },
+    "it-it": {
+      "descript": "MQTTX Web è un client MQTT 5.0 per browser realizzato da EMQ. Connettiti a qualsiasi broker MQTT tramite WebSocket, sottoscrivi topic con caratteri jolly, pubblica messaggi in testo, JSON, Base64 o Hex e segui i messaggi in arrivo in una vista stile chat. Gestisci più connessioni, imposta QoS, retain, last will e proprietà MQTT 5. Utile per provare impianti domotici, IoT e Home Assistant da qualsiasi computer della rete.",
+      "important": "Il browser può raggiungere i broker solo tramite MQTT over WebSocket (ws:// o wss://, ad esempio porta 8083 o 8084), non sulla porta TCP 1883. Connessioni e cronologia dei messaggi vengono salvate nel tuo browser, non sul NAS. L'app non ha un proprio login."
+    },
+    "es-es": {
+      "descript": "MQTTX Web es un cliente MQTT 5.0 para navegador creado por EMQ. Conéctate a cualquier broker MQTT por WebSocket, suscríbete a topics con comodines, publica mensajes en texto, JSON, Base64 o Hex y sigue los mensajes recibidos en una vista tipo chat. Gestiona varias conexiones, ajusta QoS, retain, last will y propiedades de MQTT 5. Útil para probar domótica, IoT y Home Assistant desde cualquier ordenador de la red.",
+      "important": "El navegador solo puede conectar con brokers mediante MQTT over WebSocket (ws:// o wss://, por ejemplo puerto 8083 u 8084), no por el puerto TCP 1883. Las conexiones y el historial de mensajes se guardan en tu navegador, no en el NAS. La aplicación no tiene inicio de sesión propio."
+    },
+    "hu-hu": {
+      "descript": "Az MQTTX Web az EMQ böngészőben futó MQTT 5.0 kliense. WebSocketen csatlakozhat bármely MQTT brókerhez, helyettesítő karakterekkel iratkozhat fel témákra, szövegként, JSON, Base64 vagy Hex formátumban küldhet üzeneteket, és csevegésszerű nézetben követheti a beérkezőket. Több kapcsolatot kezelhet egyszerre, beállíthatja a QoS-t, a retain és last will üzeneteket és az MQTT 5 tulajdonságokat. Hasznos okosotthon, IoT és Home Assistant teszteléséhez.",
+      "important": "A böngésző csak MQTT over WebSocket kapcsolattal (ws:// vagy wss://, például 8083-as vagy 8084-es port) éri el a brókert, a 1883-as TCP portot nem. A kapcsolatok és az üzenetelőzmények a saját böngészőjében tárolódnak, nem a NAS-on. Az alkalmazásnak nincs saját bejelentkezése."
+    },
+    "pl-pl": {
+      "descript": "MQTTX Web to przeglądarkowy klient MQTT 5.0 od EMQ. Łącz się z dowolnym brokerem MQTT przez WebSocket, subskrybuj tematy z symbolami wieloznacznymi, publikuj wiadomości jako tekst, JSON, Base64 lub Hex i śledź przychodzące wiadomości w widoku czatu. Zarządzaj wieloma połączeniami, ustawiaj QoS, retain, last will i właściwości MQTT 5. Przydatny do testowania inteligentnego domu, IoT i Home Assistant z dowolnego komputera w sieci.",
+      "important": "Przeglądarka łączy się z brokerem wyłącznie przez MQTT over WebSocket (ws:// lub wss://, np. port 8083 lub 8084), a nie przez port TCP 1883. Połączenia i historia wiadomości są zapisywane w Twojej przeglądarce, a nie na NAS. Aplikacja nie ma własnego logowania."
+    },
+    "tr-tr": {
+      "descript": "MQTTX Web, EMQ tarafından geliştirilen tarayıcı tabanlı bir MQTT 5.0 istemcisidir. Herhangi bir MQTT aracısına WebSocket ile bağlanın, joker karakterlerle konulara abone olun, mesajları düz metin, JSON, Base64 veya Hex olarak yayınlayın ve gelen mesajları sohbet görünümünde izleyin. Birden çok bağlantıyı yönetin; QoS, retain, last will ve MQTT 5 özelliklerini ayarlayın. Akıllı ev, IoT ve Home Assistant testleri için kullanışlıdır.",
+      "important": "Tarayıcı aracılara yalnızca MQTT over WebSocket (ws:// veya wss://, örneğin 8083 veya 8084 numaralı port) ile bağlanabilir, 1883 TCP portuna doğrudan bağlanamaz. Bağlantılar ve mesaj geçmişi NAS'ta değil, kendi tarayıcınızda saklanır. Uygulamanın kendi oturum açma özelliği yoktur."
+    },
+    "ru-ru": {
+      "descript": "MQTTX Web — браузерный клиент MQTT 5.0 от EMQ. Подключайтесь к любому MQTT-брокеру через WebSocket, подписывайтесь на топики с подстановочными знаками, публикуйте сообщения в виде текста, JSON, Base64 или Hex и просматривайте входящие сообщения в виде чата. Управляйте несколькими подключениями, задавайте QoS, retain, last will и свойства MQTT 5. Удобно для проверки умного дома, IoT и Home Assistant с любого компьютера в сети.",
+      "important": "Браузер может подключаться к брокеру только через MQTT over WebSocket (ws:// или wss://, например порт 8083 или 8084), а не через TCP-порт 1883. Подключения и история сообщений хранятся в вашем браузере, а не на NAS. Собственного входа в приложении нет."
+    },
+    "pt-pt": {
+      "descript": "O MQTTX Web é um cliente MQTT 5.0 no navegador, criado pela EMQ. Ligue-se a qualquer broker MQTT por WebSocket, subscreva tópicos com curingas, publique mensagens em texto, JSON, Base64 ou Hex e acompanhe as mensagens recebidas numa vista tipo chat. Gira várias ligações, defina QoS, retain, last will e propriedades MQTT 5. Útil para testar casa inteligente, IoT e Home Assistant a partir de qualquer computador da rede.",
+      "important": "O navegador só consegue ligar-se a brokers por MQTT over WebSocket (ws:// ou wss://, por exemplo porta 8083 ou 8084), não pela porta TCP 1883. As ligações e o histórico de mensagens ficam guardados no seu navegador, não no NAS. A aplicação não tem início de sessão próprio."
+    },
+    "cs-cz": {
+      "descript": "MQTTX Web je klient MQTT 5.0 v prohlížeči od společnosti EMQ. Připojte se k libovolnému MQTT brokeru přes WebSocket, odebírejte témata se zástupnými znaky, publikujte zprávy jako text, JSON, Base64 nebo Hex a sledujte příchozí zprávy v zobrazení podobném chatu. Spravujte více připojení, nastavujte QoS, retain, last will a vlastnosti MQTT 5. Hodí se k testování chytré domácnosti, IoT a Home Assistant.",
+      "important": "Prohlížeč se k brokeru připojí pouze přes MQTT over WebSocket (ws:// nebo wss://, například port 8083 nebo 8084), ne přes TCP port 1883. Připojení a historie zpráv se ukládají ve vašem prohlížeči, ne na NAS. Aplikace nemá vlastní přihlášení."
+    },
+    "da-dk": {
+      "descript": "MQTTX Web er en browserbaseret MQTT 5.0-klient fra EMQ. Forbind til enhver MQTT-broker via WebSocket, abonnér på emner med jokertegn, udgiv beskeder som tekst, JSON, Base64 eller Hex, og følg indkommende beskeder i en chatvisning. Håndtér flere forbindelser, og indstil QoS, retain, last will og MQTT 5-egenskaber. Praktisk til test af smart home, IoT og Home Assistant.",
+      "important": "Browseren kan kun nå brokere via MQTT over WebSocket (ws:// eller wss://, f.eks. port 8083 eller 8084), ikke TCP-port 1883. Forbindelser og beskedhistorik gemmes i din egen browser, ikke på NAS'en. Appen har intet eget login."
+    },
+    "nl-nl": {
+      "descript": "MQTTX Web is een MQTT 5.0-client in de browser van EMQ. Maak via WebSocket verbinding met elke MQTT-broker, abonneer je op topics met jokertekens, publiceer berichten als tekst, JSON, Base64 of Hex en volg binnenkomende berichten in een chatweergave. Beheer meerdere verbindingen en stel QoS, retain, last will en MQTT 5-eigenschappen in. Handig om smart home-, IoT- en Home Assistant-opstellingen te testen.",
+      "important": "De browser kan brokers alleen bereiken via MQTT over WebSocket (ws:// of wss://, bijvoorbeeld poort 8083 of 8084), niet via TCP-poort 1883. Verbindingen en berichtgeschiedenis worden in je eigen browser opgeslagen, niet op de NAS. De app heeft geen eigen login."
+    },
+    "nb-no": {
+      "descript": "MQTTX Web er en nettleserbasert MQTT 5.0-klient fra EMQ. Koble til hvilken som helst MQTT-megler via WebSocket, abonner på emner med jokertegn, publiser meldinger som tekst, JSON, Base64 eller Hex, og følg innkommende meldinger i en chatvisning. Håndter flere tilkoblinger og angi QoS, retain, last will og MQTT 5-egenskaper. Nyttig for testing av smarthus, IoT og Home Assistant.",
+      "important": "Nettleseren kan bare nå meglere via MQTT over WebSocket (ws:// eller wss://, for eksempel port 8083 eller 8084), ikke TCP-port 1883. Tilkoblinger og meldingshistorikk lagres i din egen nettleser, ikke på NAS-en. Appen har ingen egen pålogging."
+    },
+    "sv-se": {
+      "descript": "MQTTX Web är en webbläsarbaserad MQTT 5.0-klient från EMQ. Anslut till valfri MQTT-broker via WebSocket, prenumerera på ämnen med jokertecken, publicera meddelanden som text, JSON, Base64 eller Hex och följ inkommande meddelanden i en chattvy. Hantera flera anslutningar och ställ in QoS, retain, last will och MQTT 5-egenskaper. Praktiskt för att testa smarta hem, IoT och Home Assistant.",
+      "important": "Webbläsaren kan bara nå brokers via MQTT over WebSocket (ws:// eller wss://, till exempel port 8083 eller 8084), inte TCP-port 1883. Anslutningar och meddelandehistorik sparas i din egen webbläsare, inte på NAS:en. Appen har ingen egen inloggning."
+    },
+    "el-gr": {
+      "descript": "Το MQTTX Web είναι πρόγραμμα-πελάτης MQTT 5.0 για τον browser από την EMQ. Συνδεθείτε σε οποιονδήποτε MQTT broker μέσω WebSocket, εγγραφείτε σε θέματα με μπαλαντέρ, δημοσιεύστε μηνύματα ως κείμενο, JSON, Base64 ή Hex και παρακολουθήστε τα εισερχόμενα μηνύματα σε προβολή συνομιλίας. Διαχειριστείτε πολλές συνδέσεις και ορίστε QoS, retain, last will και ιδιότητες MQTT 5. Χρήσιμο για δοκιμές έξυπνου σπιτιού, IoT και Home Assistant.",
+      "important": "Ο browser συνδέεται σε brokers μόνο μέσω MQTT over WebSocket (ws:// ή wss://, για παράδειγμα θύρα 8083 ή 8084), όχι μέσω της θύρας TCP 1883. Οι συνδέσεις και το ιστορικό μηνυμάτων αποθηκεύονται στον δικό σας browser, όχι στο NAS. Η εφαρμογή δεν έχει δική της σύνδεση χρήστη."
+    },
+    "ro-ro": {
+      "descript": "MQTTX Web este un client MQTT 5.0 în browser, creat de EMQ. Conectează-te la orice broker MQTT prin WebSocket, abonează-te la topicuri cu wildcard-uri, publică mesaje ca text, JSON, Base64 sau Hex și urmărește mesajele primite într-o vizualizare de tip chat. Gestionează mai multe conexiuni și setează QoS, retain, last will și proprietăți MQTT 5. Util pentru testarea casei inteligente, IoT și Home Assistant.",
+      "important": "Browserul se poate conecta la brokeri doar prin MQTT over WebSocket (ws:// sau wss://, de exemplu portul 8083 sau 8084), nu prin portul TCP 1883. Conexiunile și istoricul mesajelor sunt salvate în browserul tău, nu pe NAS. Aplicația nu are autentificare proprie."
+    },
+    "th-th": {
+      "descript": "MQTTX Web คือไคลเอนต์ MQTT 5.0 แบบใช้งานผ่านเบราว์เซอร์จาก EMQ เชื่อมต่อกับ MQTT broker ใดก็ได้ผ่าน WebSocket สมัครรับหัวข้อด้วยไวลด์การ์ด เผยแพร่ข้อความแบบข้อความธรรมดา JSON, Base64 หรือ Hex และดูข้อความที่เข้ามาในมุมมองแบบแชท จัดการหลายการเชื่อมต่อพร้อมกัน ตั้งค่า QoS, retain, last will และคุณสมบัติ MQTT 5 ได้ เหมาะสำหรับทดสอบบ้านอัจฉริยะ IoT และ Home Assistant",
+      "important": "เบราว์เซอร์เชื่อมต่อ broker ได้เฉพาะผ่าน MQTT over WebSocket (ws:// หรือ wss:// เช่น พอร์ต 8083 หรือ 8084) ไม่สามารถใช้พอร์ต TCP 1883 ได้ การตั้งค่าการเชื่อมต่อและประวัติข้อความเก็บไว้ในเบราว์เซอร์ของคุณ ไม่ได้อยู่บน NAS แอปนี้ไม่มีระบบเข้าสู่ระบบในตัว"
+    },
+    "vi-vn": {
+      "descript": "MQTTX Web là ứng dụng khách MQTT 5.0 chạy trên trình duyệt của EMQ. Kết nối tới bất kỳ MQTT broker nào qua WebSocket, đăng ký chủ đề bằng ký tự đại diện, gửi tin nhắn dạng văn bản, JSON, Base64 hoặc Hex và theo dõi tin nhắn đến trong giao diện kiểu trò chuyện. Quản lý nhiều kết nối, đặt QoS, retain, last will và thuộc tính MQTT 5. Tiện để thử nghiệm nhà thông minh, IoT và Home Assistant.",
+      "important": "Trình duyệt chỉ kết nối được broker qua MQTT over WebSocket (ws:// hoặc wss://, ví dụ cổng 8083 hoặc 8084), không dùng được cổng TCP 1883. Kết nối và lịch sử tin nhắn được lưu trong trình duyệt của bạn, không lưu trên NAS. Ứng dụng không có đăng nhập riêng."
+    },
+    "id-id": {
+      "descript": "MQTTX Web adalah klien MQTT 5.0 berbasis browser dari EMQ. Hubungkan ke broker MQTT mana pun melalui WebSocket, berlangganan topik dengan wildcard, terbitkan pesan sebagai teks, JSON, Base64, atau Hex, dan pantau pesan masuk dalam tampilan seperti obrolan. Kelola beberapa koneksi sekaligus dan atur QoS, retain, last will, serta properti MQTT 5. Berguna untuk menguji rumah pintar, IoT, dan Home Assistant.",
+      "important": "Browser hanya dapat terhubung ke broker melalui MQTT over WebSocket (ws:// atau wss://, misalnya port 8083 atau 8084), bukan port TCP 1883. Koneksi dan riwayat pesan disimpan di browser Anda sendiri, bukan di NAS. Aplikasi ini tidak memiliki login sendiri."
+    },
+    "ar-sa": {
+      "descript": "MQTTX Web عميل MQTT 5.0 يعمل في المتصفح من إنتاج EMQ. اتصل بأي وسيط MQTT عبر WebSocket، واشترك في المواضيع باستخدام أحرف البدل، وانشر الرسائل كنص عادي أو JSON أو Base64 أو Hex، وتابع الرسائل الواردة في عرض يشبه المحادثة. أدر عدة اتصالات في وقت واحد، واضبط QoS وretain وlast will وخصائص MQTT 5. مفيد لاختبار المنزل الذكي وإنترنت الأشياء وHome Assistant.",
+      "important": "لا يمكن للمتصفح الاتصال بالوسيط إلا عبر MQTT over WebSocket (ws:// أو wss://، مثل المنفذ 8083 أو 8084)، وليس عبر منفذ TCP 1883. تُحفظ الاتصالات وسجل الرسائل في متصفحك أنت، وليس على جهاز NAS. لا يحتوي التطبيق على تسجيل دخول خاص به."
+    },
+    "he-il": {
+      "descript": "MQTTX Web הוא לקוח MQTT 5.0 בדפדפן מבית EMQ. התחברו לכל מתווך MQTT דרך WebSocket, הירשמו לנושאים עם תווים כלליים, פרסמו הודעות כטקסט, JSON,‏ Base64 או Hex, ועקבו אחר הודעות נכנסות בתצוגה דמוית צ'אט. נהלו כמה חיבורים במקביל והגדירו QoS,‏ retain,‏ last will ומאפייני MQTT 5. שימושי לבדיקת בית חכם, IoT ו-Home Assistant.",
+      "important": "הדפדפן יכול להתחבר למתווך רק דרך MQTT over WebSocket ‏(ws:// או wss://, למשל פורט 8083 או 8084), לא דרך פורט TCP ‏1883. החיבורים והיסטוריית ההודעות נשמרים בדפדפן שלכם, לא ב-NAS. לאפליקציה אין התחברות משלה."
+    }
+  }
+}

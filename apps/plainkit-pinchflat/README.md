@@ -3,7 +3,7 @@
 Docker app package of [Pinchflat](https://github.com/kieraneglin/pinchflat) for the TOS 7 App Center.
 Upstream project: https://github.com/kieraneglin/pinchflat (AGPL-3.0 license). Images: `keglin/pinchflat:v2025.6.6` (Docker Hub).
 This package only adds the TOS 7 packaging files (config.ini, language file, icon, docker-compose.yml);
-the application itself is the unmodified upstream image. The icon is the upstream project's logo.
+the application itself is the unmodified upstream image. The icon is the upstream project's logo, redrawn as SVG (upstream only ships PNG).
 
 Packaged by PlainKit. Support and feedback: https://github.com/xietoutou/plainkit-tos7-apps/issues
 

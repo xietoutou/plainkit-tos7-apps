@@ -126,5 +126,6 @@
       "descript": "Pinchflat מוריד אוטומטית סרטונים מערוצי YouTube ומרשימות השמעה שאתם עוקבים אחריהם ושומר אותם ב-NAS. צרו פרופילי מדיה לאיכות, פורמט, כתוביות ושמות קבצים, הוסיפו מקור פעם אחת, והעלאות חדשות יורדו לפי לוח זמנים. הקבצים מאורגנים עבור שרתי מדיה כמו Plex, Jellyfin ו-Kodi, עם הזנות RSS לפודקאסטים כאפשרות.",
       "important": "אין התחברות מובנית: כל מי שברשת שלכם ומגיע לפורט יכול להשתמש בו, לכן אל תחשפו אותו לאינטרנט. הסרטונים נשמרים ב-DockerAppData/plainkit-pinchflat/downloads וההגדרות ב-DockerAppData/plainkit-pinchflat/config. הורידו רק תוכן שיש לכם זכות לשמור."
     }
-  }
+  },
+  "icon_note": "The icon is the upstream project's logo, redrawn as SVG (upstream only ships PNG)."
 }
