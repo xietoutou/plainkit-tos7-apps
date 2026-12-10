@@ -2,3 +2,4 @@ tools/TOSAppSelfTestingTool_*
 tools/SHA256SUMS
 __pycache__/
 dist/
+tdp_apps.json
