@@ -1,0 +1,26 @@
+version: "3.8"
+
+services:
+  plainkit-picoclaw:
+    image: sipeed/picoclaw:v0.3.1-launcher
+    container_name: plainkit-picoclaw
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "18800:18800"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-picoclaw/data:/data
+    environment:
+      - HOME=/data
+      - PICOCLAW_HOME=/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:18800/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18800
+    protocol: http

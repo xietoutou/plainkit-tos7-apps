@@ -1,0 +1,130 @@
+{
+  "id": "plainkit-picoclaw",
+  "app_version": "0.3.1",
+  "pkg_rev": "",
+  "image": "sipeed/picoclaw:v0.3.1-launcher",
+  "images": [
+    "sipeed/picoclaw:v0.3.1-launcher"
+  ],
+  "port": 18800,
+  "help": "https://docs.picoclaw.io",
+  "official": "https://picoclaw.io",
+  "upstream_repo": "https://github.com/sipeed/picoclaw",
+  "upstream_license": "MIT",
+  "category": [
+    "Artificial_Intelligence",
+    "Utilities"
+  ],
+  "name": "PicoClaw",
+  "auth": "Sipeed and PicoClaw contributors (packaged by PlainKit)",
+  "icon_note": "The icon is the upstream favicon.svg from the PicoClaw web UI.",
+  "data_paths": [
+    "data -> /data (configuration, dashboard password, agent workspace, memory and logs)"
+  ],
+  "lang": {
+    "en-us": {
+      "descript": "PicoClaw is an ultra-lightweight personal AI assistant from Sipeed, written in Go. Chat with it in the web dashboard, connect it to cloud model providers such as OpenAI, Anthropic, Gemini, DeepSeek, Qwen or OpenRouter, or to a local OpenAI-compatible server such as LocalAI or Ollama, and reach it from Telegram, Discord, Feishu, WeChat and other channels. It supports MCP tools, skills, scheduled tasks and long-term memory.",
+      "important": "On first open, set the dashboard password. You need at least one AI model: add a provider API key, or the address of a local OpenAI-compatible server, under Models, choose it in Chat and click Start Gateway. PicoClaw is still in early development (before 1.0), so keep it on your local network. Data is stored in DockerAppData/plainkit-picoclaw."
+    },
+    "zh-cn": {
+      "descript": "PicoClaw 是 Sipeed（矽速科技）用 Go 编写的超轻量个人 AI 助手。可在网页控制台里直接对话，接入 OpenAI、Anthropic、Gemini、DeepSeek、通义千问、OpenRouter 等云端模型，或 LocalAI、Ollama 等本地 OpenAI 兼容服务，并能通过 Telegram、Discord、飞书、微信等渠道使用。支持 MCP 工具、技能、定时任务和长期记忆。",
+      "important": "首次打开时请设置控制台密码。至少需要一个 AI 模型：在「Models」里填入服务商 API Key，或本地 OpenAI 兼容服务的地址，然后在「Chat」里选中模型并点击「Start Gateway」。PicoClaw 仍处于早期开发阶段（1.0 之前），请只在局域网内使用。数据保存在 DockerAppData/plainkit-picoclaw。"
+    },
+    "zh-hk": {
+      "descript": "PicoClaw 是 Sipeed（矽速科技）以 Go 編寫的超輕量個人 AI 助手。可在網頁控制台直接對話，接入 OpenAI、Anthropic、Gemini、DeepSeek、通義千問、OpenRouter 等雲端模型，或 LocalAI、Ollama 等本地 OpenAI 相容服務，並可透過 Telegram、Discord、飛書、微信等渠道使用。支援 MCP 工具、技能、排程任務和長期記憶。",
+      "important": "首次開啟時請設定控制台密碼。至少需要一個 AI 模型：在「Models」中填入服務商 API Key，或本地 OpenAI 相容服務的位址，然後在「Chat」中選取模型並按「Start Gateway」。PicoClaw 仍處於早期開發階段（1.0 之前），請只在區域網內使用。資料保存在 DockerAppData/plainkit-picoclaw。"
+    },
+    "ko-kr": {
+      "descript": "PicoClaw는 Sipeed가 Go로 만든 초경량 개인 AI 비서입니다. 웹 대시보드에서 대화하고, OpenAI, Anthropic, Gemini, DeepSeek, Qwen, OpenRouter 같은 클라우드 모델이나 LocalAI, Ollama 같은 로컬 OpenAI 호환 서버에 연결하며, Telegram, Discord, Feishu, WeChat 등 채널에서도 사용할 수 있습니다. MCP 도구, 스킬, 예약 작업, 장기 기억을 지원합니다.",
+      "important": "처음 열 때 대시보드 비밀번호를 설정하세요. AI 모델이 최소 하나 필요합니다. Models에서 공급자 API 키나 로컬 OpenAI 호환 서버 주소를 추가하고 Chat에서 모델을 선택한 뒤 Start Gateway를 누르세요. PicoClaw는 아직 초기 개발 단계(1.0 이전)이므로 로컬 네트워크에서만 사용하세요. 데이터는 DockerAppData/plainkit-picoclaw에 저장됩니다."
+    },
+    "ja-jp": {
+      "descript": "PicoClaw は、Sipeed が Go で開発した超軽量のパーソナル AI アシスタントです。Web ダッシュボードで対話でき、OpenAI、Anthropic、Gemini、DeepSeek、Qwen、OpenRouter などのクラウドモデルや、LocalAI、Ollama などのローカル OpenAI 互換サーバーに接続し、Telegram、Discord、Feishu、WeChat などのチャネルからも使えます。MCP ツール、スキル、スケジュールタスク、長期記憶に対応しています。",
+      "important": "初回アクセス時にダッシュボードのパスワードを設定してください。AI モデルが少なくとも 1 つ必要です。Models でプロバイダーの API キーまたはローカル OpenAI 互換サーバーのアドレスを追加し、Chat でモデルを選んで Start Gateway を押します。PicoClaw はまだ初期開発段階（1.0 以前）のため、ローカルネットワーク内で使ってください。データは DockerAppData/plainkit-picoclaw に保存されます。"
+    },
+    "de-de": {
+      "descript": "PicoClaw ist ein ultraleichter persönlicher KI-Assistent von Sipeed, geschrieben in Go. Chatten Sie im Web-Dashboard, verbinden Sie ihn mit Cloud-Anbietern wie OpenAI, Anthropic, Gemini, DeepSeek, Qwen oder OpenRouter oder mit einem lokalen OpenAI-kompatiblen Server wie LocalAI oder Ollama, und erreichen Sie ihn über Telegram, Discord, Feishu, WeChat und weitere Kanäle. Unterstützt MCP-Tools, Skills, geplante Aufgaben und Langzeitgedächtnis.",
+      "important": "Legen Sie beim ersten Öffnen das Dashboard-Passwort fest. Sie benötigen mindestens ein KI-Modell: Fügen Sie unter Models einen API-Schlüssel oder die Adresse eines lokalen OpenAI-kompatiblen Servers hinzu, wählen Sie es im Chat aus und klicken Sie auf Start Gateway. PicoClaw ist noch in früher Entwicklung (vor 1.0), nutzen Sie es daher nur im lokalen Netzwerk. Daten werden in DockerAppData/plainkit-picoclaw gespeichert."
+    },
+    "fr-fr": {
+      "descript": "PicoClaw est un assistant IA personnel ultra-léger développé en Go par Sipeed. Discutez avec lui dans le tableau de bord web, connectez-le à des fournisseurs cloud comme OpenAI, Anthropic, Gemini, DeepSeek, Qwen ou OpenRouter, ou à un serveur local compatible OpenAI comme LocalAI ou Ollama, et utilisez-le depuis Telegram, Discord, Feishu, WeChat et d'autres canaux. Il prend en charge les outils MCP, les compétences, les tâches planifiées et la mémoire à long terme.",
+      "important": "À la première ouverture, définissez le mot de passe du tableau de bord. Il faut au moins un modèle d'IA : ajoutez une clé API ou l'adresse d'un serveur local compatible OpenAI dans Models, choisissez-le dans Chat puis cliquez sur Start Gateway. PicoClaw est encore en développement précoce (avant 1.0) : gardez-le sur votre réseau local. Les données sont stockées dans DockerAppData/plainkit-picoclaw."
+    },
+    "it-it": {
+      "descript": "PicoClaw è un assistente IA personale ultraleggero sviluppato in Go da Sipeed. Chatta nella dashboard web, collegalo a provider cloud come OpenAI, Anthropic, Gemini, DeepSeek, Qwen o OpenRouter, oppure a un server locale compatibile OpenAI come LocalAI o Ollama, e usalo da Telegram, Discord, Feishu, WeChat e altri canali. Supporta strumenti MCP, skill, attività pianificate e memoria a lungo termine.",
+      "important": "Alla prima apertura imposta la password della dashboard. Serve almeno un modello IA: aggiungi in Models una chiave API o l'indirizzo di un server locale compatibile OpenAI, selezionalo in Chat e fai clic su Start Gateway. PicoClaw è ancora in fase iniziale di sviluppo (prima della 1.0), quindi usalo solo nella rete locale. I dati sono salvati in DockerAppData/plainkit-picoclaw."
+    },
+    "es-es": {
+      "descript": "PicoClaw es un asistente personal de IA ultraligero creado en Go por Sipeed. Chatea con él en el panel web, conéctalo a proveedores en la nube como OpenAI, Anthropic, Gemini, DeepSeek, Qwen u OpenRouter, o a un servidor local compatible con OpenAI como LocalAI u Ollama, y úsalo desde Telegram, Discord, Feishu, WeChat y otros canales. Admite herramientas MCP, habilidades, tareas programadas y memoria a largo plazo.",
+      "important": "Al abrirlo por primera vez, establece la contraseña del panel. Necesitas al menos un modelo de IA: añade en Models una clave API o la dirección de un servidor local compatible con OpenAI, selecciónalo en Chat y pulsa Start Gateway. PicoClaw está aún en una fase temprana (antes de la 1.0), así que úsalo solo en tu red local. Los datos se guardan en DockerAppData/plainkit-picoclaw."
+    },
+    "hu-hu": {
+      "descript": "A PicoClaw a Sipeed által Go nyelven írt, rendkívül könnyű személyes AI-asszisztens. A webes vezérlőpulton csevegheti vele, csatlakoztathatja felhőszolgáltatókhoz (OpenAI, Anthropic, Gemini, DeepSeek, Qwen, OpenRouter) vagy helyi, OpenAI-kompatibilis szerverhez (LocalAI, Ollama), és elérheti Telegramon, Discordon, Feishun, WeChaten és más csatornákon. Támogatja az MCP-eszközöket, készségeket, ütemezett feladatokat és a hosszú távú memóriát.",
+      "important": "Első megnyitáskor állítsa be a vezérlőpult jelszavát. Legalább egy AI-modell kell: a Models oldalon adjon meg API-kulcsot vagy egy helyi OpenAI-kompatibilis szerver címét, válassza ki a Chatben, majd kattintson a Start Gateway gombra. A PicoClaw még korai fejlesztési szakaszban van (1.0 előtt), ezért csak helyi hálózaton használja. Az adatok helye: DockerAppData/plainkit-picoclaw."
+    },
+    "pl-pl": {
+      "descript": "PicoClaw to ultralekki osobisty asystent AI od Sipeed, napisany w Go. Rozmawiaj z nim w panelu webowym, podłącz go do dostawców chmurowych, takich jak OpenAI, Anthropic, Gemini, DeepSeek, Qwen czy OpenRouter, albo do lokalnego serwera zgodnego z OpenAI, np. LocalAI lub Ollama, i korzystaj z niego przez Telegram, Discord, Feishu, WeChat i inne kanały. Obsługuje narzędzia MCP, umiejętności, zadania zaplanowane i pamięć długotrwałą.",
+      "important": "Przy pierwszym otwarciu ustaw hasło panelu. Potrzebny jest co najmniej jeden model AI: w Models dodaj klucz API lub adres lokalnego serwera zgodnego z OpenAI, wybierz go w Chat i kliknij Start Gateway. PicoClaw jest wciąż na wczesnym etapie rozwoju (przed 1.0), więc używaj go tylko w sieci lokalnej. Dane są zapisywane w DockerAppData/plainkit-picoclaw."
+    },
+    "tr-tr": {
+      "descript": "PicoClaw, Sipeed tarafından Go ile yazılmış ultra hafif bir kişisel yapay zekâ asistanıdır. Web panelinde sohbet edin; OpenAI, Anthropic, Gemini, DeepSeek, Qwen veya OpenRouter gibi bulut sağlayıcılara ya da LocalAI veya Ollama gibi yerel OpenAI uyumlu bir sunucuya bağlayın; Telegram, Discord, Feishu, WeChat ve diğer kanallardan erişin. MCP araçlarını, becerileri, zamanlanmış görevleri ve uzun süreli belleği destekler.",
+      "important": "İlk açılışta panel parolasını belirleyin. En az bir yapay zekâ modeli gerekir: Models bölümünde bir API anahtarı ya da yerel OpenAI uyumlu sunucunun adresini ekleyin, Chat'te seçin ve Start Gateway'e tıklayın. PicoClaw hâlâ erken geliştirme aşamasında (1.0 öncesi), bu yüzden yalnızca yerel ağda kullanın. Veriler DockerAppData/plainkit-picoclaw içinde saklanır."
+    },
+    "ru-ru": {
+      "descript": "PicoClaw — сверхлёгкий персональный ИИ-ассистент от Sipeed, написанный на Go. Общайтесь с ним в веб-панели, подключайте облачных провайдеров (OpenAI, Anthropic, Gemini, DeepSeek, Qwen, OpenRouter) или локальный OpenAI-совместимый сервер, например LocalAI или Ollama, и используйте его через Telegram, Discord, Feishu, WeChat и другие каналы. Поддерживаются инструменты MCP, навыки, задания по расписанию и долговременная память.",
+      "important": "При первом открытии задайте пароль панели. Нужна хотя бы одна ИИ-модель: в разделе Models добавьте API-ключ провайдера или адрес локального OpenAI-совместимого сервера, выберите модель в Chat и нажмите Start Gateway. PicoClaw ещё на ранней стадии разработки (до 1.0), поэтому используйте его только в локальной сети. Данные хранятся в DockerAppData/plainkit-picoclaw."
+    },
+    "pt-pt": {
+      "descript": "O PicoClaw é um assistente pessoal de IA ultraleve criado em Go pela Sipeed. Converse com ele no painel web, ligue-o a fornecedores na nuvem como OpenAI, Anthropic, Gemini, DeepSeek, Qwen ou OpenRouter, ou a um servidor local compatível com OpenAI como LocalAI ou Ollama, e use-o através do Telegram, Discord, Feishu, WeChat e outros canais. Suporta ferramentas MCP, competências, tarefas agendadas e memória de longo prazo.",
+      "important": "Na primeira abertura, defina a palavra-passe do painel. É necessário pelo menos um modelo de IA: em Models adicione uma chave API ou o endereço de um servidor local compatível com OpenAI, selecione-o em Chat e clique em Start Gateway. O PicoClaw ainda está numa fase inicial (antes da 1.0), por isso use-o apenas na rede local. Os dados são guardados em DockerAppData/plainkit-picoclaw."
+    },
+    "cs-cz": {
+      "descript": "PicoClaw je ultralehký osobní AI asistent od společnosti Sipeed napsaný v Go. Chatujte s ním ve webovém panelu, připojte jej ke cloudovým poskytovatelům jako OpenAI, Anthropic, Gemini, DeepSeek, Qwen nebo OpenRouter, nebo k místnímu serveru kompatibilnímu s OpenAI, například LocalAI či Ollama, a používejte jej přes Telegram, Discord, Feishu, WeChat a další kanály. Podporuje nástroje MCP, dovednosti, plánované úlohy a dlouhodobou paměť.",
+      "important": "Při prvním otevření nastavte heslo panelu. Potřebujete alespoň jeden AI model: v sekci Models přidejte API klíč nebo adresu místního serveru kompatibilního s OpenAI, vyberte jej v Chat a klikněte na Start Gateway. PicoClaw je stále v rané fázi vývoje (před 1.0), proto jej používejte jen v místní síti. Data se ukládají do DockerAppData/plainkit-picoclaw."
+    },
+    "da-dk": {
+      "descript": "PicoClaw er en ultralet personlig AI-assistent fra Sipeed, skrevet i Go. Chat med den i webpanelet, forbind den til cloududbydere som OpenAI, Anthropic, Gemini, DeepSeek, Qwen eller OpenRouter eller til en lokal OpenAI-kompatibel server som LocalAI eller Ollama, og brug den via Telegram, Discord, Feishu, WeChat og andre kanaler. Den understøtter MCP-værktøjer, færdigheder, planlagte opgaver og langtidshukommelse.",
+      "important": "Angiv adgangskoden til panelet første gang, du åbner appen. Du skal bruge mindst én AI-model: Tilføj en API-nøgle eller adressen på en lokal OpenAI-kompatibel server under Models, vælg den i Chat, og klik på Start Gateway. PicoClaw er stadig i tidlig udvikling (før 1.0), så brug den kun på dit lokale netværk. Data gemmes i DockerAppData/plainkit-picoclaw."
+    },
+    "nl-nl": {
+      "descript": "PicoClaw is een ultralichte persoonlijke AI-assistent van Sipeed, geschreven in Go. Chat ermee in het webdashboard, koppel het aan cloudaanbieders zoals OpenAI, Anthropic, Gemini, DeepSeek, Qwen of OpenRouter, of aan een lokale OpenAI-compatibele server zoals LocalAI of Ollama, en gebruik het via Telegram, Discord, Feishu, WeChat en andere kanalen. Ondersteunt MCP-tools, skills, geplande taken en langetermijngeheugen.",
+      "important": "Stel bij de eerste keer openen het dashboardwachtwoord in. Je hebt minstens één AI-model nodig: voeg onder Models een API-sleutel of het adres van een lokale OpenAI-compatibele server toe, kies het in Chat en klik op Start Gateway. PicoClaw is nog in een vroege ontwikkelingsfase (vóór 1.0), gebruik het dus alleen in je lokale netwerk. Gegevens worden opgeslagen in DockerAppData/plainkit-picoclaw."
+    },
+    "nb-no": {
+      "descript": "PicoClaw er en ultralett personlig AI-assistent fra Sipeed, skrevet i Go. Chat med den i nettpanelet, koble den til skyleverandører som OpenAI, Anthropic, Gemini, DeepSeek, Qwen eller OpenRouter, eller til en lokal OpenAI-kompatibel server som LocalAI eller Ollama, og bruk den via Telegram, Discord, Feishu, WeChat og andre kanaler. Den støtter MCP-verktøy, ferdigheter, planlagte oppgaver og langtidsminne.",
+      "important": "Angi passordet til panelet første gang du åpner appen. Du trenger minst én AI-modell: legg til en API-nøkkel eller adressen til en lokal OpenAI-kompatibel server under Models, velg den i Chat og klikk Start Gateway. PicoClaw er fortsatt i tidlig utvikling (før 1.0), så bruk den bare på det lokale nettverket. Data lagres i DockerAppData/plainkit-picoclaw."
+    },
+    "sv-se": {
+      "descript": "PicoClaw är en ultralätt personlig AI-assistent från Sipeed, skriven i Go. Chatta med den i webbpanelen, anslut den till molnleverantörer som OpenAI, Anthropic, Gemini, DeepSeek, Qwen eller OpenRouter, eller till en lokal OpenAI-kompatibel server som LocalAI eller Ollama, och nå den via Telegram, Discord, Feishu, WeChat och andra kanaler. Den stöder MCP-verktyg, färdigheter, schemalagda uppgifter och långtidsminne.",
+      "important": "Ange panelens lösenord första gången du öppnar appen. Du behöver minst en AI-modell: lägg till en API-nyckel eller adressen till en lokal OpenAI-kompatibel server under Models, välj den i Chat och klicka på Start Gateway. PicoClaw är fortfarande i tidig utveckling (före 1.0), så använd den bara i det lokala nätverket. Data lagras i DockerAppData/plainkit-picoclaw."
+    },
+    "el-gr": {
+      "descript": "Το PicoClaw είναι ένας εξαιρετικά ελαφρύς προσωπικός βοηθός AI της Sipeed, γραμμένος σε Go. Συνομιλήστε μαζί του στον πίνακα ελέγχου web, συνδέστε τον με παρόχους cloud όπως OpenAI, Anthropic, Gemini, DeepSeek, Qwen ή OpenRouter, ή με τοπικό διακομιστή συμβατό με OpenAI όπως LocalAI ή Ollama, και χρησιμοποιήστε τον μέσω Telegram, Discord, Feishu, WeChat και άλλων καναλιών. Υποστηρίζει εργαλεία MCP, δεξιότητες, προγραμματισμένες εργασίες και μακροπρόθεσμη μνήμη.",
+      "important": "Στο πρώτο άνοιγμα ορίστε τον κωδικό του πίνακα ελέγχου. Χρειάζεστε τουλάχιστον ένα μοντέλο AI: στο Models προσθέστε κλειδί API ή τη διεύθυνση τοπικού διακομιστή συμβατού με OpenAI, επιλέξτε το στο Chat και πατήστε Start Gateway. Το PicoClaw είναι ακόμη σε πρώιμη ανάπτυξη (πριν το 1.0), γι' αυτό χρησιμοποιήστε το μόνο στο τοπικό δίκτυο. Τα δεδομένα αποθηκεύονται στο DockerAppData/plainkit-picoclaw."
+    },
+    "ro-ro": {
+      "descript": "PicoClaw este un asistent AI personal ultra-ușor dezvoltat în Go de Sipeed. Discută cu el în panoul web, conectează-l la furnizori cloud precum OpenAI, Anthropic, Gemini, DeepSeek, Qwen sau OpenRouter ori la un server local compatibil OpenAI precum LocalAI sau Ollama și folosește-l prin Telegram, Discord, Feishu, WeChat și alte canale. Suportă instrumente MCP, abilități, sarcini programate și memorie pe termen lung.",
+      "important": "La prima deschidere, setează parola panoului. Ai nevoie de cel puțin un model AI: în Models adaugă o cheie API sau adresa unui server local compatibil OpenAI, selectează-l în Chat și apasă Start Gateway. PicoClaw este încă în dezvoltare timpurie (înainte de 1.0), așa că folosește-l doar în rețeaua locală. Datele sunt stocate în DockerAppData/plainkit-picoclaw."
+    },
+    "th-th": {
+      "descript": "PicoClaw คือผู้ช่วย AI ส่วนตัวขนาดเบามากจาก Sipeed เขียนด้วยภาษา Go แชตกับมันได้ในแดชบอร์ดเว็บ เชื่อมต่อกับผู้ให้บริการคลาวด์อย่าง OpenAI, Anthropic, Gemini, DeepSeek, Qwen หรือ OpenRouter หรือเซิร์ฟเวอร์ภายในที่รองรับ OpenAI อย่าง LocalAI หรือ Ollama และใช้งานผ่าน Telegram, Discord, Feishu, WeChat และช่องทางอื่น รองรับเครื่องมือ MCP สกิล งานตามกำหนดเวลา และหน่วยความจำระยะยาว",
+      "important": "เมื่อเปิดครั้งแรก ให้ตั้งรหัสผ่านแดชบอร์ด ต้องมีโมเดล AI อย่างน้อยหนึ่งตัว: เพิ่ม API key หรือที่อยู่ของเซิร์ฟเวอร์ภายในที่รองรับ OpenAI ในหน้า Models เลือกโมเดลในหน้า Chat แล้วกด Start Gateway PicoClaw ยังอยู่ในช่วงพัฒนาเริ่มต้น (ก่อน 1.0) จึงควรใช้เฉพาะในเครือข่ายภายใน ข้อมูลเก็บไว้ที่ DockerAppData/plainkit-picoclaw"
+    },
+    "vi-vn": {
+      "descript": "PicoClaw là trợ lý AI cá nhân siêu nhẹ do Sipeed phát triển bằng Go. Trò chuyện trong bảng điều khiển web, kết nối với nhà cung cấp đám mây như OpenAI, Anthropic, Gemini, DeepSeek, Qwen hoặc OpenRouter, hoặc máy chủ cục bộ tương thích OpenAI như LocalAI hay Ollama, và dùng qua Telegram, Discord, Feishu, WeChat cùng các kênh khác. Hỗ trợ công cụ MCP, kỹ năng, tác vụ hẹn giờ và bộ nhớ dài hạn.",
+      "important": "Lần đầu mở, hãy đặt mật khẩu bảng điều khiển. Cần ít nhất một mô hình AI: thêm API key hoặc địa chỉ máy chủ cục bộ tương thích OpenAI trong Models, chọn mô hình trong Chat rồi bấm Start Gateway. PicoClaw vẫn đang ở giai đoạn phát triển sớm (trước 1.0), vì vậy chỉ nên dùng trong mạng nội bộ. Dữ liệu được lưu trong DockerAppData/plainkit-picoclaw."
+    },
+    "id-id": {
+      "descript": "PicoClaw adalah asisten AI pribadi yang sangat ringan dari Sipeed, ditulis dengan Go. Mengobrol di dasbor web, hubungkan ke penyedia cloud seperti OpenAI, Anthropic, Gemini, DeepSeek, Qwen, atau OpenRouter, atau ke server lokal yang kompatibel dengan OpenAI seperti LocalAI atau Ollama, dan gunakan lewat Telegram, Discord, Feishu, WeChat, serta kanal lain. Mendukung alat MCP, skill, tugas terjadwal, dan memori jangka panjang.",
+      "important": "Saat pertama dibuka, atur kata sandi dasbor. Diperlukan setidaknya satu model AI: tambahkan API key atau alamat server lokal yang kompatibel dengan OpenAI di Models, pilih di Chat, lalu klik Start Gateway. PicoClaw masih dalam tahap pengembangan awal (sebelum 1.0), jadi gunakan hanya di jaringan lokal. Data disimpan di DockerAppData/plainkit-picoclaw."
+    },
+    "ar-sa": {
+      "descript": "PicoClaw مساعد ذكاء اصطناعي شخصي خفيف للغاية من Sipeed مكتوب بلغة Go. تحدث معه في لوحة التحكم على الويب، واربطه بمزودي السحابة مثل OpenAI وAnthropic وGemini وDeepSeek وQwen وOpenRouter، أو بخادم محلي متوافق مع OpenAI مثل LocalAI أو Ollama، واستخدمه عبر Telegram وDiscord وFeishu وWeChat وقنوات أخرى. يدعم أدوات MCP والمهارات والمهام المجدولة والذاكرة طويلة المدى.",
+      "important": "عند الفتح لأول مرة عيّن كلمة مرور لوحة التحكم. تحتاج إلى نموذج ذكاء اصطناعي واحد على الأقل: أضف مفتاح API أو عنوان خادم محلي متوافق مع OpenAI في Models، واختره في Chat ثم انقر Start Gateway. لا يزال PicoClaw في مرحلة تطوير مبكرة (قبل 1.0)، لذا استخدمه داخل الشبكة المحلية فقط. تُحفظ البيانات في DockerAppData/plainkit-picoclaw."
+    },
+    "he-il": {
+      "descript": "PicoClaw הוא עוזר AI אישי קל במיוחד מבית Sipeed, שנכתב ב-Go. שוחחו איתו בלוח הבקרה בדפדפן, חברו אותו לספקי ענן כמו OpenAI,‏ Anthropic,‏ Gemini,‏ DeepSeek,‏ Qwen או OpenRouter, או לשרת מקומי תואם OpenAI כמו LocalAI או Ollama, והשתמשו בו דרך Telegram,‏ Discord,‏ Feishu,‏ WeChat וערוצים נוספים. הוא תומך בכלי MCP, מיומנויות, משימות מתוזמנות וזיכרון ארוך טווח.",
+      "important": "בפתיחה הראשונה הגדירו סיסמה ללוח הבקרה. נדרש לפחות מודל AI אחד: הוסיפו ב-Models מפתח API או כתובת של שרת מקומי תואם OpenAI, בחרו אותו ב-Chat ולחצו Start Gateway. ‏PicoClaw עדיין בשלב פיתוח מוקדם (לפני 1.0), לכן השתמשו בו רק ברשת המקומית. הנתונים נשמרים ב-DockerAppData/plainkit-picoclaw."
+    }
+  }
+}
