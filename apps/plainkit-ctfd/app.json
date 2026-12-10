@@ -1,0 +1,127 @@
+{
+  "id": "plainkit-ctfd",
+  "app_version": "3.8.9",
+  "pkg_rev": "",
+  "image": "ctfd/ctfd:3.8.9",
+  "images": ["ctfd/ctfd:3.8.9"],
+  "port": 18000,
+  "help": "https://docs.ctfd.io",
+  "official": "https://ctfd.io",
+  "upstream_repo": "https://github.com/CTFd/CTFd",
+  "upstream_license": "Apache-2.0",
+  "category": ["Security", "Web_Services"],
+  "name": "CTFd",
+  "auth": "CTFd LLC and contributors (packaged by PlainKit)",
+  "icon_note": "The icon is the flag-and-keyhole \"d\" from the upstream CTFd logo (CTFd/themes/core/static/img/logo.png), cropped to a square and traced into a plain vector SVG.",
+  "data_paths": [
+    "data -> /var/data (SQLite database ctfd.db and the session signing key, created on first start)",
+    "uploads -> /var/uploads (challenge files and uploaded images)",
+    "logs -> /var/log/CTFd (login, registration and submission logs)"
+  ],
+  "lang": {
+    "en-us": {
+      "descript": "CTFd is a Capture The Flag framework for running security competitions, workshops and training. Create challenges with flags, hints, files and dynamic scoring, let players register on their own or as teams, and follow the action on a live scoreboard. It includes an admin panel with statistics, submissions and notifications, custom pages and themes, and plugin support.",
+      "important": "Open CTFd right after installing and finish the setup wizard: the first person who opens it creates the admin account in the Administration step. On that step the box that subscribes your email to the CTFd LLC newsletter is ticked by default; untick it if you do not want that. CTFd starts in Team Mode, so players register and then create or join a team. This package uses an SQLite database, which suits small events such as classes or clubs. Data is stored in DockerAppData/plainkit-ctfd."
+    },
+    "zh-cn": {
+      "descript": "CTFd 是一个夺旗赛（CTF）平台，用于举办网络安全比赛、工作坊和培训。可以创建带 flag、提示、附件和动态分值的题目，让选手以个人或团队身份自行注册，并在实时排行榜上查看进展。内置管理后台，提供统计、提交记录和通知，支持自定义页面、主题和插件。",
+      "important": "安装后请立即打开 CTFd 并完成设置向导：第一个打开的人会在「Administration」步骤中创建管理员账号。该步骤里订阅 CTFd LLC 新闻邮件的复选框默认是勾选的，如不需要请取消。CTFd 默认为团队模式，选手注册后需要创建或加入一个团队。本应用使用 SQLite 数据库，适合班级、社团等小型活动。数据保存在 DockerAppData/plainkit-ctfd。"
+    },
+    "zh-hk": {
+      "descript": "CTFd 是一個奪旗賽（CTF）平台，用於舉辦網絡安全比賽、工作坊和培訓。可建立附有 flag、提示、附件和動態分值的題目，讓參賽者以個人或團隊身分自行註冊，並在即時排行榜上查看進度。內建管理後台，提供統計、提交記錄和通知，支援自訂頁面、主題和外掛。",
+      "important": "安裝後請立即開啟 CTFd 並完成設定精靈：第一個開啟的人會在「Administration」步驟中建立管理員帳號。該步驟中訂閱 CTFd LLC 電子報的勾選框預設為已勾選，如不需要請取消。CTFd 預設為團隊模式，參賽者註冊後需要建立或加入一個團隊。本應用使用 SQLite 資料庫，適合班級、學會等小型活動。資料儲存在 DockerAppData/plainkit-ctfd。"
+    },
+    "ko-kr": {
+      "descript": "CTFd는 보안 대회, 워크숍, 교육을 운영하기 위한 CTF(Capture The Flag) 플랫폼입니다. 플래그, 힌트, 파일, 동적 점수를 갖춘 문제를 만들고, 참가자가 개인 또는 팀으로 직접 가입하게 하며, 실시간 스코어보드로 진행 상황을 볼 수 있습니다. 통계, 제출 기록, 알림이 있는 관리자 패널과 사용자 정의 페이지, 테마, 플러그인을 지원합니다.",
+      "important": "설치 직후 CTFd를 열어 설정 마법사를 완료하세요. 처음 여는 사람이 Administration 단계에서 관리자 계정을 만듭니다. 이 단계에서 CTFd LLC 뉴스레터에 이메일을 구독하는 체크박스가 기본으로 선택되어 있으니 원하지 않으면 해제하세요. CTFd는 팀 모드로 시작하므로 참가자는 가입 후 팀을 만들거나 가입해야 합니다. 이 패키지는 SQLite 데이터베이스를 사용하며 수업이나 동아리 같은 소규모 행사에 적합합니다. 데이터는 DockerAppData/plainkit-ctfd에 저장됩니다."
+    },
+    "ja-jp": {
+      "descript": "CTFd は、セキュリティコンテスト、ワークショップ、トレーニングを開催するための CTF（Capture The Flag）プラットフォームです。フラグ、ヒント、ファイル、動的スコアを持つ問題を作成し、参加者に個人またはチームで登録してもらい、リアルタイムのスコアボードで状況を確認できます。統計、提出履歴、通知を備えた管理画面のほか、カスタムページ、テーマ、プラグインにも対応しています。",
+      "important": "インストール後すぐに CTFd を開き、セットアップウィザードを完了してください。最初に開いた人が Administration の手順で管理者アカウントを作成します。この手順では CTFd LLC のニュースレターにメールアドレスを登録するチェックボックスが既定でオンになっているので、不要ならオフにしてください。CTFd はチームモードで始まるため、参加者は登録後にチームを作成するか参加します。このパッケージは SQLite データベースを使用しており、授業やサークルなどの小規模イベントに向いています。データは DockerAppData/plainkit-ctfd に保存されます。"
+    },
+    "de-de": {
+      "descript": "CTFd ist eine Capture-the-Flag-Plattform für Sicherheitswettbewerbe, Workshops und Schulungen. Erstellen Sie Aufgaben mit Flags, Hinweisen, Dateien und dynamischer Punktvergabe, lassen Sie Teilnehmende sich allein oder als Team registrieren und verfolgen Sie alles auf einer Live-Rangliste. Dazu gehören ein Admin-Bereich mit Statistiken, Einreichungen und Benachrichtigungen sowie eigene Seiten, Themes und Plugins.",
+      "important": "Öffnen Sie CTFd direkt nach der Installation und schließen Sie den Einrichtungsassistenten ab: Wer es zuerst öffnet, legt im Schritt Administration das Admin-Konto an. In diesem Schritt ist das Kästchen für den Newsletter von CTFd LLC standardmäßig angehakt; entfernen Sie den Haken, wenn Sie das nicht möchten. CTFd startet im Team-Modus, Teilnehmende registrieren sich und gründen dann ein Team oder treten einem bei. Dieses Paket nutzt eine SQLite-Datenbank und eignet sich für kleine Veranstaltungen wie Kurse oder Vereine. Die Daten liegen in DockerAppData/plainkit-ctfd."
+    },
+    "fr-fr": {
+      "descript": "CTFd est une plateforme Capture The Flag pour organiser des compétitions de sécurité, des ateliers et des formations. Créez des épreuves avec flags, indices, fichiers et score dynamique, laissez les joueurs s'inscrire seuls ou en équipe et suivez la partie sur un tableau des scores en direct. Elle comprend un panneau d'administration avec statistiques, soumissions et notifications, ainsi que des pages personnalisées, des thèmes et des plugins.",
+      "important": "Ouvrez CTFd juste après l'installation et terminez l'assistant de configuration : la première personne qui l'ouvre crée le compte administrateur à l'étape Administration. À cette étape, la case qui abonne votre e-mail à la newsletter de CTFd LLC est cochée par défaut ; décochez-la si vous ne le souhaitez pas. CTFd démarre en mode équipe : les joueurs s'inscrivent puis créent ou rejoignent une équipe. Ce paquet utilise une base SQLite, adaptée aux petits événements comme des cours ou des clubs. Les données sont stockées dans DockerAppData/plainkit-ctfd."
+    },
+    "it-it": {
+      "descript": "CTFd è una piattaforma Capture The Flag per organizzare gare di sicurezza, workshop e formazione. Crea sfide con flag, suggerimenti, file e punteggio dinamico, lascia che i giocatori si registrino da soli o in squadra e segui la gara su una classifica in tempo reale. Include un pannello di amministrazione con statistiche, invii e notifiche, oltre a pagine personalizzate, temi e plugin.",
+      "important": "Apri CTFd subito dopo l'installazione e completa la procedura guidata: la prima persona che lo apre crea l'account amministratore nel passaggio Administration. In quel passaggio la casella che iscrive la tua e-mail alla newsletter di CTFd LLC è selezionata per impostazione predefinita; deselezionala se non lo desideri. CTFd parte in modalità squadra, quindi i giocatori si registrano e poi creano o entrano in una squadra. Questo pacchetto usa un database SQLite, adatto a piccoli eventi come corsi o club. I dati sono salvati in DockerAppData/plainkit-ctfd."
+    },
+    "es-es": {
+      "descript": "CTFd es una plataforma Capture The Flag para organizar competiciones de seguridad, talleres y formación. Crea retos con flags, pistas, archivos y puntuación dinámica, deja que los jugadores se registren solos o en equipo y sigue la partida en un marcador en directo. Incluye un panel de administración con estadísticas, envíos y notificaciones, además de páginas personalizadas, temas y plugins.",
+      "important": "Abre CTFd justo después de instalarlo y completa el asistente de configuración: la primera persona que lo abra crea la cuenta de administrador en el paso Administration. En ese paso la casilla que suscribe tu correo al boletín de CTFd LLC viene marcada; desmárcala si no lo quieres. CTFd empieza en modo equipo, así que los jugadores se registran y luego crean un equipo o se unen a uno. Este paquete usa una base de datos SQLite, adecuada para eventos pequeños como clases o clubes. Los datos se guardan en DockerAppData/plainkit-ctfd."
+    },
+    "hu-hu": {
+      "descript": "A CTFd egy Capture The Flag platform biztonsági versenyek, workshopok és képzések szervezéséhez. Készítsen feladatokat flagekkel, tippekkel, fájlokkal és dinamikus pontozással, engedje, hogy a játékosok egyénileg vagy csapatban regisztráljanak, és kövesse az eseményeket élő eredménytáblán. Van benne statisztikákat, beküldéseket és értesítéseket mutató admin felület, egyéni oldalak, témák és bővítmények.",
+      "important": "Telepítés után azonnal nyissa meg a CTFd-t, és fejezze be a beállítási varázslót: aki elsőként megnyitja, az hozza létre a rendszergazdai fiókot az Administration lépésben. Ebben a lépésben a CTFd LLC hírlevelére feliratkoztató jelölőnégyzet alapértelmezés szerint be van jelölve; ha nem kéri, vegye ki a jelölést. A CTFd csapatmódban indul, így a játékosok regisztráció után csapatot hoznak létre vagy csatlakoznak egyhez. Ez a csomag SQLite-adatbázist használ, ami kisebb eseményekhez, például órákhoz vagy klubokhoz való. Az adatok helye: DockerAppData/plainkit-ctfd."
+    },
+    "pl-pl": {
+      "descript": "CTFd to platforma Capture The Flag do prowadzenia zawodów z bezpieczeństwa, warsztatów i szkoleń. Twórz zadania z flagami, podpowiedziami, plikami i dynamiczną punktacją, pozwól graczom rejestrować się samodzielnie lub w drużynach i śledź rozgrywkę na tablicy wyników na żywo. Zawiera panel administracyjny ze statystykami, zgłoszeniami i powiadomieniami oraz własne strony, motywy i wtyczki.",
+      "important": "Otwórz CTFd zaraz po instalacji i dokończ kreatora konfiguracji: pierwsza osoba, która go otworzy, tworzy konto administratora w kroku Administration. W tym kroku pole zapisujące Twój e-mail do newslettera CTFd LLC jest domyślnie zaznaczone; odznacz je, jeśli tego nie chcesz. CTFd startuje w trybie drużynowym, więc gracze rejestrują się, a potem tworzą drużynę lub do niej dołączają. Ten pakiet używa bazy SQLite, odpowiedniej dla małych wydarzeń, takich jak zajęcia czy koła zainteresowań. Dane są przechowywane w DockerAppData/plainkit-ctfd."
+    },
+    "tr-tr": {
+      "descript": "CTFd, güvenlik yarışmaları, atölyeler ve eğitimler düzenlemek için bir Capture The Flag platformudur. Bayrak, ipucu, dosya ve dinamik puanlı görevler oluşturun, oyuncuların tek başına veya takım olarak kaydolmasına izin verin ve her şeyi canlı skor tablosunda izleyin. İstatistikler, gönderimler ve bildirimler içeren bir yönetim paneli ile özel sayfalar, temalar ve eklenti desteği sunar.",
+      "important": "Kurulumdan hemen sonra CTFd'yi açın ve kurulum sihirbazını tamamlayın: onu ilk açan kişi Administration adımında yönetici hesabını oluşturur. Bu adımda e-postanızı CTFd LLC bültenine kaydeden kutu varsayılan olarak işaretlidir; istemiyorsanız işareti kaldırın. CTFd Takım Modunda başlar, bu yüzden oyuncular kaydolduktan sonra bir takım kurar veya bir takıma katılır. Bu paket SQLite veritabanı kullanır ve dersler ya da kulüpler gibi küçük etkinlikler için uygundur. Veriler DockerAppData/plainkit-ctfd içinde saklanır."
+    },
+    "ru-ru": {
+      "descript": "CTFd — платформа Capture The Flag для проведения соревнований по информационной безопасности, мастер-классов и обучения. Создавайте задания с флагами, подсказками, файлами и динамическим начислением очков, позволяйте игрокам регистрироваться самостоятельно или командами и следите за ходом игры на таблице результатов в реальном времени. Есть панель администратора со статистикой, отправками и уведомлениями, а также свои страницы, темы и плагины.",
+      "important": "Откройте CTFd сразу после установки и пройдите мастер настройки: тот, кто откроет его первым, создаёт учётную запись администратора на шаге Administration. На этом шаге флажок подписки вашего адреса на рассылку CTFd LLC установлен по умолчанию; снимите его, если она вам не нужна. CTFd запускается в командном режиме, поэтому игроки регистрируются, а затем создают команду или вступают в неё. Этот пакет использует базу данных SQLite, подходящую для небольших мероприятий, например занятий или клубов. Данные хранятся в DockerAppData/plainkit-ctfd."
+    },
+    "pt-pt": {
+      "descript": "O CTFd é uma plataforma Capture The Flag para organizar competições de segurança, workshops e formações. Crie desafios com flags, dicas, ficheiros e pontuação dinâmica, deixe os jogadores registarem-se sozinhos ou em equipa e acompanhe tudo num quadro de pontuação em direto. Inclui um painel de administração com estatísticas, submissões e notificações, além de páginas personalizadas, temas e plugins.",
+      "important": "Abra o CTFd logo após a instalação e conclua o assistente de configuração: a primeira pessoa a abri-lo cria a conta de administrador no passo Administration. Nesse passo, a caixa que inscreve o seu e-mail na newsletter da CTFd LLC vem assinalada; desmarque-a se não quiser. O CTFd começa em modo de equipa, por isso os jogadores registam-se e depois criam ou entram numa equipa. Este pacote usa uma base de dados SQLite, adequada a eventos pequenos como aulas ou clubes. Os dados ficam guardados em DockerAppData/plainkit-ctfd."
+    },
+    "cs-cz": {
+      "descript": "CTFd je platforma Capture The Flag pro pořádání bezpečnostních soutěží, workshopů a školení. Vytvářejte úlohy s vlajkami, nápovědami, soubory a dynamickým bodováním, nechte hráče registrovat se samostatně nebo v týmech a sledujte průběh na živé tabulce výsledků. Obsahuje administraci se statistikami, odevzdáními a oznámeními a podporuje vlastní stránky, motivy a pluginy.",
+      "important": "Otevřete CTFd hned po instalaci a dokončete průvodce nastavením: kdo jej otevře první, vytvoří v kroku Administration účet správce. V tomto kroku je políčko pro přihlášení vašeho e-mailu k newsletteru CTFd LLC ve výchozím stavu zaškrtnuté; pokud o něj nestojíte, zrušte jej. CTFd začíná v týmovém režimu, takže se hráči zaregistrují a pak vytvoří tým nebo se k nějakému připojí. Tento balíček používá databázi SQLite, vhodnou pro menší akce, jako jsou kurzy nebo kroužky. Data jsou uložena v DockerAppData/plainkit-ctfd."
+    },
+    "da-dk": {
+      "descript": "CTFd er en Capture The Flag-platform til sikkerhedskonkurrencer, workshops og undervisning. Opret opgaver med flag, tip, filer og dynamisk pointgivning, lad deltagerne tilmelde sig alene eller som hold, og følg med på en live resultattavle. Den har et administrationspanel med statistik, indsendelser og notifikationer samt egne sider, temaer og plugins.",
+      "important": "Åbn CTFd lige efter installationen, og gennemfør opsætningsguiden: den første, der åbner den, opretter administratorkontoen i trinnet Administration. I det trin er feltet, der tilmelder din e-mail CTFd LLC's nyhedsbrev, markeret som standard; fjern markeringen, hvis du ikke ønsker det. CTFd starter i holdtilstand, så deltagerne tilmelder sig og opretter eller tilslutter sig et hold. Pakken bruger en SQLite-database, som passer til små arrangementer som undervisning eller klubber. Data gemmes i DockerAppData/plainkit-ctfd."
+    },
+    "nl-nl": {
+      "descript": "CTFd is een Capture The Flag-platform voor beveiligingswedstrijden, workshops en trainingen. Maak opdrachten met flags, hints, bestanden en dynamische puntentelling, laat spelers zich alleen of als team registreren en volg alles op een live scorebord. Het bevat een beheerpaneel met statistieken, inzendingen en meldingen en ondersteunt eigen pagina's, thema's en plug-ins.",
+      "important": "Open CTFd direct na de installatie en rond de installatiewizard af: wie het als eerste opent, maakt in de stap Administration het beheerdersaccount aan. In die stap staat het vakje dat je e-mailadres aanmeldt voor de nieuwsbrief van CTFd LLC standaard aangevinkt; vink het uit als je dat niet wilt. CTFd start in teammodus, dus spelers registreren zich en maken daarna een team aan of sluiten zich bij een team aan. Dit pakket gebruikt een SQLite-database, geschikt voor kleine evenementen zoals lessen of clubs. Gegevens worden opgeslagen in DockerAppData/plainkit-ctfd."
+    },
+    "nb-no": {
+      "descript": "CTFd er en Capture The Flag-plattform for sikkerhetskonkurranser, verksteder og opplæring. Lag oppgaver med flagg, hint, filer og dynamisk poenggiving, la deltakerne registrere seg alene eller som lag, og følg med på en direkte resultattavle. Den har et administrasjonspanel med statistikk, innsendinger og varsler, og støtter egne sider, temaer og programtillegg.",
+      "important": "Åpne CTFd rett etter installasjonen og fullfør oppsettsveiviseren: den første som åpner den, oppretter administratorkontoen i trinnet Administration. I det trinnet er boksen som melder e-posten din på nyhetsbrevet til CTFd LLC, avkrysset som standard; fjern krysset hvis du ikke ønsker det. CTFd starter i lagmodus, så deltakerne registrerer seg og oppretter eller blir med i et lag. Pakken bruker en SQLite-database, som passer for små arrangementer som undervisning eller klubber. Data lagres i DockerAppData/plainkit-ctfd."
+    },
+    "sv-se": {
+      "descript": "CTFd är en Capture The Flag-plattform för säkerhetstävlingar, workshoppar och utbildning. Skapa uppgifter med flaggor, ledtrådar, filer och dynamisk poängsättning, låt deltagarna registrera sig själva eller som lag och följ tävlingen på en resultattavla i realtid. Den har en adminpanel med statistik, inskick och aviseringar samt egna sidor, teman och tillägg.",
+      "important": "Öppna CTFd direkt efter installationen och slutför installationsguiden: den som öppnar den först skapar administratörskontot i steget Administration. I det steget är rutan som prenumererar din e-post på CTFd LLC:s nyhetsbrev förvald; avmarkera den om du inte vill det. CTFd startar i lagläge, så deltagarna registrerar sig och skapar eller går med i ett lag. Paketet använder en SQLite-databas, som passar små evenemang som lektioner eller klubbar. Data sparas i DockerAppData/plainkit-ctfd."
+    },
+    "el-gr": {
+      "descript": "Το CTFd είναι μια πλατφόρμα Capture The Flag για διοργάνωση διαγωνισμών ασφάλειας, εργαστηρίων και εκπαίδευσης. Δημιουργήστε δοκιμασίες με flags, υποδείξεις, αρχεία και δυναμική βαθμολογία, αφήστε τους παίκτες να εγγράφονται μόνοι ή ως ομάδες και παρακολουθήστε τη δράση σε ζωντανό πίνακα κατάταξης. Περιλαμβάνει πίνακα διαχείρισης με στατιστικά, υποβολές και ειδοποιήσεις, καθώς και προσαρμοσμένες σελίδες, θέματα και πρόσθετα.",
+      "important": "Ανοίξτε το CTFd αμέσως μετά την εγκατάσταση και ολοκληρώστε τον οδηγό ρύθμισης: όποιος το ανοίξει πρώτος δημιουργεί τον λογαριασμό διαχειριστή στο βήμα Administration. Σε αυτό το βήμα το πλαίσιο που εγγράφει το email σας στο ενημερωτικό δελτίο της CTFd LLC είναι επιλεγμένο από προεπιλογή· αποεπιλέξτε το αν δεν το θέλετε. Το CTFd ξεκινά σε λειτουργία ομάδων, οπότε οι παίκτες εγγράφονται και μετά δημιουργούν ή μπαίνουν σε ομάδα. Το πακέτο χρησιμοποιεί βάση δεδομένων SQLite, κατάλληλη για μικρές εκδηλώσεις όπως μαθήματα ή λέσχες. Τα δεδομένα αποθηκεύονται στο DockerAppData/plainkit-ctfd."
+    },
+    "ro-ro": {
+      "descript": "CTFd este o platformă Capture The Flag pentru organizarea de competiții de securitate, ateliere și cursuri. Creați provocări cu flag-uri, indicii, fișiere și punctaj dinamic, lăsați jucătorii să se înregistreze individual sau în echipe și urmăriți totul pe un clasament în timp real. Include un panou de administrare cu statistici, trimiteri și notificări, plus pagini personalizate, teme și pluginuri.",
+      "important": "Deschideți CTFd imediat după instalare și finalizați asistentul de configurare: prima persoană care îl deschide creează contul de administrator la pasul Administration. La acest pas, căsuța care vă abonează e-mailul la buletinul informativ CTFd LLC este bifată implicit; debifați-o dacă nu doriți. CTFd pornește în modul echipă, așa că jucătorii se înregistrează și apoi creează sau se alătură unei echipe. Pachetul folosește o bază de date SQLite, potrivită pentru evenimente mici, precum cursuri sau cluburi. Datele sunt stocate în DockerAppData/plainkit-ctfd."
+    },
+    "th-th": {
+      "descript": "CTFd คือแพลตฟอร์ม Capture The Flag สำหรับจัดการแข่งขันด้านความปลอดภัย เวิร์กช็อป และการฝึกอบรม สร้างโจทย์ที่มี flag คำใบ้ ไฟล์ และคะแนนแบบไดนามิก ให้ผู้เล่นสมัครเองแบบเดี่ยวหรือเป็นทีม และติดตามการแข่งขันบนกระดานคะแนนแบบเรียลไทม์ มีแผงผู้ดูแลพร้อมสถิติ ประวัติการส่ง และการแจ้งเตือน รองรับหน้าเว็บ ธีม และปลั๊กอินแบบกำหนดเอง",
+      "important": "เปิด CTFd ทันทีหลังติดตั้งและทำตัวช่วยตั้งค่าให้เสร็จ คนแรกที่เปิดจะเป็นผู้สร้างบัญชีผู้ดูแลในขั้นตอน Administration ในขั้นตอนนี้ช่องสมัครรับจดหมายข่าวของ CTFd LLC ด้วยอีเมลของคุณถูกเลือกไว้โดยค่าเริ่มต้น หากไม่ต้องการให้เอาเครื่องหมายออก CTFd เริ่มในโหมดทีม ผู้เล่นจึงต้องสมัครแล้วสร้างหรือเข้าร่วมทีม แพ็กเกจนี้ใช้ฐานข้อมูล SQLite เหมาะกับกิจกรรมขนาดเล็ก เช่น ชั้นเรียนหรือชมรม ข้อมูลจัดเก็บใน DockerAppData/plainkit-ctfd"
+    },
+    "vi-vn": {
+      "descript": "CTFd là nền tảng Capture The Flag để tổ chức cuộc thi bảo mật, hội thảo và đào tạo. Tạo thử thách có flag, gợi ý, tệp và chấm điểm động, cho người chơi tự đăng ký cá nhân hoặc theo đội, và theo dõi diễn biến trên bảng xếp hạng trực tiếp. Có bảng quản trị với thống kê, lượt nộp và thông báo, cùng trang tùy chỉnh, giao diện và plugin.",
+      "important": "Hãy mở CTFd ngay sau khi cài đặt và hoàn tất trình hướng dẫn thiết lập: người mở đầu tiên sẽ tạo tài khoản quản trị ở bước Administration. Ở bước này, ô đăng ký email của bạn nhận bản tin của CTFd LLC được chọn sẵn; hãy bỏ chọn nếu không muốn. CTFd khởi đầu ở chế độ đội, nên người chơi đăng ký rồi tạo hoặc tham gia một đội. Gói này dùng cơ sở dữ liệu SQLite, phù hợp với sự kiện nhỏ như lớp học hoặc câu lạc bộ. Dữ liệu được lưu tại DockerAppData/plainkit-ctfd."
+    },
+    "id-id": {
+      "descript": "CTFd adalah platform Capture The Flag untuk menyelenggarakan kompetisi keamanan, lokakarya, dan pelatihan. Buat tantangan dengan flag, petunjuk, file, dan skor dinamis, biarkan pemain mendaftar sendiri atau sebagai tim, dan ikuti jalannya permainan di papan skor langsung. Tersedia panel admin dengan statistik, kiriman, dan notifikasi, serta dukungan halaman kustom, tema, dan plugin.",
+      "important": "Buka CTFd segera setelah dipasang dan selesaikan panduan penyiapan: orang pertama yang membukanya akan membuat akun admin di langkah Administration. Pada langkah ini kotak yang mendaftarkan email Anda ke buletin CTFd LLC sudah dicentang secara bawaan; hapus centangnya jika tidak ingin. CTFd dimulai dalam Mode Tim, jadi pemain mendaftar lalu membuat atau bergabung dengan tim. Paket ini memakai basis data SQLite, cocok untuk acara kecil seperti kelas atau klub. Data disimpan di DockerAppData/plainkit-ctfd."
+    },
+    "ar-sa": {
+      "descript": "CTFd منصة Capture The Flag لتنظيم مسابقات الأمن السيبراني وورش العمل والتدريب. أنشئ تحديات تتضمن أعلامًا وتلميحات وملفات ونقاطًا ديناميكية، ودع اللاعبين يسجلون بأنفسهم أفرادًا أو فرقًا، وتابع المنافسة على لوحة نتائج مباشرة. تتضمن لوحة إدارة بالإحصاءات والإرسالات والإشعارات، وتدعم الصفحات المخصصة والسمات والإضافات.",
+      "important": "افتح CTFd فور التثبيت وأكمل معالج الإعداد: أول شخص يفتحه هو من ينشئ حساب المسؤول في خطوة Administration. في هذه الخطوة يكون مربع اشتراك بريدك في النشرة الإخبارية لشركة CTFd LLC محددًا افتراضيًا؛ ألغِ تحديده إن لم ترغب في ذلك. يبدأ CTFd في وضع الفرق، لذا يسجل اللاعبون ثم ينشئون فريقًا أو ينضمون إليه. تستخدم هذه الحزمة قاعدة بيانات SQLite المناسبة للفعاليات الصغيرة مثل الفصول الدراسية أو النوادي. تُحفظ البيانات في DockerAppData/plainkit-ctfd."
+    },
+    "he-il": {
+      "descript": "CTFd היא פלטפורמת Capture The Flag לארגון תחרויות אבטחה, סדנאות והדרכות. צרו אתגרים עם דגלים, רמזים, קבצים וניקוד דינמי, אפשרו לשחקנים להירשם לבד או כקבוצות, ועקבו אחר המשחק בטבלת ניקוד חיה. כוללת לוח ניהול עם סטטיסטיקות, הגשות והתראות, וכן דפים מותאמים, ערכות נושא ותוספים.",
+      "important": "פתחו את CTFd מיד לאחר ההתקנה והשלימו את אשף ההגדרה: האדם הראשון שפותח אותו יוצר את חשבון המנהל בשלב Administration. בשלב זה התיבה שרושמת את הדוא\"ל שלכם לניוזלטר של CTFd LLC מסומנת כברירת מחדל; בטלו את הסימון אם אינכם מעוניינים. CTFd מתחיל במצב קבוצות, ולכן שחקנים נרשמים ואז יוצרים קבוצה או מצטרפים אליה. החבילה משתמשת במסד נתונים SQLite, המתאים לאירועים קטנים כמו כיתות או מועדונים. הנתונים נשמרים ב-DockerAppData/plainkit-ctfd."
+    }
+  }
+}

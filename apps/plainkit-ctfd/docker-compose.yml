@@ -1,0 +1,42 @@
+version: "3.8"
+
+services:
+  plainkit-ctfd:
+    image: ctfd/ctfd:3.8.9
+    container_name: plainkit-ctfd
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "18000:8000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ctfd/data:/var/data
+      - /Volume1/DockerAppData/plainkit-ctfd/uploads:/var/uploads
+      - /Volume1/DockerAppData/plainkit-ctfd/logs:/var/log/CTFd
+    tmpfs:
+      - /opt/CTFd/.data:mode=1777
+    environment:
+      - DATABASE_URL=sqlite:////var/data/ctfd.db
+      - UPLOAD_FOLDER=/var/uploads
+      - LOG_FOLDER=/var/log/CTFd
+      - WORKERS=1
+      - TZ=UTC
+    entrypoint:
+      - sh
+      - -c
+      - |
+        if [ ! -s /var/data/.ctfd_secret_key ]; then
+          (umask 077; python -c 'import secrets; print(secrets.token_hex(32))' > /var/data/.ctfd_secret_key)
+        fi
+        export SECRET_KEY="$$(cat /var/data/.ctfd_secret_key)"
+        exec /opt/CTFd/docker-entrypoint.sh
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthcheck', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18000
+    protocol: http
