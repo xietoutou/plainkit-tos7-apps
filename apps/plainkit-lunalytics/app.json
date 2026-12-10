@@ -1,0 +1,130 @@
+{
+  "id": "plainkit-lunalytics",
+  "app_version": "0.10.24",
+  "pkg_rev": "",
+  "image": "ksjaay/lunalytics:0.10.24",
+  "images": [
+    "ksjaay/lunalytics:0.10.24"
+  ],
+  "port": 12308,
+  "help": "https://lunalytics.xyz",
+  "official": "https://lunalytics.xyz",
+  "upstream_repo": "https://github.com/KSJaay/Lunalytics",
+  "upstream_license": "AGPL-3.0",
+  "category": [
+    "Utilities",
+    "Web_Services"
+  ],
+  "name": "Lunalytics",
+  "auth": "Karmvir Singh (KSJaay) and contributors (packaged by PlainKit)",
+  "data_paths": [
+    "data -> /app/data (config.json and the SQLite database)",
+    "logs -> /app/logs (application logs)"
+  ],
+  "lang": {
+    "en-us": {
+      "descript": "Lunalytics is a self-hosted monitoring tool that checks whether your websites, servers and services are up. It supports HTTP(S), TCP, ping, JSON query and push monitors, shows response times and uptime history, and sends alerts by email, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise or webhook. Build public status pages, record incidents and invite team members with role-based access.",
+      "important": "On first open, the setup wizard asks you to choose the database (pick SQLite) and create the owner account. Docker container monitors are not available in this package because it does not mount the Docker socket. Data is stored in DockerAppData/plainkit-lunalytics."
+    },
+    "zh-cn": {
+      "descript": "Lunalytics 是一款自托管的监控工具，用来检查你的网站、服务器和服务是否在线。支持 HTTP(S)、TCP、Ping、JSON 查询和推送监控，显示响应时间和可用率历史，并可通过邮件、Telegram、Discord、Slack、Pushover、Home Assistant、Apprise 或 Webhook 发送告警。还能搭建公开的状态页、记录故障事件，并按角色权限邀请团队成员。",
+      "important": "首次打开时，设置向导会让你选择数据库（选 SQLite）并创建管理员账号。本包没有挂载 Docker 套接字，因此不支持 Docker 容器监控。数据保存在 DockerAppData/plainkit-lunalytics。"
+    },
+    "zh-hk": {
+      "descript": "Lunalytics 是一款自行託管的監控工具，用來檢查你的網站、伺服器和服務是否在線。支援 HTTP(S)、TCP、Ping、JSON 查詢和推送監控，顯示回應時間和可用率紀錄，並可透過電郵、Telegram、Discord、Slack、Pushover、Home Assistant、Apprise 或 Webhook 發送警報。亦可建立公開狀態頁、記錄故障事件，並按角色權限邀請團隊成員。",
+      "important": "首次開啟時，設定精靈會請你選擇資料庫（選 SQLite）並建立管理員帳號。本套件沒有掛載 Docker socket，因此不支援 Docker 容器監控。資料保存在 DockerAppData/plainkit-lunalytics。"
+    },
+    "ko-kr": {
+      "descript": "Lunalytics는 웹사이트, 서버, 서비스가 정상 작동하는지 확인하는 셀프 호스팅 모니터링 도구입니다. HTTP(S), TCP, Ping, JSON 쿼리, 푸시 모니터를 지원하고 응답 시간과 가동률 기록을 보여 주며, 이메일, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise, 웹훅으로 알림을 보냅니다. 공개 상태 페이지를 만들고 장애를 기록하며 역할 기반 권한으로 팀원을 초대할 수 있습니다.",
+      "important": "처음 열면 설정 마법사에서 데이터베이스(SQLite 선택)를 고르고 소유자 계정을 만듭니다. 이 패키지는 Docker 소켓을 마운트하지 않으므로 Docker 컨테이너 모니터는 사용할 수 없습니다. 데이터는 DockerAppData/plainkit-lunalytics에 저장됩니다."
+    },
+    "ja-jp": {
+      "descript": "Lunalytics は、Web サイト、サーバー、サービスが稼働しているかを確認するセルフホスト型の監視ツールです。HTTP(S)、TCP、Ping、JSON クエリ、プッシュの各モニターに対応し、応答時間と稼働率の履歴を表示し、メール、Telegram、Discord、Slack、Pushover、Home Assistant、Apprise、Webhook で通知します。公開ステータスページの作成、障害の記録、ロールベースの権限によるチームメンバーの招待もできます。",
+      "important": "初回アクセス時にセットアップウィザードでデータベース（SQLite を選択）とオーナーアカウントを作成します。このパッケージは Docker ソケットをマウントしないため、Docker コンテナの監視は使えません。データは DockerAppData/plainkit-lunalytics に保存されます。"
+    },
+    "de-de": {
+      "descript": "Lunalytics ist ein selbst gehostetes Monitoring-Tool, das prüft, ob Ihre Websites, Server und Dienste erreichbar sind. Es unterstützt HTTP(S)-, TCP-, Ping-, JSON-Abfrage- und Push-Monitore, zeigt Antwortzeiten und Verfügbarkeitsverlauf und meldet Ausfälle per E-Mail, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise oder Webhook. Erstellen Sie öffentliche Statusseiten, dokumentieren Sie Vorfälle und laden Sie Teammitglieder mit rollenbasierten Rechten ein.",
+      "important": "Beim ersten Aufruf fragt der Einrichtungsassistent nach der Datenbank (SQLite wählen) und legt das Besitzerkonto an. Docker-Container-Monitore sind in diesem Paket nicht verfügbar, da der Docker-Socket nicht eingebunden wird. Daten werden in DockerAppData/plainkit-lunalytics gespeichert."
+    },
+    "fr-fr": {
+      "descript": "Lunalytics est un outil de supervision auto-hébergé qui vérifie que vos sites, serveurs et services sont en ligne. Il prend en charge les moniteurs HTTP(S), TCP, ping, requête JSON et push, affiche les temps de réponse et l'historique de disponibilité, et envoie des alertes par e-mail, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise ou webhook. Créez des pages de statut publiques, consignez les incidents et invitez des membres avec des rôles.",
+      "important": "À la première ouverture, l'assistant vous demande de choisir la base de données (choisissez SQLite) et de créer le compte propriétaire. Les moniteurs de conteneurs Docker ne sont pas disponibles dans ce paquet, car le socket Docker n'est pas monté. Les données sont stockées dans DockerAppData/plainkit-lunalytics."
+    },
+    "it-it": {
+      "descript": "Lunalytics è uno strumento di monitoraggio self-hosted che verifica se siti web, server e servizi sono raggiungibili. Supporta monitor HTTP(S), TCP, ping, query JSON e push, mostra tempi di risposta e storico di disponibilità e invia avvisi via e-mail, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise o webhook. Crea pagine di stato pubbliche, registra gli incidenti e invita membri del team con permessi basati sui ruoli.",
+      "important": "Alla prima apertura la procedura guidata chiede di scegliere il database (scegli SQLite) e di creare l'account proprietario. I monitor dei container Docker non sono disponibili in questo pacchetto perché il socket Docker non viene montato. I dati sono salvati in DockerAppData/plainkit-lunalytics."
+    },
+    "es-es": {
+      "descript": "Lunalytics es una herramienta de monitorización autoalojada que comprueba si tus sitios web, servidores y servicios están disponibles. Admite monitores HTTP(S), TCP, ping, consulta JSON y push, muestra tiempos de respuesta e historial de disponibilidad y envía alertas por correo, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise o webhook. Crea páginas de estado públicas, registra incidentes e invita a miembros con permisos por roles.",
+      "important": "Al abrirla por primera vez, el asistente te pide elegir la base de datos (elige SQLite) y crear la cuenta de propietario. Los monitores de contenedores Docker no están disponibles en este paquete porque no se monta el socket de Docker. Los datos se guardan en DockerAppData/plainkit-lunalytics."
+    },
+    "hu-hu": {
+      "descript": "A Lunalytics egy saját üzemeltetésű megfigyelőeszköz, amely ellenőrzi, hogy webhelyei, szerverei és szolgáltatásai elérhetők-e. Támogatja a HTTP(S), TCP, ping, JSON-lekérdezés és push monitorokat, mutatja a válaszidőket és a rendelkezésre állás előzményeit, és riaszt e-mailben, Telegramon, Discordon, Slacken, Pushoveren, Home Assistantban, Apprise-on vagy webhookon. Nyilvános állapotoldalakat készíthet, rögzítheti az incidenseket és szerepkör alapú jogokkal hívhat meg csapattagokat.",
+      "important": "Első megnyitáskor a telepítővarázsló kéri az adatbázis kiválasztását (válassza az SQLite-ot) és a tulajdonosi fiók létrehozását. A Docker-konténer monitorok ebben a csomagban nem érhetők el, mert a Docker socket nincs csatolva. Az adatok helye: DockerAppData/plainkit-lunalytics."
+    },
+    "pl-pl": {
+      "descript": "Lunalytics to samodzielnie hostowane narzędzie do monitorowania, które sprawdza, czy Twoje strony, serwery i usługi działają. Obsługuje monitory HTTP(S), TCP, ping, zapytania JSON i push, pokazuje czasy odpowiedzi i historię dostępności oraz wysyła alerty e-mailem, przez Telegram, Discord, Slack, Pushover, Home Assistant, Apprise lub webhook. Twórz publiczne strony statusu, rejestruj incydenty i zapraszaj członków zespołu z uprawnieniami opartymi na rolach.",
+      "important": "Przy pierwszym otwarciu kreator konfiguracji poprosi o wybór bazy danych (wybierz SQLite) i utworzenie konta właściciela. Monitory kontenerów Docker nie są dostępne w tym pakiecie, ponieważ gniazdo Dockera nie jest zamontowane. Dane są zapisywane w DockerAppData/plainkit-lunalytics."
+    },
+    "tr-tr": {
+      "descript": "Lunalytics, web sitelerinizin, sunucularınızın ve hizmetlerinizin çalışıp çalışmadığını denetleyen, kendi sunucunuzda barındırılan bir izleme aracıdır. HTTP(S), TCP, ping, JSON sorgusu ve push izleyicilerini destekler, yanıt sürelerini ve çalışma süresi geçmişini gösterir; e-posta, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise veya webhook ile uyarı gönderir. Herkese açık durum sayfaları oluşturun, olayları kaydedin ve ekip üyelerini rol tabanlı yetkilerle davet edin.",
+      "important": "İlk açılışta kurulum sihirbazı veritabanını seçmenizi (SQLite seçin) ve sahip hesabını oluşturmanızı ister. Docker soketi bağlanmadığı için bu pakette Docker konteyner izleyicileri kullanılamaz. Veriler DockerAppData/plainkit-lunalytics içinde saklanır."
+    },
+    "ru-ru": {
+      "descript": "Lunalytics — самостоятельно размещаемый инструмент мониторинга, который проверяет доступность ваших сайтов, серверов и сервисов. Поддерживает мониторы HTTP(S), TCP, ping, JSON-запросов и push, показывает время отклика и историю доступности, отправляет оповещения по e-mail, в Telegram, Discord, Slack, Pushover, Home Assistant, Apprise или через вебхук. Создавайте публичные страницы статуса, фиксируйте инциденты и приглашайте участников команды с ролевыми правами.",
+      "important": "При первом открытии мастер настройки попросит выбрать базу данных (выберите SQLite) и создать учётную запись владельца. Мониторинг Docker-контейнеров в этом пакете недоступен, так как сокет Docker не подключается. Данные хранятся в DockerAppData/plainkit-lunalytics."
+    },
+    "pt-pt": {
+      "descript": "O Lunalytics é uma ferramenta de monitorização auto-alojada que verifica se os seus sites, servidores e serviços estão disponíveis. Suporta monitores HTTP(S), TCP, ping, consulta JSON e push, mostra tempos de resposta e histórico de disponibilidade e envia alertas por e-mail, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise ou webhook. Crie páginas de estado públicas, registe incidentes e convide membros da equipa com permissões por funções.",
+      "important": "Na primeira abertura, o assistente pede para escolher a base de dados (escolha SQLite) e criar a conta de proprietário. Os monitores de contentores Docker não estão disponíveis neste pacote, porque o socket do Docker não é montado. Os dados são guardados em DockerAppData/plainkit-lunalytics."
+    },
+    "cs-cz": {
+      "descript": "Lunalytics je samostatně hostovaný monitorovací nástroj, který kontroluje, zda jsou vaše weby, servery a služby dostupné. Podporuje monitory HTTP(S), TCP, ping, JSON dotazy a push, zobrazuje doby odezvy a historii dostupnosti a posílá upozornění e-mailem, přes Telegram, Discord, Slack, Pushover, Home Assistant, Apprise nebo webhook. Vytvářejte veřejné stavové stránky, zaznamenávejte incidenty a zvěte členy týmu s oprávněními podle rolí.",
+      "important": "Při prvním otevření vás průvodce nastavením vyzve k výběru databáze (zvolte SQLite) a vytvoření účtu vlastníka. Monitory kontejnerů Docker nejsou v tomto balíčku k dispozici, protože socket Dockeru není připojen. Data se ukládají do DockerAppData/plainkit-lunalytics."
+    },
+    "da-dk": {
+      "descript": "Lunalytics er et selvhostet overvågningsværktøj, der tjekker, om dine websteder, servere og tjenester er oppe. Det understøtter HTTP(S)-, TCP-, ping-, JSON-forespørgsels- og push-monitorer, viser svartider og oppetidshistorik og sender alarmer via e-mail, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise eller webhook. Lav offentlige statussider, registrér hændelser og inviter teammedlemmer med rollebaserede rettigheder.",
+      "important": "Første gang du åbner appen, beder opsætningsguiden dig vælge database (vælg SQLite) og oprette ejerkontoen. Docker-containermonitorer er ikke tilgængelige i denne pakke, da Docker-socket ikke monteres. Data gemmes i DockerAppData/plainkit-lunalytics."
+    },
+    "nl-nl": {
+      "descript": "Lunalytics is een zelfgehoste monitoringtool die controleert of je websites, servers en diensten bereikbaar zijn. Het ondersteunt HTTP(S)-, TCP-, ping-, JSON-query- en pushmonitors, toont responstijden en uptimegeschiedenis en stuurt meldingen via e-mail, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise of webhook. Maak openbare statuspagina's, registreer incidenten en nodig teamleden uit met rolgebaseerde rechten.",
+      "important": "Bij de eerste keer openen vraagt de installatiewizard je een database te kiezen (kies SQLite) en het eigenaarsaccount aan te maken. Docker-containermonitors zijn in dit pakket niet beschikbaar, omdat de Docker-socket niet wordt gekoppeld. Gegevens worden opgeslagen in DockerAppData/plainkit-lunalytics."
+    },
+    "nb-no": {
+      "descript": "Lunalytics er et selvhostet overvåkingsverktøy som sjekker om nettstedene, serverne og tjenestene dine er oppe. Det støtter HTTP(S)-, TCP-, ping-, JSON-spørrings- og push-monitorer, viser svartider og oppetidshistorikk og sender varsler via e-post, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise eller webhook. Lag offentlige statussider, registrer hendelser og inviter teammedlemmer med rollebaserte rettigheter.",
+      "important": "Første gang du åpner appen, ber oppsettveiviseren deg velge database (velg SQLite) og opprette eierkontoen. Docker-containermonitorer er ikke tilgjengelige i denne pakken fordi Docker-socketen ikke monteres. Data lagres i DockerAppData/plainkit-lunalytics."
+    },
+    "sv-se": {
+      "descript": "Lunalytics är ett självhostat övervakningsverktyg som kontrollerar om dina webbplatser, servrar och tjänster är uppe. Det stöder HTTP(S)-, TCP-, ping-, JSON-fråge- och push-monitorer, visar svarstider och drifttidshistorik och skickar larm via e-post, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise eller webhook. Skapa offentliga statussidor, registrera incidenter och bjud in teammedlemmar med rollbaserade behörigheter.",
+      "important": "Första gången du öppnar appen ber installationsguiden dig välja databas (välj SQLite) och skapa ägarkontot. Docker-containermonitorer är inte tillgängliga i detta paket eftersom Docker-socketen inte monteras. Data lagras i DockerAppData/plainkit-lunalytics."
+    },
+    "el-gr": {
+      "descript": "Το Lunalytics είναι ένα αυτοφιλοξενούμενο εργαλείο παρακολούθησης που ελέγχει αν οι ιστότοποι, οι διακομιστές και οι υπηρεσίες σας λειτουργούν. Υποστηρίζει παρακολούθηση HTTP(S), TCP, ping, ερωτημάτων JSON και push, εμφανίζει χρόνους απόκρισης και ιστορικό διαθεσιμότητας και στέλνει ειδοποιήσεις μέσω email, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise ή webhook. Δημιουργήστε δημόσιες σελίδες κατάστασης, καταγράψτε περιστατικά και προσκαλέστε μέλη με δικαιώματα βάσει ρόλων.",
+      "important": "Στο πρώτο άνοιγμα, ο οδηγός ρύθμισης σας ζητά να επιλέξετε βάση δεδομένων (επιλέξτε SQLite) και να δημιουργήσετε τον λογαριασμό κατόχου. Η παρακολούθηση κοντέινερ Docker δεν είναι διαθέσιμη σε αυτό το πακέτο, επειδή δεν προσαρτάται το socket του Docker. Τα δεδομένα αποθηκεύονται στο DockerAppData/plainkit-lunalytics."
+    },
+    "ro-ro": {
+      "descript": "Lunalytics este un instrument de monitorizare găzduit local care verifică dacă site-urile, serverele și serviciile tale funcționează. Suportă monitoare HTTP(S), TCP, ping, interogare JSON și push, afișează timpii de răspuns și istoricul disponibilității și trimite alerte prin e-mail, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise sau webhook. Creează pagini de stare publice, înregistrează incidente și invită membri ai echipei cu permisiuni pe roluri.",
+      "important": "La prima deschidere, asistentul de configurare îți cere să alegi baza de date (alege SQLite) și să creezi contul de proprietar. Monitoarele pentru containere Docker nu sunt disponibile în acest pachet, deoarece socketul Docker nu este montat. Datele sunt stocate în DockerAppData/plainkit-lunalytics."
+    },
+    "th-th": {
+      "descript": "Lunalytics เป็นเครื่องมือตรวจสอบสถานะที่โฮสต์เอง ใช้ตรวจว่าเว็บไซต์ เซิร์ฟเวอร์ และบริการของคุณทำงานอยู่หรือไม่ รองรับการตรวจแบบ HTTP(S), TCP, Ping, JSON Query และ Push แสดงเวลาตอบสนองและประวัติความพร้อมใช้งาน และส่งการแจ้งเตือนทางอีเมล Telegram, Discord, Slack, Pushover, Home Assistant, Apprise หรือ Webhook สร้างหน้าสถานะสาธารณะ บันทึกเหตุขัดข้อง และเชิญสมาชิกทีมด้วยสิทธิ์ตามบทบาท",
+      "important": "เมื่อเปิดครั้งแรก ตัวช่วยตั้งค่าจะให้เลือกฐานข้อมูล (เลือก SQLite) และสร้างบัญชีเจ้าของ แพ็กเกจนี้ไม่ได้เมานต์ Docker socket จึงใช้การตรวจคอนเทนเนอร์ Docker ไม่ได้ ข้อมูลเก็บไว้ที่ DockerAppData/plainkit-lunalytics"
+    },
+    "vi-vn": {
+      "descript": "Lunalytics là công cụ giám sát tự lưu trữ, kiểm tra xem trang web, máy chủ và dịch vụ của bạn có hoạt động hay không. Hỗ trợ giám sát HTTP(S), TCP, ping, truy vấn JSON và push, hiển thị thời gian phản hồi và lịch sử uptime, gửi cảnh báo qua email, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise hoặc webhook. Tạo trang trạng thái công khai, ghi lại sự cố và mời thành viên nhóm với phân quyền theo vai trò.",
+      "important": "Lần đầu mở, trình hướng dẫn thiết lập yêu cầu chọn cơ sở dữ liệu (chọn SQLite) và tạo tài khoản chủ sở hữu. Gói này không gắn Docker socket nên không hỗ trợ giám sát container Docker. Dữ liệu được lưu trong DockerAppData/plainkit-lunalytics."
+    },
+    "id-id": {
+      "descript": "Lunalytics adalah alat pemantauan yang dihosting sendiri untuk memeriksa apakah situs web, server, dan layanan Anda aktif. Mendukung monitor HTTP(S), TCP, ping, kueri JSON, dan push, menampilkan waktu respons dan riwayat uptime, serta mengirim peringatan lewat email, Telegram, Discord, Slack, Pushover, Home Assistant, Apprise, atau webhook. Buat halaman status publik, catat insiden, dan undang anggota tim dengan izin berbasis peran.",
+      "important": "Saat pertama dibuka, wizard penyiapan meminta Anda memilih database (pilih SQLite) dan membuat akun pemilik. Monitor kontainer Docker tidak tersedia di paket ini karena socket Docker tidak dipasang. Data disimpan di DockerAppData/plainkit-lunalytics."
+    },
+    "ar-sa": {
+      "descript": "Lunalytics أداة مراقبة مستضافة ذاتيًا تتحقق مما إذا كانت مواقعك وخوادمك وخدماتك تعمل. تدعم مراقبة HTTP(S) وTCP وPing واستعلامات JSON والدفع (Push)، وتعرض أزمنة الاستجابة وسجل التوفر، وترسل التنبيهات عبر البريد الإلكتروني وTelegram وDiscord وSlack وPushover وHome Assistant وApprise أو Webhook. أنشئ صفحات حالة عامة، وسجّل الحوادث، وادعُ أعضاء الفريق بصلاحيات حسب الدور.",
+      "important": "عند الفتح لأول مرة يطلب معالج الإعداد اختيار قاعدة البيانات (اختر SQLite) وإنشاء حساب المالك. مراقبة حاويات Docker غير متاحة في هذه الحزمة لأن مقبس Docker غير مُركَّب. تُحفظ البيانات في DockerAppData/plainkit-lunalytics."
+    },
+    "he-il": {
+      "descript": "Lunalytics הוא כלי ניטור באירוח עצמי שבודק אם האתרים, השרתים והשירותים שלכם פועלים. הוא תומך בניטור HTTP(S),‏ TCP,‏ Ping, שאילתות JSON ו-Push, מציג זמני תגובה והיסטוריית זמינות, ושולח התראות בדוא\"ל, Telegram,‏ Discord,‏ Slack,‏ Pushover,‏ Home Assistant,‏ Apprise או Webhook. צרו דפי סטטוס ציבוריים, תעדו תקלות והזמינו חברי צוות עם הרשאות לפי תפקיד.",
+      "important": "בפתיחה הראשונה אשף ההגדרה מבקש לבחור מסד נתונים (בחרו SQLite) וליצור את חשבון הבעלים. ניטור קונטיינרים של Docker אינו זמין בחבילה זו כי שקע ה-Docker אינו מחובר. הנתונים נשמרים ב-DockerAppData/plainkit-lunalytics."
+    }
+  }
+}

@@ -1,0 +1,24 @@
+version: "3.8"
+
+services:
+  plainkit-lunalytics:
+    image: ksjaay/lunalytics:0.10.24
+    container_name: plainkit-lunalytics
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "12308:2308"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-lunalytics/data:/app/data
+      - /Volume1/DockerAppData/plainkit-lunalytics/logs:/app/logs
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:2308/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+x-app-meta:
+  web:
+    port: 12308
+    protocol: http
