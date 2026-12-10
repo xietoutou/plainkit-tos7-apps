@@ -1,0 +1,46 @@
+version: "3.8"
+
+services:
+  plainkit-semaphore:
+    image: semaphoreui/semaphore:v2.20.24
+    container_name: plainkit-semaphore
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "13000:3000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-semaphore/config:/etc/semaphore
+      - /Volume1/DockerAppData/plainkit-semaphore/data:/var/lib/semaphore
+      - /Volume1/DockerAppData/plainkit-semaphore/work:/tmp/semaphore
+      - /Volume1/DockerAppData/plainkit-semaphore/login:/login
+    environment:
+      - SEMAPHORE_DB_DIALECT=sqlite
+      - SEMAPHORE_ADMIN=admin
+      - SEMAPHORE_ADMIN_NAME=Admin
+      - SEMAPHORE_ADMIN_EMAIL=admin@localhost
+      - SEMAPHORE_ADMIN_PASSWORD_FILE=/login/admin-password.txt
+      - HOME=/var/lib/semaphore
+      - TZ=UTC
+    entrypoint:
+      - /sbin/tini
+      - --
+      - sh
+      - -c
+      - |
+        if [ ! -f /etc/semaphore/config.json ] && [ ! -s /login/admin-password.txt ]; then
+          (umask 022; head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/admin-password.txt)
+        fi
+        umask 077
+        exec /usr/local/bin/server-wrapper
+    command: []
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 13000
+    protocol: http

@@ -16,6 +16,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Sportarr](apps/plainkit-sportarr) | [Sportarr/Sportarr](https://github.com/Sportarr/Sportarr) | GPL-3.0 | 11867 |
 | [Tududi](apps/plainkit-tududi) | [chrisvel/tududi](https://github.com/chrisvel/tududi) | MIT | 13002 |
 | [CTFd](apps/plainkit-ctfd) | [CTFd/CTFd](https://github.com/CTFd/CTFd) | Apache-2.0 | 18000 |
+| [Semaphore UI](apps/plainkit-semaphore) | [semaphoreui/semaphore](https://github.com/semaphoreui/semaphore) | MIT | 13000 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
