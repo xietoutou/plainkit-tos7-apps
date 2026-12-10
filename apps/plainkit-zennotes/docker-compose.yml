@@ -1,0 +1,72 @@
+version: "3.8"
+
+services:
+  # Creates a random access token on first start (kept across restarts) and stays idle.
+  plainkit-zennotes-token:
+    image: alpine:3.25.0
+    container_name: plainkit-zennotes-token
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - /Volume1/DockerAppData/plainkit-zennotes/data:/data
+    command:
+      - sh
+      - -c
+      - |
+        if [ ! -s /data/auth-token ]; then
+          umask 077
+          head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /data/auth-token
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD", "test", "-s", "/data/auth-token"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  plainkit-zennotes:
+    image: adibhanna/zennotes:2.98.0
+    container_name: plainkit-zennotes
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      plainkit-zennotes-token:
+        condition: service_healthy
+    ports:
+      - "17878:7878"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-zennotes/vault:/workspace
+      - /Volume1/DockerAppData/plainkit-zennotes/data:/data
+    environment:
+      - ZENNOTES_BIND=0.0.0.0:7878
+      - ZENNOTES_CONFIG_PATH=/data/server.json
+      - ZENNOTES_DEFAULT_VAULT_PATH=/workspace
+      - ZENNOTES_BROWSE_ROOTS=/workspace
+      - ZENNOTES_AUTH_TOKEN_FILE=/data/auth-token
+      - ZENNOTES_ALLOW_INSECURE_NOAUTH=0
+      - ZENNOTES_PERSIST_SESSIONS=1
+    healthcheck:
+      test: ["CMD", "/zennotes-server", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 17878
+    protocol: http

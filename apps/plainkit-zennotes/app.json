@@ -1,0 +1,132 @@
+{
+  "id": "plainkit-zennotes",
+  "app_version": "2.98.0",
+  "pkg_rev": "",
+  "image": "adibhanna/zennotes:2.98.0",
+  "images": [
+    "adibhanna/zennotes:2.98.0",
+    "alpine:3.25.0"
+  ],
+  "port": 17878,
+  "help": "https://github.com/ZenNotes/zennotes/tree/main/docs",
+  "official": "https://zennotes.org",
+  "upstream_repo": "https://github.com/ZenNotes/zennotes",
+  "upstream_license": "MIT",
+  "category": [
+    "Utilities",
+    "Web_Services"
+  ],
+  "name": "ZenNotes",
+  "auth": "Adib Hanna and ZenNotes contributors (packaged by PlainKit)",
+  "icon_note": "The icon is the upstream ZenNotes logo, redrawn as SVG (upstream only ships PNG). The server image is built from https://github.com/ZenNotes/znserver (MIT). A small alpine:3.25.0 helper container creates a random access token on first start, because the server refuses to start without one.",
+  "data_paths": [
+    "vault -> /workspace (your notes as Markdown files)",
+    "data -> /data (server settings, sessions and the generated auth-token)"
+  ],
+  "lang": {
+    "en-us": {
+      "descript": "ZenNotes is a keyboard-first Markdown notes app that you run on your own NAS and use from the browser. Notes are plain Markdown files in a folder you own. It offers Vim-friendly editing, split view and live preview, tasks, tags, daily notes, full-text search, diagrams, archive and trash, and CSV databases with Notion-style table and board views.",
+      "important": "Sign-in uses an access token that ZenNotes creates on first start. Open the file DockerAppData/plainkit-zennotes/data/auth-token with the File Manager and paste the token into the login page; the browser then stays signed in. Your notes are stored as Markdown files in DockerAppData/plainkit-zennotes/vault."
+    },
+    "zh-cn": {
+      "descript": "ZenNotes 是一款以键盘操作为主的 Markdown 笔记应用，运行在你自己的 NAS 上，用浏览器访问。笔记就是普通的 Markdown 文件，存放在你自己的文件夹里。支持 Vim 风格编辑、分屏与实时预览、任务、标签、每日笔记、全文搜索、图表、归档与回收站，以及类似 Notion 表格和看板视图的 CSV 数据库。",
+      "important": "登录使用 ZenNotes 首次启动时自动生成的访问令牌。用文件管理器打开 DockerAppData/plainkit-zennotes/data/auth-token，把令牌粘贴到登录页，之后浏览器会保持登录。笔记以 Markdown 文件形式保存在 DockerAppData/plainkit-zennotes/vault。"
+    },
+    "zh-hk": {
+      "descript": "ZenNotes 是一款以鍵盤操作為主的 Markdown 筆記應用，運行在你自己的 NAS 上，用瀏覽器存取。筆記就是普通的 Markdown 檔案，存放在你自己的資料夾中。支援 Vim 風格編輯、分割畫面與即時預覽、任務、標籤、每日筆記、全文搜尋、圖表、封存與垃圾桶，以及類似 Notion 表格和看板檢視的 CSV 資料庫。",
+      "important": "登入使用 ZenNotes 首次啟動時自動產生的存取權杖。用檔案管理員開啟 DockerAppData/plainkit-zennotes/data/auth-token，把權杖貼到登入頁，之後瀏覽器會保持登入。筆記以 Markdown 檔案形式保存在 DockerAppData/plainkit-zennotes/vault。"
+    },
+    "ko-kr": {
+      "descript": "ZenNotes는 내 NAS에서 실행하고 브라우저로 사용하는 키보드 중심의 Markdown 노트 앱입니다. 노트는 내가 소유한 폴더 안의 일반 Markdown 파일입니다. Vim 스타일 편집, 분할 화면과 실시간 미리보기, 할 일, 태그, 데일리 노트, 전체 텍스트 검색, 다이어그램, 보관함과 휴지통, Notion 스타일 표와 보드 보기를 갖춘 CSV 데이터베이스를 제공합니다.",
+      "important": "로그인에는 ZenNotes가 처음 시작할 때 만드는 액세스 토큰을 사용합니다. 파일 관리자로 DockerAppData/plainkit-zennotes/data/auth-token 파일을 열어 토큰을 로그인 페이지에 붙여 넣으면 이후 브라우저에 로그인 상태가 유지됩니다. 노트는 DockerAppData/plainkit-zennotes/vault에 Markdown 파일로 저장됩니다."
+    },
+    "ja-jp": {
+      "descript": "ZenNotes は、自分の NAS 上で動かしてブラウザーから使う、キーボード中心の Markdown ノートアプリです。ノートは自分のフォルダーにある普通の Markdown ファイルです。Vim 風の編集、分割表示とライブプレビュー、タスク、タグ、デイリーノート、全文検索、ダイアグラム、アーカイブとゴミ箱、Notion 風のテーブル／ボード表示ができる CSV データベースを備えています。",
+      "important": "ログインには、ZenNotes が初回起動時に作成するアクセストークンを使います。ファイルマネージャーで DockerAppData/plainkit-zennotes/data/auth-token を開き、トークンをログイン画面に貼り付けてください。以後はブラウザーのログイン状態が保持されます。ノートは DockerAppData/plainkit-zennotes/vault に Markdown ファイルとして保存されます。"
+    },
+    "de-de": {
+      "descript": "ZenNotes ist eine tastaturorientierte Markdown-Notiz-App, die auf Ihrem NAS läuft und im Browser genutzt wird. Notizen sind normale Markdown-Dateien in einem Ordner, der Ihnen gehört. Es bietet Vim-freundliches Bearbeiten, geteilte Ansicht mit Live-Vorschau, Aufgaben, Tags, Tagesnotizen, Volltextsuche, Diagramme, Archiv und Papierkorb sowie CSV-Datenbanken mit Tabellen- und Board-Ansicht im Notion-Stil.",
+      "important": "Die Anmeldung erfolgt mit einem Zugriffstoken, das ZenNotes beim ersten Start erzeugt. Öffnen Sie die Datei DockerAppData/plainkit-zennotes/data/auth-token im Dateimanager und fügen Sie das Token auf der Anmeldeseite ein; danach bleibt der Browser angemeldet. Notizen werden als Markdown-Dateien in DockerAppData/plainkit-zennotes/vault gespeichert."
+    },
+    "fr-fr": {
+      "descript": "ZenNotes est une application de notes Markdown pensée pour le clavier, qui tourne sur votre NAS et s'utilise dans le navigateur. Les notes sont de simples fichiers Markdown dans un dossier qui vous appartient. Elle propose une édition compatible Vim, une vue partagée avec aperçu en direct, des tâches, des tags, des notes quotidiennes, une recherche plein texte, des diagrammes, archive et corbeille, et des bases CSV avec vues tableau et tableau Kanban façon Notion.",
+      "important": "La connexion utilise un jeton d'accès créé par ZenNotes au premier démarrage. Ouvrez le fichier DockerAppData/plainkit-zennotes/data/auth-token avec le gestionnaire de fichiers et collez le jeton sur la page de connexion ; le navigateur reste ensuite connecté. Les notes sont enregistrées en fichiers Markdown dans DockerAppData/plainkit-zennotes/vault."
+    },
+    "it-it": {
+      "descript": "ZenNotes è un'app di note Markdown pensata per la tastiera, che gira sul tuo NAS e si usa dal browser. Le note sono normali file Markdown in una cartella di tua proprietà. Offre editing compatibile con Vim, vista divisa con anteprima dal vivo, attività, tag, note giornaliere, ricerca full-text, diagrammi, archivio e cestino e database CSV con viste tabella e bacheca in stile Notion.",
+      "important": "L'accesso usa un token creato da ZenNotes al primo avvio. Apri il file DockerAppData/plainkit-zennotes/data/auth-token con il file manager e incolla il token nella pagina di accesso; poi il browser resta connesso. Le note sono salvate come file Markdown in DockerAppData/plainkit-zennotes/vault."
+    },
+    "es-es": {
+      "descript": "ZenNotes es una aplicación de notas Markdown centrada en el teclado que se ejecuta en tu NAS y se usa desde el navegador. Las notas son archivos Markdown normales en una carpeta tuya. Ofrece edición compatible con Vim, vista dividida con vista previa en vivo, tareas, etiquetas, notas diarias, búsqueda de texto completo, diagramas, archivo y papelera, y bases de datos CSV con vistas de tabla y tablero al estilo Notion.",
+      "important": "El inicio de sesión usa un token de acceso que ZenNotes crea en el primer arranque. Abre el archivo DockerAppData/plainkit-zennotes/data/auth-token con el gestor de archivos y pega el token en la página de inicio de sesión; después el navegador seguirá conectado. Las notas se guardan como archivos Markdown en DockerAppData/plainkit-zennotes/vault."
+    },
+    "hu-hu": {
+      "descript": "A ZenNotes billentyűzetközpontú Markdown jegyzetalkalmazás, amely a saját NAS-on fut, és böngészőből használható. A jegyzetek egyszerű Markdown fájlok egy saját mappában. Vim-barát szerkesztést, osztott nézetet élő előnézettel, feladatokat, címkéket, napi jegyzeteket, teljes szöveges keresést, diagramokat, archívumot és lomtárat, valamint Notion-stílusú táblázat- és tábla-nézetes CSV-adatbázisokat kínál.",
+      "important": "A bejelentkezéshez a ZenNotes által az első indításkor létrehozott hozzáférési token kell. Nyissa meg a DockerAppData/plainkit-zennotes/data/auth-token fájlt a fájlkezelővel, és illessze be a tokent a bejelentkezési oldalon; ezután a böngésző bejelentkezve marad. A jegyzetek Markdown fájlként a DockerAppData/plainkit-zennotes/vault mappában tárolódnak."
+    },
+    "pl-pl": {
+      "descript": "ZenNotes to aplikacja do notatek Markdown nastawiona na klawiaturę, działająca na Twoim NAS i używana w przeglądarce. Notatki to zwykłe pliki Markdown w Twoim folderze. Oferuje edycję w stylu Vim, widok podzielony z podglądem na żywo, zadania, tagi, notatki dzienne, wyszukiwanie pełnotekstowe, diagramy, archiwum i kosz oraz bazy CSV z widokami tabeli i tablicy w stylu Notion.",
+      "important": "Logowanie odbywa się tokenem dostępu, który ZenNotes tworzy przy pierwszym uruchomieniu. Otwórz plik DockerAppData/plainkit-zennotes/data/auth-token w menedżerze plików i wklej token na stronie logowania; potem przeglądarka pozostaje zalogowana. Notatki są zapisywane jako pliki Markdown w DockerAppData/plainkit-zennotes/vault."
+    },
+    "tr-tr": {
+      "descript": "ZenNotes, kendi NAS'ınızda çalışan ve tarayıcıdan kullanılan, klavye odaklı bir Markdown not uygulamasıdır. Notlar, size ait bir klasördeki sıradan Markdown dosyalarıdır. Vim uyumlu düzenleme, canlı önizlemeli bölünmüş görünüm, görevler, etiketler, günlük notlar, tam metin arama, diyagramlar, arşiv ve çöp kutusu ile Notion tarzı tablo ve pano görünümlü CSV veritabanları sunar.",
+      "important": "Oturum açmak için ZenNotes'un ilk başlatmada oluşturduğu erişim belirteci kullanılır. DockerAppData/plainkit-zennotes/data/auth-token dosyasını dosya yöneticisiyle açın ve belirteci giriş sayfasına yapıştırın; ardından tarayıcı oturumu açık kalır. Notlar DockerAppData/plainkit-zennotes/vault içinde Markdown dosyaları olarak saklanır."
+    },
+    "ru-ru": {
+      "descript": "ZenNotes — заметки в Markdown с упором на клавиатуру, которые работают на вашем NAS и открываются в браузере. Заметки — обычные Markdown-файлы в вашей папке. Есть редактирование в стиле Vim, разделённый вид с живым предпросмотром, задачи, теги, ежедневные заметки, полнотекстовый поиск, диаграммы, архив и корзина, а также CSV-базы с табличным и канбан-видом в стиле Notion.",
+      "important": "Для входа используется токен доступа, который ZenNotes создаёт при первом запуске. Откройте файл DockerAppData/plainkit-zennotes/data/auth-token в файловом менеджере и вставьте токен на странице входа; после этого браузер остаётся авторизованным. Заметки хранятся как Markdown-файлы в DockerAppData/plainkit-zennotes/vault."
+    },
+    "pt-pt": {
+      "descript": "O ZenNotes é uma aplicação de notas Markdown pensada para o teclado, que corre no seu NAS e se usa no navegador. As notas são ficheiros Markdown normais numa pasta sua. Oferece edição compatível com Vim, vista dividida com pré-visualização em direto, tarefas, etiquetas, notas diárias, pesquisa de texto integral, diagramas, arquivo e lixo, e bases de dados CSV com vistas de tabela e quadro ao estilo Notion.",
+      "important": "O início de sessão usa um token de acesso criado pelo ZenNotes no primeiro arranque. Abra o ficheiro DockerAppData/plainkit-zennotes/data/auth-token com o gestor de ficheiros e cole o token na página de início de sessão; depois o navegador mantém a sessão. As notas são guardadas como ficheiros Markdown em DockerAppData/plainkit-zennotes/vault."
+    },
+    "cs-cz": {
+      "descript": "ZenNotes je aplikace na poznámky v Markdownu zaměřená na klávesnici, která běží na vašem NAS a používá se v prohlížeči. Poznámky jsou běžné soubory Markdown ve vaší složce. Nabízí úpravy ve stylu Vim, rozdělené zobrazení s živým náhledem, úkoly, štítky, denní poznámky, fulltextové vyhledávání, diagramy, archiv a koš a databáze CSV se zobrazením tabulky a nástěnky ve stylu Notion.",
+      "important": "Přihlášení používá přístupový token, který ZenNotes vytvoří při prvním spuštění. Otevřete soubor DockerAppData/plainkit-zennotes/data/auth-token ve správci souborů a vložte token na přihlašovací stránku; poté zůstane prohlížeč přihlášen. Poznámky se ukládají jako soubory Markdown do DockerAppData/plainkit-zennotes/vault."
+    },
+    "da-dk": {
+      "descript": "ZenNotes er en tastaturorienteret Markdown-noteapp, der kører på din NAS og bruges i browseren. Noter er almindelige Markdown-filer i en mappe, du ejer. Den tilbyder Vim-venlig redigering, delt visning med live-forhåndsvisning, opgaver, tags, daglige noter, fuldtekstsøgning, diagrammer, arkiv og papirkurv samt CSV-databaser med tabel- og tavlevisning i Notion-stil.",
+      "important": "Login sker med et adgangstoken, som ZenNotes opretter ved første start. Åbn filen DockerAppData/plainkit-zennotes/data/auth-token i filhåndteringen, og indsæt tokenet på loginsiden; derefter forbliver browseren logget ind. Noter gemmes som Markdown-filer i DockerAppData/plainkit-zennotes/vault."
+    },
+    "nl-nl": {
+      "descript": "ZenNotes is een toetsenbordgerichte Markdown-notitie-app die op je eigen NAS draait en in de browser wordt gebruikt. Notities zijn gewone Markdown-bestanden in een map van jou. Het biedt Vim-vriendelijk bewerken, gesplitste weergave met live voorbeeld, taken, tags, dagnotities, zoeken in volledige tekst, diagrammen, archief en prullenbak, en CSV-databases met tabel- en bordweergave in Notion-stijl.",
+      "important": "Inloggen gaat met een toegangstoken dat ZenNotes bij de eerste start aanmaakt. Open het bestand DockerAppData/plainkit-zennotes/data/auth-token met bestandsbeheer en plak het token op de inlogpagina; daarna blijft de browser ingelogd. Notities worden als Markdown-bestanden opgeslagen in DockerAppData/plainkit-zennotes/vault."
+    },
+    "nb-no": {
+      "descript": "ZenNotes er en tastaturorientert Markdown-notatapp som kjører på din egen NAS og brukes i nettleseren. Notater er vanlige Markdown-filer i en mappe du eier. Den tilbyr Vim-vennlig redigering, delt visning med direkte forhåndsvisning, oppgaver, tagger, daglige notater, fulltekstsøk, diagrammer, arkiv og papirkurv, og CSV-databaser med tabell- og tavlevisning i Notion-stil.",
+      "important": "Pålogging bruker et tilgangstoken som ZenNotes lager ved første oppstart. Åpne filen DockerAppData/plainkit-zennotes/data/auth-token i filbehandleren, og lim inn tokenet på påloggingssiden; deretter forblir nettleseren pålogget. Notater lagres som Markdown-filer i DockerAppData/plainkit-zennotes/vault."
+    },
+    "sv-se": {
+      "descript": "ZenNotes är en tangentbordsfokuserad Markdown-anteckningsapp som körs på din egen NAS och används i webbläsaren. Anteckningar är vanliga Markdown-filer i en mapp du äger. Den erbjuder Vim-vänlig redigering, delad vy med liveförhandsvisning, uppgifter, taggar, dagliga anteckningar, fulltextsökning, diagram, arkiv och papperskorg samt CSV-databaser med tabell- och tavelvy i Notion-stil.",
+      "important": "Inloggning sker med en åtkomsttoken som ZenNotes skapar vid första start. Öppna filen DockerAppData/plainkit-zennotes/data/auth-token i filhanteraren och klistra in token på inloggningssidan; därefter förblir webbläsaren inloggad. Anteckningar sparas som Markdown-filer i DockerAppData/plainkit-zennotes/vault."
+    },
+    "el-gr": {
+      "descript": "Το ZenNotes είναι εφαρμογή σημειώσεων Markdown με έμφαση στο πληκτρολόγιο, που τρέχει στο NAS σας και χρησιμοποιείται από τον browser. Οι σημειώσεις είναι απλά αρχεία Markdown σε δικό σας φάκελο. Προσφέρει επεξεργασία φιλική προς το Vim, διαιρεμένη προβολή με ζωντανή προεπισκόπηση, εργασίες, ετικέτες, ημερήσιες σημειώσεις, αναζήτηση πλήρους κειμένου, διαγράμματα, αρχειοθέτηση και κάδο, καθώς και βάσεις CSV με προβολές πίνακα και ταμπλό τύπου Notion.",
+      "important": "Η σύνδεση γίνεται με διακριτικό πρόσβασης που δημιουργεί το ZenNotes στην πρώτη εκκίνηση. Ανοίξτε το αρχείο DockerAppData/plainkit-zennotes/data/auth-token με τη διαχείριση αρχείων και επικολλήστε το στη σελίδα σύνδεσης· μετά ο browser παραμένει συνδεδεμένος. Οι σημειώσεις αποθηκεύονται ως αρχεία Markdown στο DockerAppData/plainkit-zennotes/vault."
+    },
+    "ro-ro": {
+      "descript": "ZenNotes este o aplicație de notițe Markdown orientată pe tastatură, care rulează pe NAS-ul tău și se folosește din browser. Notițele sunt fișiere Markdown obișnuite într-un folder al tău. Oferă editare compatibilă Vim, vizualizare împărțită cu previzualizare live, sarcini, etichete, notițe zilnice, căutare full-text, diagrame, arhivă și coș, plus baze de date CSV cu vizualizări tabel și panou în stil Notion.",
+      "important": "Autentificarea folosește un token de acces creat de ZenNotes la prima pornire. Deschide fișierul DockerAppData/plainkit-zennotes/data/auth-token cu managerul de fișiere și lipește tokenul în pagina de autentificare; apoi browserul rămâne conectat. Notițele sunt salvate ca fișiere Markdown în DockerAppData/plainkit-zennotes/vault."
+    },
+    "th-th": {
+      "descript": "ZenNotes เป็นแอปจดโน้ต Markdown ที่เน้นการใช้คีย์บอร์ด ทำงานบน NAS ของคุณและใช้งานผ่านเบราว์เซอร์ โน้ตเป็นไฟล์ Markdown ธรรมดาในโฟลเดอร์ของคุณเอง รองรับการแก้ไขแบบ Vim มุมมองแยกพร้อมพรีวิวสด งาน แท็ก โน้ตรายวัน การค้นหาข้อความเต็ม ไดอะแกรม คลังเก็บและถังขยะ และฐานข้อมูล CSV ที่มีมุมมองตารางและบอร์ดแบบ Notion",
+      "important": "การเข้าสู่ระบบใช้โทเค็นที่ ZenNotes สร้างขึ้นเมื่อเริ่มครั้งแรก เปิดไฟล์ DockerAppData/plainkit-zennotes/data/auth-token ด้วยตัวจัดการไฟล์ แล้ววางโทเค็นในหน้าเข้าสู่ระบบ หลังจากนั้นเบราว์เซอร์จะคงสถานะเข้าสู่ระบบไว้ โน้ตเก็บเป็นไฟล์ Markdown ที่ DockerAppData/plainkit-zennotes/vault"
+    },
+    "vi-vn": {
+      "descript": "ZenNotes là ứng dụng ghi chú Markdown tập trung vào bàn phím, chạy trên NAS của bạn và dùng qua trình duyệt. Ghi chú là các tệp Markdown thông thường trong thư mục của bạn. Hỗ trợ chỉnh sửa kiểu Vim, chia màn hình với xem trước trực tiếp, công việc, thẻ, ghi chú hằng ngày, tìm kiếm toàn văn, sơ đồ, lưu trữ và thùng rác, cùng cơ sở dữ liệu CSV với dạng bảng và bảng Kanban kiểu Notion.",
+      "important": "Đăng nhập bằng mã truy cập mà ZenNotes tạo ở lần khởi động đầu tiên. Mở tệp DockerAppData/plainkit-zennotes/data/auth-token bằng trình quản lý tệp rồi dán mã vào trang đăng nhập; sau đó trình duyệt sẽ giữ đăng nhập. Ghi chú được lưu dưới dạng tệp Markdown trong DockerAppData/plainkit-zennotes/vault."
+    },
+    "id-id": {
+      "descript": "ZenNotes adalah aplikasi catatan Markdown yang berfokus pada keyboard, berjalan di NAS Anda dan digunakan lewat browser. Catatan berupa file Markdown biasa di folder milik Anda. Mendukung pengeditan ala Vim, tampilan terpisah dengan pratinjau langsung, tugas, tag, catatan harian, pencarian teks lengkap, diagram, arsip dan tempat sampah, serta database CSV dengan tampilan tabel dan papan ala Notion.",
+      "important": "Login menggunakan token akses yang dibuat ZenNotes saat pertama kali dijalankan. Buka file DockerAppData/plainkit-zennotes/data/auth-token dengan pengelola file lalu tempelkan token di halaman login; setelah itu browser tetap masuk. Catatan disimpan sebagai file Markdown di DockerAppData/plainkit-zennotes/vault."
+    },
+    "ar-sa": {
+      "descript": "ZenNotes تطبيق ملاحظات بتنسيق Markdown يعتمد على لوحة المفاتيح، يعمل على جهاز NAS الخاص بك وتستخدمه من المتصفح. الملاحظات ملفات Markdown عادية في مجلد تملكه. يوفر تحريرًا متوافقًا مع Vim، وعرضًا مقسومًا مع معاينة مباشرة، ومهامًا ووسومًا وملاحظات يومية وبحثًا نصيًا كاملًا ومخططات وأرشيفًا وسلة محذوفات، وقواعد بيانات CSV بعرض جدول ولوحة على طريقة Notion.",
+      "important": "يتم تسجيل الدخول برمز وصول ينشئه ZenNotes عند التشغيل الأول. افتح الملف DockerAppData/plainkit-zennotes/data/auth-token بمدير الملفات والصق الرمز في صفحة تسجيل الدخول، وبعدها يبقى المتصفح مسجلًا. تُحفظ الملاحظات كملفات Markdown في DockerAppData/plainkit-zennotes/vault."
+    },
+    "he-il": {
+      "descript": "ZenNotes היא אפליקציית פתקים ב-Markdown שמתמקדת במקלדת, רצה על ה-NAS שלכם ומשמשת דרך הדפדפן. הפתקים הם קובצי Markdown רגילים בתיקייה שלכם. היא מציעה עריכה ידידותית ל-Vim, תצוגה מפוצלת עם תצוגה מקדימה חיה, משימות, תגיות, פתקים יומיים, חיפוש טקסט מלא, תרשימים, ארכיון ואשפה, ומסדי נתונים CSV עם תצוגות טבלה ולוח בסגנון Notion.",
+      "important": "הכניסה נעשית עם אסימון גישה ש-ZenNotes יוצר בהפעלה הראשונה. פתחו את הקובץ DockerAppData/plainkit-zennotes/data/auth-token במנהל הקבצים והדביקו את האסימון בדף הכניסה; לאחר מכן הדפדפן נשאר מחובר. הפתקים נשמרים כקובצי Markdown ב-DockerAppData/plainkit-zennotes/vault."
+    }
+  }
+}
