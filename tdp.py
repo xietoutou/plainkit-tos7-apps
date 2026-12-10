@@ -6,7 +6,7 @@ python tdp.py submit <id> <arch> [note]    -> create version task from the GitHu
 python tdp.py status <id> <arch>           -> versions and review timeline
 Token: C:/Users/xieto/.tdp_token. Never uses delete scopes.
 """
-import json, sys, time, urllib.error, urllib.request
+import io, json, subprocess, sys, time, urllib.error, urllib.request, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -76,9 +76,35 @@ def submit(app_id, arch, note=""):
     r.pop("icon", None)
     print("parse result:", json.dumps(r, ensure_ascii=False))
     assert r["version_number"] == m["version"] and r["platform"] == arch, "parse result mismatch"
-    body = {"comments": note[:500]} if note else None
-    st, v = api("POST", f"/apps/{uuid}/versions/tasks/{task}/confirm", body)
+    body = {"comments": note[:500]} if note else {}
+    att = attachment(app_id, uuid, task)
+    if att:
+        body["attachment"] = att
+    st, v = api("POST", f"/apps/{uuid}/versions/tasks/{task}/confirm", body or None)
     print("confirm", st, json.dumps(v, ensure_ascii=False)[:800])
+
+
+def attachment(app_id, uuid, task):
+    """Zip screenshots + TEST.md (if any) and upload as the submission attachment."""
+    d = ROOT / "apps" / app_id
+    files = sorted((d / "screenshots").glob("*.png")) if (d / "screenshots").exists() else []
+    if (d / "TEST.md").exists():
+        files.append(d / "TEST.md")
+    if not files:
+        return None
+    zpath = ROOT / "dist" / f"{app_id}-review.zip"
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in files:
+            z.write(f, f.name)
+    r = subprocess.run(["curl", "-sS", "-X", "POST", "-H", f"Authorization: Bearer {TOKEN}",
+                        "-F", f"file=@{zpath.as_posix()};type=application/zip",
+                        f"{BASE}/apps/{uuid}/versions/tasks/{task}/attachments"], capture_output=True, text=True)
+    try:
+        a = json.loads(r.stdout)
+    except Exception:
+        print("attachment upload failed:", r.stdout[:300], r.stderr[:300]); return None
+    print("attachment:", a)
+    return a if "url" in a else None
 
 
 def status(app_id, arch):
