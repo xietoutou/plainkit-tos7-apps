@@ -1,0 +1,33 @@
+version: "3.8"
+
+services:
+  plainkit-localai:
+    image: localai/localai:v5.2.0
+    container_name: plainkit-localai
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "18080:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-localai/models:/models
+      - /Volume1/DockerAppData/plainkit-localai/backends:/backends
+      - /Volume1/DockerAppData/plainkit-localai/data:/data
+      - /Volume1/DockerAppData/plainkit-localai/configuration:/configuration
+    environment:
+      - HOME=/data
+      - MODELS_PATH=/models
+      - LOCALAI_BACKENDS_PATH=/backends
+      - LOCALAI_CONFIG_DIR=/configuration
+      - LOCALAI_GENERATED_CONTENT_PATH=/data/generated
+      - LOCALAI_EXTERNAL_BACKENDS=cpu-llama-cpp
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/readyz"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
+x-app-meta:
+  web:
+    port: 18080
+    protocol: http

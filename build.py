@@ -137,7 +137,11 @@ def build(app_dir):
     for f in ("\r",):
         assert f not in compose and f not in icon
     lang = build_lang(meta)
-    (app_dir / "README.md").write_text(readme(meta, compose), encoding="utf-8", newline="\n")
+    text = readme(meta, compose)
+    shots = sorted((app_dir / "screenshots").glob("*.png")) if (app_dir / "screenshots").exists() else []
+    if shots:
+        text += "\n## Screenshots\n\n" + "\n".join(f"![{p.stem}](screenshots/{p.name})" for p in shots) + "\n"
+    (app_dir / "README.md").write_text(text, encoding="utf-8", newline="\n")
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
     for arch in ARCHES:

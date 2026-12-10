@@ -1,0 +1,132 @@
+{
+  "id": "plainkit-localai",
+  "app_version": "5.2.0",
+  "pkg_rev": "",
+  "image": "localai/localai:v5.2.0",
+  "images": [
+    "localai/localai:v5.2.0"
+  ],
+  "port": 18080,
+  "help": "https://localai.io/docs/",
+  "official": "https://localai.io/",
+  "upstream_repo": "https://github.com/mudler/LocalAI",
+  "upstream_license": "MIT",
+  "category": [
+    "Artificial_Intelligence",
+    "Development_Tools"
+  ],
+  "name": "LocalAI",
+  "auth": "Ettore Di Giacinto and contributors (packaged by PlainKit)",
+  "data_paths": [
+    "models -> /models (downloaded AI models)",
+    "backends -> /backends (inference backends downloaded on first start)",
+    "data -> /data (runtime data, generated images and audio)",
+    "configuration -> /configuration (settings changed in the web UI)"
+  ],
+  "lang": {
+    "en-us": {
+      "descript": "LocalAI runs AI models on your own NAS with no cloud service and no GPU required. Install language models, embeddings, speech-to-text, text-to-speech and image models from the built-in gallery, chat with them in the web interface, and connect other apps through its OpenAI-compatible API. Everything, including your prompts, stays on your device.",
+      "important": "CPU-only: small models (1-4B parameters) run best. On first start LocalAI downloads its CPU inference backend from the upstream project, which takes a few minutes. Models are downloaded from the gallery on demand and can use several GB of disk space. Data is stored in DockerAppData/plainkit-localai."
+    },
+    "zh-cn": {
+      "descript": "LocalAI 让你在自己的 NAS 上运行 AI 模型，不依赖云服务，也不需要显卡。可从内置模型库安装语言模型、向量模型、语音转文字、文字转语音和图像模型，在网页界面里直接对话，并通过兼容 OpenAI 的 API 接入其他应用。所有内容（包括你的提问）都留在本机。",
+      "important": "仅使用 CPU：1–4B 参数的小模型运行效果最好。首次启动时 LocalAI 会从上游项目下载 CPU 推理后端，需要几分钟。模型按需从模型库下载，可能占用数 GB 空间。数据保存在 DockerAppData/plainkit-localai。"
+    },
+    "zh-hk": {
+      "descript": "LocalAI 讓你在自己的 NAS 上運行 AI 模型，不依賴雲端服務，也不需要顯示卡。可從內建模型庫安裝語言模型、向量模型、語音轉文字、文字轉語音和圖像模型，在網頁介面中直接對話，並透過相容 OpenAI 的 API 接入其他應用。所有內容（包括你的提問）都留在本機。",
+      "important": "僅使用 CPU：1–4B 參數的小模型運行效果最好。首次啟動時 LocalAI 會從上游項目下載 CPU 推理後端，需要幾分鐘。模型按需從模型庫下載，可能佔用數 GB 空間。資料保存在 DockerAppData/plainkit-localai。"
+    },
+    "ko-kr": {
+      "descript": "LocalAI는 클라우드 서비스나 GPU 없이 내 NAS에서 AI 모델을 실행합니다. 내장 갤러리에서 언어 모델, 임베딩, 음성 인식, 음성 합성, 이미지 모델을 설치하고 웹 인터페이스에서 대화하며 OpenAI 호환 API로 다른 앱과 연결할 수 있습니다. 프롬프트를 포함한 모든 데이터가 기기에 남습니다.",
+      "important": "CPU 전용: 1–4B 매개변수의 작은 모델이 가장 잘 동작합니다. 처음 시작할 때 LocalAI가 업스트림 프로젝트에서 CPU 추론 백엔드를 내려받으며 몇 분 걸립니다. 모델은 필요할 때 갤러리에서 내려받으며 수 GB의 공간을 사용할 수 있습니다. 데이터는 DockerAppData/plainkit-localai에 저장됩니다."
+    },
+    "ja-jp": {
+      "descript": "LocalAI は、クラウドサービスや GPU なしで自分の NAS 上で AI モデルを動かします。内蔵ギャラリーから言語モデル、埋め込み、音声認識、音声合成、画像モデルをインストールし、Web 画面で対話し、OpenAI 互換 API で他のアプリと連携できます。プロンプトを含むすべてのデータは端末内に残ります。",
+      "important": "CPU のみ：1〜4B パラメータの小型モデルが最適です。初回起動時に LocalAI が上流プロジェクトから CPU 推論バックエンドをダウンロードするため数分かかります。モデルは必要に応じてギャラリーからダウンロードされ、数 GB を使用する場合があります。データは DockerAppData/plainkit-localai に保存されます。"
+    },
+    "de-de": {
+      "descript": "LocalAI führt KI-Modelle auf Ihrem eigenen NAS aus – ohne Cloud-Dienst und ohne Grafikkarte. Installieren Sie Sprachmodelle, Embeddings, Spracherkennung, Sprachausgabe und Bildmodelle aus der integrierten Galerie, chatten Sie im Web-Interface und binden Sie andere Apps über die OpenAI-kompatible API an. Alle Daten, auch Ihre Eingaben, bleiben auf Ihrem Gerät.",
+      "important": "Nur CPU: Kleine Modelle (1–4 Mrd. Parameter) laufen am besten. Beim ersten Start lädt LocalAI sein CPU-Inferenz-Backend vom Upstream-Projekt herunter, was einige Minuten dauert. Modelle werden bei Bedarf aus der Galerie geladen und können mehrere GB belegen. Daten liegen in DockerAppData/plainkit-localai."
+    },
+    "fr-fr": {
+      "descript": "LocalAI exécute des modèles d'IA sur votre propre NAS, sans service cloud ni carte graphique. Installez des modèles de langage, d'embeddings, de reconnaissance vocale, de synthèse vocale et d'image depuis la galerie intégrée, discutez avec eux dans l'interface web et connectez d'autres applications via son API compatible OpenAI. Tout, y compris vos requêtes, reste sur votre appareil.",
+      "important": "CPU uniquement : les petits modèles (1 à 4 milliards de paramètres) fonctionnent le mieux. Au premier démarrage, LocalAI télécharge son moteur d'inférence CPU depuis le projet d'origine, ce qui prend quelques minutes. Les modèles sont téléchargés à la demande et peuvent occuper plusieurs Go. Les données sont stockées dans DockerAppData/plainkit-localai."
+    },
+    "it-it": {
+      "descript": "LocalAI esegue modelli di IA sul tuo NAS, senza servizi cloud e senza GPU. Installa modelli linguistici, embedding, riconoscimento vocale, sintesi vocale e modelli di immagini dalla galleria integrata, chatta con loro nell'interfaccia web e collega altre app tramite l'API compatibile con OpenAI. Tutto, compresi i tuoi prompt, resta sul dispositivo.",
+      "important": "Solo CPU: i modelli piccoli (1-4 miliardi di parametri) funzionano meglio. Al primo avvio LocalAI scarica il backend di inferenza CPU dal progetto originale e richiede alcuni minuti. I modelli vengono scaricati su richiesta e possono occupare diversi GB. I dati sono salvati in DockerAppData/plainkit-localai."
+    },
+    "es-es": {
+      "descript": "LocalAI ejecuta modelos de IA en tu propio NAS, sin servicios en la nube ni tarjeta gráfica. Instala modelos de lenguaje, embeddings, reconocimiento de voz, síntesis de voz y modelos de imagen desde la galería integrada, chatea con ellos en la interfaz web y conecta otras aplicaciones mediante su API compatible con OpenAI. Todo, incluidas tus consultas, se queda en tu dispositivo.",
+      "important": "Solo CPU: los modelos pequeños (1-4 mil millones de parámetros) funcionan mejor. En el primer inicio LocalAI descarga su motor de inferencia para CPU desde el proyecto original, lo que tarda unos minutos. Los modelos se descargan bajo demanda y pueden ocupar varios GB. Los datos se guardan en DockerAppData/plainkit-localai."
+    },
+    "hu-hu": {
+      "descript": "A LocalAI a saját NAS-odon futtat MI-modelleket, felhőszolgáltatás és videokártya nélkül. A beépített galériából nyelvi modelleket, beágyazásokat, beszédfelismerést, beszédszintézist és képmodelleket telepíthetsz, a webes felületen beszélgethetsz velük, és az OpenAI-kompatibilis API-n keresztül más alkalmazásokat is csatlakoztathatsz. Minden adat, a kérdéseid is, az eszközön marad.",
+      "important": "Csak CPU: a kis modellek (1–4 milliárd paraméter) futnak a legjobban. Első indításkor a LocalAI letölti a CPU-s következtető hátteret a forrásprojektből, ez néhány percig tart. A modellek igény szerint töltődnek le, és több GB helyet foglalhatnak. Az adatok helye: DockerAppData/plainkit-localai."
+    },
+    "pl-pl": {
+      "descript": "LocalAI uruchamia modele AI na Twoim własnym NAS, bez usług w chmurze i bez karty graficznej. Instaluj modele językowe, embeddingi, rozpoznawanie mowy, syntezę mowy i modele obrazów z wbudowanej galerii, rozmawiaj z nimi w interfejsie webowym i łącz inne aplikacje przez API zgodne z OpenAI. Wszystko, łącznie z Twoimi zapytaniami, zostaje na urządzeniu.",
+      "important": "Tylko CPU: najlepiej działają małe modele (1–4 mld parametrów). Przy pierwszym uruchomieniu LocalAI pobiera backend wnioskowania CPU z projektu źródłowego, co trwa kilka minut. Modele są pobierane na żądanie i mogą zajmować kilka GB. Dane są przechowywane w DockerAppData/plainkit-localai."
+    },
+    "tr-tr": {
+      "descript": "LocalAI, bulut hizmeti ve ekran kartı gerektirmeden yapay zekâ modellerini kendi NAS cihazınızda çalıştırır. Yerleşik galeriden dil modelleri, gömme modelleri, konuşma tanıma, metin okuma ve görsel modelleri kurun, web arayüzünde onlarla sohbet edin ve OpenAI uyumlu API ile diğer uygulamaları bağlayın. İstemleriniz dahil her şey cihazınızda kalır.",
+      "important": "Yalnızca CPU: küçük modeller (1–4 milyar parametre) en iyi sonucu verir. İlk açılışta LocalAI, CPU çıkarım altyapısını kaynak projeden indirir; bu birkaç dakika sürer. Modeller gerektiğinde galeriden indirilir ve birkaç GB yer kaplayabilir. Veriler DockerAppData/plainkit-localai içinde saklanır."
+    },
+    "ru-ru": {
+      "descript": "LocalAI запускает модели ИИ на вашем собственном NAS — без облачных сервисов и без видеокарты. Устанавливайте языковые модели, эмбеддинги, распознавание и синтез речи и модели изображений из встроенной галереи, общайтесь с ними в веб-интерфейсе и подключайте другие приложения через OpenAI-совместимый API. Всё, включая ваши запросы, остаётся на устройстве.",
+      "important": "Только CPU: лучше всего работают небольшие модели (1–4 млрд параметров). При первом запуске LocalAI загружает CPU-бэкенд из исходного проекта, это занимает несколько минут. Модели загружаются из галереи по мере необходимости и могут занимать несколько ГБ. Данные хранятся в DockerAppData/plainkit-localai."
+    },
+    "pt-pt": {
+      "descript": "O LocalAI executa modelos de IA no seu próprio NAS, sem serviços na nuvem e sem placa gráfica. Instale modelos de linguagem, embeddings, reconhecimento de voz, síntese de voz e modelos de imagem a partir da galeria integrada, converse com eles na interface web e ligue outras aplicações através da API compatível com OpenAI. Tudo, incluindo os seus pedidos, fica no dispositivo.",
+      "important": "Apenas CPU: os modelos pequenos (1 a 4 mil milhões de parâmetros) funcionam melhor. No primeiro arranque o LocalAI transfere o motor de inferência para CPU a partir do projeto original, o que demora alguns minutos. Os modelos são transferidos a pedido e podem ocupar vários GB. Os dados ficam em DockerAppData/plainkit-localai."
+    },
+    "cs-cz": {
+      "descript": "LocalAI spouští modely AI na vašem vlastním NAS bez cloudových služeb a bez grafické karty. Z vestavěné galerie nainstalujete jazykové modely, embeddingy, rozpoznávání řeči, převod textu na řeč i obrazové modely, můžete s nimi chatovat ve webovém rozhraní a připojit další aplikace přes API kompatibilní s OpenAI. Vše včetně vašich dotazů zůstává v zařízení.",
+      "important": "Pouze CPU: nejlépe běží malé modely (1–4 mld. parametrů). Při prvním spuštění LocalAI stáhne CPU backend z původního projektu, což trvá několik minut. Modely se stahují z galerie podle potřeby a mohou zabrat několik GB. Data jsou uložena v DockerAppData/plainkit-localai."
+    },
+    "da-dk": {
+      "descript": "LocalAI kører AI-modeller på din egen NAS uden cloudtjenester og uden grafikkort. Installer sprogmodeller, embeddings, talegenkendelse, oplæsning og billedmodeller fra det indbyggede galleri, chat med dem i webgrænsefladen, og forbind andre apps via den OpenAI-kompatible API. Alt, også dine forespørgsler, bliver på enheden.",
+      "important": "Kun CPU: små modeller (1–4 mia. parametre) kører bedst. Ved første start henter LocalAI sin CPU-inferensbackend fra det oprindelige projekt, hvilket tager et par minutter. Modeller hentes efter behov og kan fylde flere GB. Data gemmes i DockerAppData/plainkit-localai."
+    },
+    "nl-nl": {
+      "descript": "LocalAI draait AI-modellen op je eigen NAS, zonder clouddienst en zonder videokaart. Installeer taalmodellen, embeddings, spraakherkenning, tekst-naar-spraak en beeldmodellen uit de ingebouwde galerij, chat ermee in de webinterface en koppel andere apps via de OpenAI-compatibele API. Alles, ook je prompts, blijft op je apparaat.",
+      "important": "Alleen CPU: kleine modellen (1–4 miljard parameters) werken het best. Bij de eerste start downloadt LocalAI zijn CPU-inferentiebackend van het oorspronkelijke project; dat duurt enkele minuten. Modellen worden op verzoek gedownload en kunnen enkele GB innemen. Gegevens staan in DockerAppData/plainkit-localai."
+    },
+    "nb-no": {
+      "descript": "LocalAI kjører AI-modeller på din egen NAS uten skytjenester og uten skjermkort. Installer språkmodeller, embeddinger, talegjenkjenning, tekst-til-tale og bildemodeller fra det innebygde galleriet, chat med dem i webgrensesnittet og koble til andre apper via det OpenAI-kompatible API-et. Alt, også forespørslene dine, blir på enheten.",
+      "important": "Kun CPU: små modeller (1–4 mrd. parametere) fungerer best. Ved første oppstart laster LocalAI ned CPU-inferensmotoren fra det opprinnelige prosjektet, noe som tar noen minutter. Modeller lastes ned ved behov og kan ta flere GB. Data lagres i DockerAppData/plainkit-localai."
+    },
+    "sv-se": {
+      "descript": "LocalAI kör AI-modeller på din egen NAS utan molntjänster och utan grafikkort. Installera språkmodeller, embeddings, taligenkänning, talsyntes och bildmodeller från det inbyggda galleriet, chatta med dem i webbgränssnittet och anslut andra appar via det OpenAI-kompatibla API:et. Allt, även dina frågor, stannar på enheten.",
+      "important": "Endast CPU: små modeller (1–4 miljarder parametrar) fungerar bäst. Vid första starten laddar LocalAI ner sin CPU-inferensmotor från originalprojektet, vilket tar några minuter. Modeller laddas ner vid behov och kan ta flera GB. Data lagras i DockerAppData/plainkit-localai."
+    },
+    "el-gr": {
+      "descript": "Το LocalAI εκτελεί μοντέλα τεχνητής νοημοσύνης στο δικό σας NAS, χωρίς υπηρεσίες cloud και χωρίς κάρτα γραφικών. Εγκαταστήστε γλωσσικά μοντέλα, embeddings, αναγνώριση ομιλίας, σύνθεση ομιλίας και μοντέλα εικόνας από την ενσωματωμένη συλλογή, συνομιλήστε μαζί τους στη διεπαφή web και συνδέστε άλλες εφαρμογές μέσω του API που είναι συμβατό με το OpenAI. Όλα, μαζί με τις ερωτήσεις σας, μένουν στη συσκευή.",
+      "important": "Μόνο CPU: τα μικρά μοντέλα (1–4 δισ. παράμετροι) λειτουργούν καλύτερα. Στην πρώτη εκκίνηση το LocalAI κατεβάζει τη μηχανή εκτέλεσης CPU από το αρχικό έργο, κάτι που διαρκεί λίγα λεπτά. Τα μοντέλα κατεβαίνουν κατ' απαίτηση και μπορεί να καταλάβουν αρκετά GB. Τα δεδομένα αποθηκεύονται στο DockerAppData/plainkit-localai."
+    },
+    "ro-ro": {
+      "descript": "LocalAI rulează modele AI pe propriul NAS, fără servicii cloud și fără placă video. Instalează modele de limbaj, embeddings, recunoaștere vocală, sinteză vocală și modele de imagine din galeria integrată, discută cu ele în interfața web și conectează alte aplicații prin API-ul compatibil OpenAI. Totul, inclusiv întrebările tale, rămâne pe dispozitiv.",
+      "important": "Doar CPU: modelele mici (1–4 miliarde de parametri) funcționează cel mai bine. La prima pornire LocalAI descarcă motorul de inferență CPU din proiectul original, ceea ce durează câteva minute. Modelele se descarcă la cerere și pot ocupa câțiva GB. Datele sunt stocate în DockerAppData/plainkit-localai."
+    },
+    "th-th": {
+      "descript": "LocalAI รันโมเดล AI บน NAS ของคุณเองโดยไม่ต้องใช้บริการคลาวด์และไม่ต้องมีการ์ดจอ ติดตั้งโมเดลภาษา โมเดล embedding การแปลงเสียงเป็นข้อความ การแปลงข้อความเป็นเสียง และโมเดลภาพจากแกลเลอรีในตัว แชตกับโมเดลผ่านหน้าเว็บ และเชื่อมต่อแอปอื่นผ่าน API ที่เข้ากันได้กับ OpenAI ข้อมูลทั้งหมดรวมถึงคำถามของคุณจะอยู่ในอุปกรณ์เท่านั้น",
+      "important": "ใช้ CPU เท่านั้น: โมเดลขนาดเล็ก (1–4B พารามิเตอร์) ทำงานได้ดีที่สุด เมื่อเริ่มครั้งแรก LocalAI จะดาวน์โหลดแบ็กเอนด์ประมวลผลบน CPU จากโปรเจกต์ต้นทาง ซึ่งใช้เวลาไม่กี่นาที โมเดลจะดาวน์โหลดจากแกลเลอรีเมื่อต้องการและอาจใช้พื้นที่หลาย GB ข้อมูลจัดเก็บไว้ที่ DockerAppData/plainkit-localai"
+    },
+    "vi-vn": {
+      "descript": "LocalAI chạy mô hình AI ngay trên NAS của bạn, không cần dịch vụ đám mây và không cần card đồ họa. Cài mô hình ngôn ngữ, embedding, nhận dạng giọng nói, chuyển văn bản thành giọng nói và mô hình hình ảnh từ thư viện tích hợp, trò chuyện với chúng trên giao diện web và kết nối ứng dụng khác qua API tương thích OpenAI. Mọi dữ liệu, kể cả câu hỏi của bạn, đều ở trên thiết bị.",
+      "important": "Chỉ dùng CPU: các mô hình nhỏ (1–4 tỷ tham số) chạy tốt nhất. Ở lần khởi động đầu tiên, LocalAI tải bộ suy luận CPU từ dự án gốc, mất vài phút. Mô hình được tải từ thư viện khi cần và có thể chiếm vài GB. Dữ liệu được lưu tại DockerAppData/plainkit-localai."
+    },
+    "id-id": {
+      "descript": "LocalAI menjalankan model AI di NAS Anda sendiri tanpa layanan cloud dan tanpa kartu grafis. Pasang model bahasa, embedding, pengenalan suara, teks-ke-suara, dan model gambar dari galeri bawaan, mengobrol dengannya di antarmuka web, dan hubungkan aplikasi lain melalui API yang kompatibel dengan OpenAI. Semua data, termasuk pertanyaan Anda, tetap di perangkat.",
+      "important": "Hanya CPU: model kecil (1–4 miliar parameter) berjalan paling baik. Saat pertama kali dijalankan, LocalAI mengunduh backend inferensi CPU dari proyek aslinya, yang memerlukan beberapa menit. Model diunduh dari galeri sesuai kebutuhan dan dapat memakai beberapa GB. Data disimpan di DockerAppData/plainkit-localai."
+    },
+    "ar-sa": {
+      "descript": "يشغّل LocalAI نماذج الذكاء الاصطناعي على جهاز NAS الخاص بك دون خدمات سحابية ودون بطاقة رسومات. ثبّت نماذج اللغة ونماذج التضمين والتعرّف على الكلام وتحويل النص إلى كلام ونماذج الصور من المعرض المدمج، وتحدّث معها عبر واجهة الويب، واربط تطبيقات أخرى عبر واجهة API متوافقة مع OpenAI. تبقى جميع البيانات، بما فيها أسئلتك، على جهازك.",
+      "important": "المعالج فقط: تعمل النماذج الصغيرة (1–4 مليارات معامل) بأفضل أداء. عند التشغيل الأول ينزّل LocalAI محرّك الاستدلال للمعالج من المشروع الأصلي، ويستغرق ذلك بضع دقائق. تُنزَّل النماذج من المعرض عند الحاجة وقد تشغل عدة غيغابايت. تُحفظ البيانات في DockerAppData/plainkit-localai."
+    },
+    "he-il": {
+      "descript": "LocalAI מריץ מודלי בינה מלאכותית על ה-NAS שלכם, ללא שירותי ענן וללא כרטיס מסך. התקינו מודלי שפה, מודלי הטמעה, זיהוי דיבור, הקראת טקסט ומודלי תמונה מהגלריה המובנית, שוחחו איתם בממשק האינטרנט וחברו אפליקציות אחרות דרך API התואם ל-OpenAI. הכול, כולל השאלות שלכם, נשאר במכשיר.",
+      "important": "מעבד בלבד: מודלים קטנים (1–4 מיליארד פרמטרים) עובדים הכי טוב. בהפעלה הראשונה LocalAI מוריד את מנוע ההסקה למעבד מהפרויקט המקורי, וזה לוקח כמה דקות. המודלים מורדים מהגלריה לפי הצורך ועשויים לתפוס כמה GB. הנתונים נשמרים ב-DockerAppData/plainkit-localai."
+    }
+  }
+}

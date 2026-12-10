@@ -10,7 +10,7 @@ grep -o "$W/data[^:]*" "$W/docker-compose.yml" | sort -u | while read d; do mkdi
 chown -R 1000:1000 "$W/data"
 cd "$W"
 docker compose -p "$APP" pull -q && docker compose -p "$APP" create && docker compose -p "$APP" start || exit 1
-for i in $(seq 1 40); do
+for i in $(seq 1 ${WAIT_LOOPS:-40}); do
   st=$(docker compose -p "$APP" ps --format '{{.Name}} {{.Health}}')
   echo "$st" | grep -qv healthy || { echo "ALL HEALTHY after $((i*5))s"; echo "$st"; break; }
   sleep 5
