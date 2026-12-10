@@ -1,7 +1,7 @@
 {
   "id": "plainkit-picoclaw",
   "app_version": "0.3.1",
-  "pkg_rev": "",
+  "pkg_rev": "1",
   "image": "sipeed/picoclaw:v0.3.1-launcher",
   "images": [
     "sipeed/picoclaw:v0.3.1-launcher"
@@ -17,7 +17,7 @@
   ],
   "name": "PicoClaw",
   "auth": "Sipeed and PicoClaw contributors (packaged by PlainKit)",
-  "icon_note": "The icon is the upstream favicon.svg from the PicoClaw web UI.",
+  "icon_note": "The icon is the upstream PicoClaw logo (favicon.svg from its web UI), traced into a plain vector SVG.",
   "data_paths": [
     "data -> /data (configuration, dashboard password, agent workspace, memory and logs)"
   ],

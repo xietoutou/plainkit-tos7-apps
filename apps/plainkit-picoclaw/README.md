@@ -3,7 +3,7 @@
 Docker app package of [PicoClaw](https://github.com/sipeed/picoclaw) for the TOS 7 App Center.
 Upstream project: https://github.com/sipeed/picoclaw (MIT license). Images: `sipeed/picoclaw:v0.3.1-launcher` (Docker Hub).
 This package only adds the TOS 7 packaging files (config.ini, language file, icon, docker-compose.yml);
-the application itself is the unmodified upstream image. The icon is the upstream favicon.svg from the PicoClaw web UI.
+the application itself is the unmodified upstream image. The icon is the upstream PicoClaw logo (favicon.svg from its web UI), traced into a plain vector SVG.
 
 Packaged by PlainKit. Support and feedback: https://github.com/xietoutou/plainkit-tos7-apps/issues
 
