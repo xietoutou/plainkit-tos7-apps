@@ -1,0 +1,130 @@
+{
+  "id": "plainkit-pinchflat",
+  "app_version": "2025.6.6",
+  "pkg_rev": "",
+  "image": "keglin/pinchflat:v2025.6.6",
+  "images": [
+    "keglin/pinchflat:v2025.6.6"
+  ],
+  "port": 18945,
+  "help": "https://github.com/kieraneglin/pinchflat/wiki",
+  "official": "https://github.com/kieraneglin/pinchflat",
+  "upstream_repo": "https://github.com/kieraneglin/pinchflat",
+  "upstream_license": "AGPL-3.0",
+  "category": [
+    "Download",
+    "Audio_Video_Entertainment"
+  ],
+  "name": "Pinchflat",
+  "auth": "Kieran Eglin and contributors (packaged by PlainKit)",
+  "data_paths": [
+    "config -> /config (database, settings, logs and yt-dlp extras)",
+    "downloads -> /downloads (downloaded videos, audio and metadata)"
+  ],
+  "lang": {
+    "en-us": {
+      "descript": "Pinchflat automatically downloads videos from the YouTube channels and playlists you follow and saves them on your NAS. Create media profiles for quality, format, subtitles and naming, add a source once, and new uploads are fetched on a schedule. Files are organised for media servers such as Plex, Jellyfin and Kodi, with optional podcast RSS feeds.",
+      "important": "No login is built in: anyone on your network who can reach the port can use it, so do not expose it to the internet. Downloaded videos are saved in DockerAppData/plainkit-pinchflat/downloads and settings in DockerAppData/plainkit-pinchflat/config. Only download content you have the right to keep."
+    },
+    "zh-cn": {
+      "descript": "Pinchflat 会自动从你关注的 YouTube 频道和播放列表下载视频并保存到 NAS。设置好画质、格式、字幕和命名规则的媒体配置，添加一次来源，之后新上传的视频会按计划自动抓取。文件按 Plex、Jellyfin、Kodi 等媒体服务器的习惯整理，还可生成播客 RSS 订阅。",
+      "important": "本应用没有登录功能：局域网内能访问该端口的人都能使用，请勿暴露到公网。下载的视频保存在 DockerAppData/plainkit-pinchflat/downloads，设置保存在 DockerAppData/plainkit-pinchflat/config。请只下载你有权保存的内容。"
+    },
+    "zh-hk": {
+      "descript": "Pinchflat 會自動從你關注的 YouTube 頻道和播放清單下載影片並保存到 NAS。設定好畫質、格式、字幕和命名規則的媒體設定檔，加入一次來源，之後新上傳的影片會按排程自動抓取。檔案按 Plex、Jellyfin、Kodi 等媒體伺服器的習慣整理，亦可產生 Podcast RSS 訂閱。",
+      "important": "本應用沒有登入功能：區域網內能存取該連接埠的人都能使用，請勿公開到互聯網。下載的影片保存在 DockerAppData/plainkit-pinchflat/downloads，設定保存在 DockerAppData/plainkit-pinchflat/config。請只下載你有權保存的內容。"
+    },
+    "ko-kr": {
+      "descript": "Pinchflat는 구독 중인 YouTube 채널과 재생목록의 동영상을 자동으로 내려받아 NAS에 저장합니다. 화질, 형식, 자막, 파일 이름 규칙을 미디어 프로필로 정하고 소스를 한 번 추가하면 새 업로드가 일정에 따라 자동으로 받아집니다. 파일은 Plex, Jellyfin, Kodi 같은 미디어 서버에 맞게 정리되며 팟캐스트 RSS 피드도 만들 수 있습니다.",
+      "important": "로그인 기능이 없습니다. 네트워크에서 이 포트에 접근할 수 있는 누구나 사용할 수 있으므로 인터넷에 노출하지 마세요. 동영상은 DockerAppData/plainkit-pinchflat/downloads, 설정은 DockerAppData/plainkit-pinchflat/config에 저장됩니다. 보관할 권리가 있는 콘텐츠만 내려받으세요."
+    },
+    "ja-jp": {
+      "descript": "Pinchflat は、フォローしている YouTube チャンネルや再生リストの動画を自動でダウンロードし、NAS に保存します。画質・形式・字幕・ファイル名のルールをメディアプロファイルとして設定し、ソースを一度追加すれば、新しい投稿がスケジュールに従って取得されます。ファイルは Plex、Jellyfin、Kodi などのメディアサーバー向けに整理され、ポッドキャスト用 RSS フィードも作成できます。",
+      "important": "ログイン機能はありません。ネットワーク上でこのポートにアクセスできる人は誰でも使えるため、インターネットに公開しないでください。動画は DockerAppData/plainkit-pinchflat/downloads に、設定は DockerAppData/plainkit-pinchflat/config に保存されます。保存する権利のあるコンテンツのみダウンロードしてください。"
+    },
+    "de-de": {
+      "descript": "Pinchflat lädt Videos aus den YouTube-Kanälen und Playlists, denen Sie folgen, automatisch herunter und speichert sie auf Ihrem NAS. Legen Sie Medienprofile für Qualität, Format, Untertitel und Benennung an, fügen Sie eine Quelle einmal hinzu, und neue Uploads werden nach Zeitplan abgerufen. Die Dateien werden für Medienserver wie Plex, Jellyfin und Kodi organisiert, optional mit Podcast-RSS-Feeds.",
+      "important": "Es gibt keine integrierte Anmeldung: Jeder in Ihrem Netzwerk, der den Port erreicht, kann die App nutzen. Geben Sie sie daher nicht ins Internet frei. Videos werden in DockerAppData/plainkit-pinchflat/downloads gespeichert, Einstellungen in DockerAppData/plainkit-pinchflat/config. Laden Sie nur Inhalte herunter, die Sie behalten dürfen."
+    },
+    "fr-fr": {
+      "descript": "Pinchflat télécharge automatiquement les vidéos des chaînes et playlists YouTube que vous suivez et les enregistre sur votre NAS. Créez des profils médias pour la qualité, le format, les sous-titres et le nommage, ajoutez une source une seule fois, et les nouvelles mises en ligne sont récupérées selon un planning. Les fichiers sont organisés pour les serveurs multimédias comme Plex, Jellyfin et Kodi, avec des flux RSS de podcast en option.",
+      "important": "Aucune connexion n'est intégrée : toute personne de votre réseau pouvant joindre le port peut l'utiliser, ne l'exposez donc pas sur Internet. Les vidéos sont enregistrées dans DockerAppData/plainkit-pinchflat/downloads et les réglages dans DockerAppData/plainkit-pinchflat/config. Ne téléchargez que des contenus que vous avez le droit de conserver."
+    },
+    "it-it": {
+      "descript": "Pinchflat scarica automaticamente i video dai canali e dalle playlist YouTube che segui e li salva sul tuo NAS. Crea profili multimediali per qualità, formato, sottotitoli e nomi dei file, aggiungi una fonte una sola volta e i nuovi caricamenti vengono scaricati secondo una pianificazione. I file sono organizzati per media server come Plex, Jellyfin e Kodi, con feed RSS per podcast opzionali.",
+      "important": "Non è previsto alcun login: chiunque nella tua rete possa raggiungere la porta può usarlo, quindi non esporlo su Internet. I video vengono salvati in DockerAppData/plainkit-pinchflat/downloads e le impostazioni in DockerAppData/plainkit-pinchflat/config. Scarica solo contenuti che hai il diritto di conservare."
+    },
+    "es-es": {
+      "descript": "Pinchflat descarga automáticamente los vídeos de los canales y listas de reproducción de YouTube que sigues y los guarda en tu NAS. Crea perfiles multimedia para calidad, formato, subtítulos y nombres, añade una fuente una sola vez y las nuevas subidas se obtienen según una programación. Los archivos se organizan para servidores multimedia como Plex, Jellyfin y Kodi, con fuentes RSS de pódcast opcionales.",
+      "important": "No incluye inicio de sesión: cualquiera en tu red que alcance el puerto puede usarlo, así que no lo expongas a Internet. Los vídeos se guardan en DockerAppData/plainkit-pinchflat/downloads y la configuración en DockerAppData/plainkit-pinchflat/config. Descarga solo contenido que tengas derecho a conservar."
+    },
+    "hu-hu": {
+      "descript": "A Pinchflat automatikusan letölti a követett YouTube-csatornák és lejátszási listák videóit, és a NAS-on tárolja őket. Hozzon létre médiaprofilokat a minőséghez, formátumhoz, feliratokhoz és elnevezéshez, adjon hozzá egyszer egy forrást, és az új feltöltések ütemezetten letöltődnek. A fájlok Plex, Jellyfin és Kodi médiaszerverekhez rendezve kerülnek mentésre, opcionális podcast RSS-csatornákkal.",
+      "important": "Nincs beépített bejelentkezés: a hálózaton bárki használhatja, aki eléri a portot, ezért ne tegye elérhetővé az interneten. A videók a DockerAppData/plainkit-pinchflat/downloads, a beállítások a DockerAppData/plainkit-pinchflat/config mappába kerülnek. Csak olyan tartalmat töltsön le, amelynek megőrzésére jogosult."
+    },
+    "pl-pl": {
+      "descript": "Pinchflat automatycznie pobiera filmy z obserwowanych kanałów i playlist YouTube i zapisuje je na NAS. Utwórz profile multimediów określające jakość, format, napisy i nazewnictwo, dodaj źródło raz, a nowe materiały będą pobierane zgodnie z harmonogramem. Pliki są porządkowane dla serwerów multimediów, takich jak Plex, Jellyfin i Kodi, z opcjonalnymi kanałami RSS podcastów.",
+      "important": "Brak wbudowanego logowania: każdy w sieci, kto ma dostęp do portu, może z niego korzystać, więc nie udostępniaj go w internecie. Filmy są zapisywane w DockerAppData/plainkit-pinchflat/downloads, a ustawienia w DockerAppData/plainkit-pinchflat/config. Pobieraj tylko treści, do których przechowywania masz prawo."
+    },
+    "tr-tr": {
+      "descript": "Pinchflat, takip ettiğiniz YouTube kanallarındaki ve oynatma listelerindeki videoları otomatik olarak indirir ve NAS'ınıza kaydeder. Kalite, biçim, altyazı ve adlandırma için medya profilleri oluşturun, bir kaynağı bir kez ekleyin; yeni yüklemeler zamanlamaya göre alınır. Dosyalar Plex, Jellyfin ve Kodi gibi medya sunucuları için düzenlenir, isteğe bağlı podcast RSS akışları da sunulur.",
+      "important": "Yerleşik oturum açma yoktur: ağınızda bağlantı noktasına erişebilen herkes kullanabilir, bu yüzden internete açmayın. Videolar DockerAppData/plainkit-pinchflat/downloads, ayarlar DockerAppData/plainkit-pinchflat/config içinde saklanır. Yalnızca saklama hakkınız olan içerikleri indirin."
+    },
+    "ru-ru": {
+      "descript": "Pinchflat автоматически скачивает видео с YouTube-каналов и плейлистов, на которые вы подписаны, и сохраняет их на NAS. Создайте медиапрофили с качеством, форматом, субтитрами и правилами именования, один раз добавьте источник, и новые загрузки будут скачиваться по расписанию. Файлы упорядочиваются для медиасерверов Plex, Jellyfin и Kodi, доступны RSS-ленты подкастов.",
+      "important": "Встроенного входа нет: любой в вашей сети, кто может открыть этот порт, может пользоваться приложением, поэтому не открывайте его в интернет. Видео сохраняются в DockerAppData/plainkit-pinchflat/downloads, настройки — в DockerAppData/plainkit-pinchflat/config. Скачивайте только тот контент, который вы вправе хранить."
+    },
+    "pt-pt": {
+      "descript": "O Pinchflat descarrega automaticamente os vídeos dos canais e listas de reprodução do YouTube que segue e guarda-os no seu NAS. Crie perfis multimédia para qualidade, formato, legendas e nomes, adicione uma fonte uma única vez e os novos carregamentos são obtidos de forma agendada. Os ficheiros são organizados para servidores multimédia como Plex, Jellyfin e Kodi, com feeds RSS de podcast opcionais.",
+      "important": "Não tem início de sessão incorporado: qualquer pessoa na sua rede que alcance a porta pode utilizá-lo, por isso não o exponha à Internet. Os vídeos são guardados em DockerAppData/plainkit-pinchflat/downloads e as definições em DockerAppData/plainkit-pinchflat/config. Descarregue apenas conteúdos que tenha o direito de guardar."
+    },
+    "cs-cz": {
+      "descript": "Pinchflat automaticky stahuje videa z kanálů a playlistů YouTube, které sledujete, a ukládá je na váš NAS. Vytvořte mediální profily pro kvalitu, formát, titulky a pojmenování, jednou přidejte zdroj a nová videa se budou stahovat podle plánu. Soubory jsou uspořádány pro mediální servery jako Plex, Jellyfin a Kodi, volitelně s podcastovými RSS kanály.",
+      "important": "Aplikace nemá přihlášení: může ji používat kdokoli ve vaší síti, kdo se dostane k portu, proto ji nezpřístupňujte do internetu. Videa se ukládají do DockerAppData/plainkit-pinchflat/downloads a nastavení do DockerAppData/plainkit-pinchflat/config. Stahujte pouze obsah, který máte právo uchovávat."
+    },
+    "da-dk": {
+      "descript": "Pinchflat downloader automatisk videoer fra de YouTube-kanaler og playlister, du følger, og gemmer dem på din NAS. Opret medieprofiler for kvalitet, format, undertekster og navngivning, tilføj en kilde én gang, og nye uploads hentes efter en tidsplan. Filerne organiseres til medieservere som Plex, Jellyfin og Kodi, med valgfrie podcast-RSS-feeds.",
+      "important": "Der er intet indbygget login: alle på dit netværk, der kan nå porten, kan bruge den, så udsæt den ikke for internettet. Videoer gemmes i DockerAppData/plainkit-pinchflat/downloads og indstillinger i DockerAppData/plainkit-pinchflat/config. Download kun indhold, du har ret til at beholde."
+    },
+    "nl-nl": {
+      "descript": "Pinchflat downloadt automatisch video's van de YouTube-kanalen en afspeellijsten die je volgt en slaat ze op je NAS op. Maak mediaprofielen voor kwaliteit, formaat, ondertitels en naamgeving, voeg een bron één keer toe en nieuwe uploads worden volgens schema opgehaald. Bestanden worden georganiseerd voor mediaservers zoals Plex, Jellyfin en Kodi, met optionele podcast-RSS-feeds.",
+      "important": "Er is geen ingebouwde login: iedereen op je netwerk die de poort kan bereiken kan het gebruiken, dus stel het niet bloot aan internet. Video's worden opgeslagen in DockerAppData/plainkit-pinchflat/downloads en instellingen in DockerAppData/plainkit-pinchflat/config. Download alleen inhoud die je mag bewaren."
+    },
+    "nb-no": {
+      "descript": "Pinchflat laster automatisk ned videoer fra YouTube-kanalene og spillelistene du følger, og lagrer dem på NAS-en. Lag medieprofiler for kvalitet, format, undertekster og navngiving, legg til en kilde én gang, og nye opplastinger hentes etter en tidsplan. Filene organiseres for medieservere som Plex, Jellyfin og Kodi, med valgfrie podkast-RSS-strømmer.",
+      "important": "Det finnes ingen innebygd pålogging: alle på nettverket som når porten kan bruke den, så ikke eksponer den mot internett. Videoer lagres i DockerAppData/plainkit-pinchflat/downloads og innstillinger i DockerAppData/plainkit-pinchflat/config. Last bare ned innhold du har rett til å beholde."
+    },
+    "sv-se": {
+      "descript": "Pinchflat laddar automatiskt ned videor från de YouTube-kanaler och spellistor du följer och sparar dem på din NAS. Skapa medieprofiler för kvalitet, format, undertexter och namngivning, lägg till en källa en gång så hämtas nya uppladdningar enligt schema. Filerna organiseras för mediaservrar som Plex, Jellyfin och Kodi, med valfria podcast-RSS-flöden.",
+      "important": "Det finns ingen inbyggd inloggning: alla i ditt nätverk som når porten kan använda den, så exponera den inte mot internet. Videor sparas i DockerAppData/plainkit-pinchflat/downloads och inställningar i DockerAppData/plainkit-pinchflat/config. Ladda bara ned innehåll du har rätt att behålla."
+    },
+    "el-gr": {
+      "descript": "Το Pinchflat κατεβάζει αυτόματα βίντεο από τα κανάλια και τις λίστες αναπαραγωγής YouTube που ακολουθείτε και τα αποθηκεύει στο NAS σας. Δημιουργήστε προφίλ πολυμέσων για ποιότητα, μορφή, υπότιτλους και ονοματοδοσία, προσθέστε μια πηγή μία φορά και οι νέες αναρτήσεις λαμβάνονται βάσει προγράμματος. Τα αρχεία οργανώνονται για διακομιστές πολυμέσων όπως Plex, Jellyfin και Kodi, με προαιρετικές ροές RSS podcast.",
+      "important": "Δεν υπάρχει ενσωματωμένη σύνδεση: οποιοσδήποτε στο δίκτυό σας φτάνει στη θύρα μπορεί να το χρησιμοποιήσει, γι' αυτό μην το εκθέτετε στο διαδίκτυο. Τα βίντεο αποθηκεύονται στο DockerAppData/plainkit-pinchflat/downloads και οι ρυθμίσεις στο DockerAppData/plainkit-pinchflat/config. Κατεβάζετε μόνο περιεχόμενο που έχετε δικαίωμα να κρατήσετε."
+    },
+    "ro-ro": {
+      "descript": "Pinchflat descarcă automat videoclipurile din canalele și playlisturile YouTube pe care le urmăriți și le salvează pe NAS. Creați profiluri media pentru calitate, format, subtitrări și denumire, adăugați o sursă o singură dată, iar încărcările noi sunt preluate conform unui program. Fișierele sunt organizate pentru servere media precum Plex, Jellyfin și Kodi, cu fluxuri RSS de podcast opționale.",
+      "important": "Nu există autentificare integrată: oricine din rețea care ajunge la port îl poate folosi, așa că nu îl expuneți pe internet. Videoclipurile sunt salvate în DockerAppData/plainkit-pinchflat/downloads, iar setările în DockerAppData/plainkit-pinchflat/config. Descărcați doar conținut pe care aveți dreptul să îl păstrați."
+    },
+    "th-th": {
+      "descript": "Pinchflat ดาวน์โหลดวิดีโอจากช่องและเพลย์ลิสต์ YouTube ที่คุณติดตามโดยอัตโนมัติและบันทึกไว้ใน NAS สร้างโปรไฟล์สื่อสำหรับคุณภาพ รูปแบบ คำบรรยาย และการตั้งชื่อ เพิ่มแหล่งที่มาเพียงครั้งเดียว แล้ววิดีโอใหม่จะถูกดึงตามกำหนดเวลา ไฟล์ถูกจัดระเบียบสำหรับเซิร์ฟเวอร์สื่ออย่าง Plex, Jellyfin และ Kodi พร้อมฟีด RSS พอดแคสต์ให้เลือกใช้",
+      "important": "ไม่มีระบบเข้าสู่ระบบในตัว ทุกคนในเครือข่ายที่เข้าถึงพอร์ตได้จะใช้งานได้ จึงไม่ควรเปิดสู่อินเทอร์เน็ต วิดีโอบันทึกไว้ที่ DockerAppData/plainkit-pinchflat/downloads และการตั้งค่าที่ DockerAppData/plainkit-pinchflat/config ดาวน์โหลดเฉพาะเนื้อหาที่คุณมีสิทธิ์เก็บไว้"
+    },
+    "vi-vn": {
+      "descript": "Pinchflat tự động tải video từ các kênh và danh sách phát YouTube bạn theo dõi và lưu vào NAS. Tạo hồ sơ phương tiện cho chất lượng, định dạng, phụ đề và cách đặt tên, thêm nguồn một lần, video mới sẽ được tải theo lịch. Tệp được sắp xếp cho các máy chủ phương tiện như Plex, Jellyfin và Kodi, kèm nguồn RSS podcast tùy chọn.",
+      "important": "Không có đăng nhập tích hợp: bất kỳ ai trong mạng truy cập được cổng đều có thể sử dụng, vì vậy đừng mở ra Internet. Video được lưu trong DockerAppData/plainkit-pinchflat/downloads và cài đặt trong DockerAppData/plainkit-pinchflat/config. Chỉ tải nội dung bạn có quyền lưu giữ."
+    },
+    "id-id": {
+      "descript": "Pinchflat otomatis mengunduh video dari kanal dan playlist YouTube yang Anda ikuti lalu menyimpannya di NAS. Buat profil media untuk kualitas, format, subtitle, dan penamaan, tambahkan sumber sekali saja, dan unggahan baru akan diambil sesuai jadwal. File ditata untuk server media seperti Plex, Jellyfin, dan Kodi, dengan feed RSS podcast opsional.",
+      "important": "Tidak ada login bawaan: siapa pun di jaringan Anda yang dapat menjangkau port dapat menggunakannya, jadi jangan buka ke internet. Video disimpan di DockerAppData/plainkit-pinchflat/downloads dan pengaturan di DockerAppData/plainkit-pinchflat/config. Unduh hanya konten yang berhak Anda simpan."
+    },
+    "ar-sa": {
+      "descript": "يقوم Pinchflat تلقائيًا بتنزيل مقاطع الفيديو من قنوات YouTube وقوائم التشغيل التي تتابعها وحفظها على جهاز NAS. أنشئ ملفات تعريف وسائط للجودة والتنسيق والترجمات والتسمية، وأضف مصدرًا مرة واحدة، وسيتم جلب المقاطع الجديدة وفق جدول زمني. تُنظَّم الملفات لخوادم الوسائط مثل Plex وJellyfin وKodi، مع خلاصات RSS اختيارية للبودكاست.",
+      "important": "لا يوجد تسجيل دخول مدمج: يمكن لأي شخص في شبكتك يصل إلى المنفذ استخدامه، لذا لا تعرضه للإنترنت. تُحفظ مقاطع الفيديو في DockerAppData/plainkit-pinchflat/downloads والإعدادات في DockerAppData/plainkit-pinchflat/config. نزّل فقط المحتوى الذي يحق لك الاحتفاظ به."
+    },
+    "he-il": {
+      "descript": "Pinchflat מוריד אוטומטית סרטונים מערוצי YouTube ומרשימות השמעה שאתם עוקבים אחריהם ושומר אותם ב-NAS. צרו פרופילי מדיה לאיכות, פורמט, כתוביות ושמות קבצים, הוסיפו מקור פעם אחת, והעלאות חדשות יורדו לפי לוח זמנים. הקבצים מאורגנים עבור שרתי מדיה כמו Plex, Jellyfin ו-Kodi, עם הזנות RSS לפודקאסטים כאפשרות.",
+      "important": "אין התחברות מובנית: כל מי שברשת שלכם ומגיע לפורט יכול להשתמש בו, לכן אל תחשפו אותו לאינטרנט. הסרטונים נשמרים ב-DockerAppData/plainkit-pinchflat/downloads וההגדרות ב-DockerAppData/plainkit-pinchflat/config. הורידו רק תוכן שיש לכם זכות לשמור."
+    }
+  }
+}

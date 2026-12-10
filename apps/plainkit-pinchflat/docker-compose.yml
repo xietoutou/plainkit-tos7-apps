@@ -1,0 +1,26 @@
+version: "3.8"
+
+services:
+  plainkit-pinchflat:
+    image: keglin/pinchflat:v2025.6.6
+    container_name: plainkit-pinchflat
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "18945:8945"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-pinchflat/config:/config
+      - /Volume1/DockerAppData/plainkit-pinchflat/downloads:/downloads
+    environment:
+      - TZ=UTC
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8945/healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18945
+    protocol: http
