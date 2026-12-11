@@ -1,0 +1,104 @@
+version: "3.8"
+
+services:
+  plainkit-wordpress-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-wordpress-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-wordpress/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-wordpress-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-wordpress-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-wordpress-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-wordpress/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-wordpress/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=wordpress
+      - MARIADB_USER=wordpress
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-wordpress:
+    image: wordpress:7.2.0-php8.4-apache
+    container_name: plainkit-wordpress
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-wordpress-db:
+        condition: service_healthy
+    ports:
+      - "18094:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-wordpress/html:/var/www/html
+      - /Volume1/DockerAppData/plainkit-wordpress/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/run/apache2:mode=1777
+    environment:
+      - WORDPRESS_DB_HOST=plainkit-wordpress-db
+      - WORDPRESS_DB_USER=wordpress
+      - WORDPRESS_DB_PASSWORD_FILE=/secrets/db_password
+      - WORDPRESS_DB_NAME=wordpress
+      - PHP_INI_SCAN_DIR=:/tmp/php-conf.d
+    # A non-root Apache cannot listen on port 80, so a copy of the Apache
+    # configuration is made in /tmp with port 8080, and PHP gets larger upload
+    # limits. Then the image's own entrypoint runs (it copies WordPress into
+    # html on first start and writes wp-config.php with unique keys).
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        rm -rf /tmp/apache2 && cp -a /etc/apache2 /tmp/apache2
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-available/000-default.conf
+        mkdir -p /tmp/php-conf.d
+        printf 'upload_max_filesize = 256M\npost_max_size = 256M\nmemory_limit = 512M\nmax_execution_time = 300\n' > /tmp/php-conf.d/zz-plainkit.ini
+        exec docker-entrypoint.sh apache2-foreground -d /tmp/apache2
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:8080/wp-includes/images/blank.gif || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18094
+    protocol: http
