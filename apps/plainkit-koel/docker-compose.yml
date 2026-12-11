@@ -1,0 +1,145 @@
+version: "3.8"
+
+services:
+  # Creates the secrets on first start and copies koel's writable storage folder
+  # out of the image (koel runs as 1000, so its storage must live in a folder
+  # that 1000 owns). Then it idles.
+  plainkit-koel-init:
+    image: phanan/koel:10.0.0
+    container_name: plainkit-koel-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-koel/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-koel/login:/login
+      - /Volume1/DockerAppData/plainkit-koel/storage:/seed
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        [ -s /secrets/app_key ] || head -c 32 /dev/urandom | base64 | tr -d '\n' > /secrets/app_key
+        umask 022
+        [ -s /login/admin-password.txt ] || head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/admin-password.txt
+        if [ ! -e /seed/.plainkit-seeded ]; then
+          cp -r /var/www/html/storage/. /seed/
+          touch /seed/.plainkit-seeded
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /seed/.plainkit-seeded && test -s /secrets/db_password && test -s /secrets/app_key && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  plainkit-koel-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-koel-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-koel-init:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-koel/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-koel/secrets:/secrets:ro
+    environment:
+      - POSTGRES_USER=koel
+      - POSTGRES_DB=koel
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U koel -d koel"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-koel:
+    image: phanan/koel:10.0.0
+    container_name: plainkit-koel
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-koel-init:
+        condition: service_healthy
+      plainkit-koel-db:
+        condition: service_healthy
+    ports:
+      - "18099:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-koel/music:/music
+      - /Volume1/DockerAppData/plainkit-koel/storage:/var/www/html/storage
+      - /Volume1/DockerAppData/plainkit-koel/images:/var/www/html/storage/app/public/images
+      - /Volume1/DockerAppData/plainkit-koel/search-indexes:/var/www/html/storage/search-indexes
+      - /Volume1/DockerAppData/plainkit-koel/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-koel/login:/login:ro
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/run/apache2:mode=1777
+    environment:
+      - DB_CONNECTION=pgsql
+      - DB_HOST=plainkit-koel-db
+      - DB_PORT=5432
+      - DB_DATABASE=koel
+      - DB_USERNAME=koel
+      - LOG_CHANNEL=stderr
+      - MEDIA_PATH=/music
+    # koel reads the database password and app key from environment variables
+    # only, so they are loaded from the generated files. The image's own
+    # entrypoint switches to www-data with su, which a non-root container cannot
+    # do, so its steps are done here: run the database migrations, and on first
+    # start replace the default admin password with the generated one and set
+    # the media path to /music (the music folder). A
+    # non-root Apache cannot listen on port 80, so a copy of the Apache
+    # configuration in /tmp uses port 8080.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        export DB_PASSWORD="$$(cat /secrets/db_password)"
+        export APP_KEY="base64:$$(cat /secrets/app_key)"
+        cd /var/www/html
+        php artisan migrate --force --no-interaction
+        if [ ! -e storage/.plainkit-admin ]; then
+          cat > /tmp/set-admin.php <<'EOF'
+        <?php
+        require '/var/www/html/vendor/autoload.php';
+        $$app = require '/var/www/html/bootstrap/app.php';
+        $$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        $$user = app(App\Repositories\UserRepository::class)->getOrCreateFirstAdmin();
+        app(App\Services\UserService::class)->changePassword($$user, trim(file_get_contents('/login/admin-password.txt')));
+        echo "admin account: {$$user->email}\n";
+        if (!App\Models\Setting::get('media_path')) {
+            app(App\Services\SettingService::class)->updateMediaPath('/music');
+            echo "media path: /music\n";
+        }
+        EOF
+          php /tmp/set-admin.php
+          rm -f /tmp/set-admin.php
+          touch storage/.plainkit-admin
+        fi
+        rm -rf /tmp/apache2 && cp -a /etc/apache2 /tmp/apache2
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-available/000-default.conf
+        exec docker-php-entrypoint apache2-foreground -d /tmp/apache2
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:8080/sw.js || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+x-app-meta:
+  web:
+    port: 18099
+    protocol: http

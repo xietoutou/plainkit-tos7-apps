@@ -33,6 +33,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [OpenHabitTracker](apps/plainkit-openhabittracker) | [Jinjinov/OpenHabitTracker](https://github.com/Jinjinov/OpenHabitTracker) | GPL-3.0 | 18096 |
 | [titra](apps/plainkit-titra) | [titraio/titra](https://github.com/titraio/titra) | AGPL-3.0 | 18097 |
 | [Rocket.Chat](apps/plainkit-rocketchat) | [RocketChat/Rocket.Chat](https://github.com/RocketChat/Rocket.Chat) | MIT | 18098 |
+| [Koel](apps/plainkit-koel) | [koel/koel](https://github.com/koel/koel) | MIT | 18099 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
