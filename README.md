@@ -42,6 +42,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Flagsmith](apps/plainkit-flagsmith) | [Flagsmith/flagsmith](https://github.com/Flagsmith/flagsmith) | BSD-3-Clause | 18105 |
 | [Tolgee](apps/plainkit-tolgee) | [tolgee/tolgee-platform](https://github.com/tolgee/tolgee-platform) | Apache-2.0 | 18106 |
 | [Hasura GraphQL Engine](apps/plainkit-hasura) | [hasura/graphql-engine](https://github.com/hasura/graphql-engine) | Apache-2.0 | 18107 |
+| [Libredesk](apps/plainkit-libredesk) | [abhinavxd/libredesk](https://github.com/abhinavxd/libredesk) | AGPL-3.0 | 18108 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
