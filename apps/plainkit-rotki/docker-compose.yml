@@ -1,0 +1,77 @@
+version: "3.8"
+
+services:
+  plainkit-rotki-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-rotki-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-rotki/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-rotki/launcher:/launcher
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/session_key ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/session_key
+        umask 022
+        cp /bin/busybox /launcher/busybox.new && mv -f /launcher/busybox.new /launcher/busybox
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/session_key && test -x /launcher/busybox"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-rotki:
+    image: rotki/rotki:v1.44.3
+    container_name: plainkit-rotki
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-rotki-secrets:
+        condition: service_healthy
+    ports:
+      - "18091:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-rotki/data:/data
+      - /Volume1/DockerAppData/plainkit-rotki/logs:/logs
+      - /Volume1/DockerAppData/plainkit-rotki/config:/config
+      - /Volume1/DockerAppData/plainkit-rotki/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-rotki/launcher:/launcher:ro
+    tmpfs:
+      - /tmp:mode=1777
+      - /run:mode=1777
+    environment:
+      - ROTKI_HTTP_PORT=8080
+      - TZ=UTC
+    # The rotki image has no shell; a static busybox copied by the secrets
+    # service reads the session key file into ROTKI_SESSION_KEY, then the
+    # image's own command is executed unchanged.
+    entrypoint:
+      - /launcher/busybox
+      - sh
+      - -c
+      - |
+        ROTKI_SESSION_KEY="$$(/launcher/busybox cat /secrets/session_key)"
+        export ROTKI_SESSION_KEY
+        exec /opt/rotki/starling --mode docker --core-binary /opt/rotki/rotki-core/rotki --colibri-binary /opt/rotki/colibri --data-dir /data --logs-dir /logs --frontend-dir /opt/rotki/frontend --api-host 127.0.0.1
+    command: []
+    healthcheck:
+      test: ["CMD", "/opt/rotki/starling", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18091
+    protocol: http
