@@ -1,0 +1,142 @@
+version: "3.8"
+
+services:
+  # Creates the database password on first start, then idles.
+  plainkit-reitti-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-reitti-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-reitti/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # PostGIS: imresamu/postgis is the multi-arch build of the official PostGIS
+  # image that upstream recommends for ARM (postgis/postgis is amd64 only).
+  plainkit-reitti-db:
+    image: imresamu/postgis:17-3.5.4-alpine3.23
+    container_name: plainkit-reitti-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-reitti-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-reitti/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-reitti/secrets:/secrets:ro
+    environment:
+      - POSTGRES_USER=reitti
+      - POSTGRES_DB=reittidb
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reitti -d reittidb"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-reitti-redis:
+    image: redis:8.12.2
+    container_name: plainkit-reitti-redis
+    restart: unless-stopped
+    user: "1000:1000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-reitti/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # Upstream's map tile cache (nginx). Reitti loads map tiles through it.
+  # The image runs nginx as root on port 80; here its own config template is
+  # rendered to /tmp with port 8080, the pid file in /tmp and logs on the
+  # console, and the cache folder is in the app data, so it runs as 1000.
+  plainkit-reitti-tiles:
+    image: dedicatedcode/reitti-tile-cache:5.13.4
+    container_name: plainkit-reitti-tiles
+    restart: unless-stopped
+    user: "1000:1000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-reitti/tiles:/var/cache/nginx
+    entrypoint:
+      - sh
+      - -c
+      - |
+        r=$$(awk '/^nameserver/ {print $$2; exit}' /etc/resolv.conf)
+        sed -e "s/\$${RESOLVER_IP}/$$r/" \
+            -e "s/listen 80;/listen 8080;/" \
+            -e "s#^pid .*#pid /tmp/nginx.pid;#" \
+            -e "s#^error_log .*#error_log stderr warn;#" \
+            -e "s#access_log /var/log/nginx/access.log main;#access_log off;#" \
+            /etc/nginx/nginx.conf.template > /tmp/nginx.conf
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  plainkit-reitti:
+    image: dedicatedcode/reitti:5.13.4
+    container_name: plainkit-reitti
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-reitti-db:
+        condition: service_healthy
+      plainkit-reitti-redis:
+        condition: service_healthy
+      plainkit-reitti-tiles:
+        condition: service_healthy
+    ports:
+      - "18103:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-reitti/data:/data
+      - /Volume1/DockerAppData/plainkit-reitti/secrets:/secrets:ro
+    environment:
+      - POSTGIS_USER=reitti
+      - POSTGIS_DB=reittidb
+      - POSTGIS_HOST=plainkit-reitti-db
+      - REDIS_HOST=plainkit-reitti-redis
+      - TILES_CACHE=http://plainkit-reitti-tiles:8080
+      - TZ=UTC
+    # The database password is generated on first start; Reitti reads it only
+    # from the environment.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        export POSTGIS_PASSWORD="$$(cat /secrets/db_password)"
+        exec /entrypoint.sh
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "--max-time", "5", "http://127.0.0.1:8080/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+x-app-meta:
+  web:
+    port: 18103
+    protocol: http
