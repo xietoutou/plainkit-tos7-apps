@@ -1,0 +1,95 @@
+version: "3.8"
+
+services:
+  # Creates the database password and a minimal Mattermost config.json with
+  # the database connection on first start, then idles. Mattermost adds all
+  # other settings with their defaults when it starts. Existing files are
+  # never overwritten.
+  plainkit-mattermost-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-mattermost-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mattermost/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-mattermost/config:/config
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        if [ ! -s /config/config.json ]; then
+          pw=$$(cat /secrets/db_password)
+          printf '{"ServiceSettings":{"ListenAddress":":8065"},"PluginSettings":{"PluginStates":{"com.mattermost.calls":{"Enable":false}}},"SqlSettings":{"DriverName":"postgres","DataSource":"postgres://mmuser:%s@plainkit-mattermost-db:5432/mattermost?sslmode=disable&connect_timeout=10"}}\n' "$$pw" > /config/config.json
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /config/config.json"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-mattermost-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-mattermost-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-mattermost-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mattermost/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-mattermost/secrets:/secrets:ro
+    environment:
+      - POSTGRES_USER=mmuser
+      - POSTGRES_DB=mattermost
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mmuser -d mattermost"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-mattermost:
+    image: mattermost/mattermost-team-edition:12.1.1
+    container_name: plainkit-mattermost
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-mattermost-secrets:
+        condition: service_healthy
+      plainkit-mattermost-db:
+        condition: service_healthy
+    ports:
+      - "18102:8065"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mattermost/config:/mattermost/config
+      - /Volume1/DockerAppData/plainkit-mattermost/data:/mattermost/data
+      - /Volume1/DockerAppData/plainkit-mattermost/logs:/mattermost/logs
+      - /Volume1/DockerAppData/plainkit-mattermost/plugins:/mattermost/plugins
+      - /Volume1/DockerAppData/plainkit-mattermost/client-plugins:/mattermost/client/plugins
+    environment:
+      - TZ=UTC
+      - MM_LOGSETTINGS_ENABLEDIAGNOSTICS=false
+    healthcheck:
+      # The image has no shell or curl, and its own check (mmctl --local) needs
+      # a passwd entry that uid 1000 does not have, so the server binary is run.
+      test: ["CMD", "/mattermost/bin/mattermost", "version"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18102
+    protocol: http

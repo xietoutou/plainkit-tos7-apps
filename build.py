@@ -1,6 +1,6 @@
 """Build TOS 7 Docker app packages from apps/<id>/{app.json, docker-compose.yml, icon.svg}.
 
-Output: dist/<id>_<arch>.tar.gz (+ .sha256) for x86_64 and aarch64,
+Output: dist/<id>_<arch>.tar.gz (+ .sha256) for x86_64 and aarch64 (or only the "arches" listed in app.json),
 and apps/<id>/README.md with the permission table the guide asks for.
 Usage: python build.py [app_id ...]
 """
@@ -150,7 +150,7 @@ def build(app_dir):
     (app_dir / "README.md").write_text(text, encoding="utf-8", newline="\n")
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    for arch in ARCHES:
+    for arch in meta.get("arches", ARCHES):
         files = {
             "config.ini": build_config(meta, arch),
             f"{app_id}.lang": lang,

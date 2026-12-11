@@ -67,18 +67,19 @@ def release(app_id):
     meta = json.loads((ROOT / "apps" / app_id / "app.json").read_text(encoding="utf-8"))
     version = meta["app_version"] + (("." + meta["pkg_rev"]) if meta.get("pkg_rev") else "")
     tag = f"{app_id}-v{version}"
+    arches = meta.get("arches", ["x86_64", "aarch64"])
     repo = f"/repos/{OWNER}/{REPO}"
     st, rel = gh("GET", f"{repo}/releases/tags/{tag}")
     if st == 200:
         sys.exit(f"release {tag} already exists: {rel['html_url']} (published assets must not change; bump pkg_rev)")
     body = (f"{meta['name']} {meta['app_version']} for TerraMaster TOS 7 (Docker app).\n\n"
             f"Upstream: {meta['upstream_repo']} ({meta['upstream_license']}). Image: `{meta['image']}`.\n\n"
-            f"Assets: `{app_id}_x86_64.tar.gz`, `{app_id}_aarch64.tar.gz` and their `.sha256` files.")
+            f"Assets: " + ", ".join(f"`{app_id}_{a}.tar.gz`" for a in arches) + " and their `.sha256` files.")
     st, rel = gh("POST", f"{repo}/releases", {"tag_name": tag, "target_commitish": "main", "name": tag, "body": body})
     if st >= 300:
         sys.exit(f"create release failed: {st} {rel}")
     upload = rel["upload_url"].split("{")[0]
-    for arch in ("x86_64", "aarch64"):
+    for arch in arches:
         for name in (f"{app_id}_{arch}.tar.gz", f"{app_id}_{arch}.tar.gz.sha256"):
             data = (ROOT / "dist" / name).read_bytes()
             ctype = "application/gzip" if name.endswith(".gz") else "text/plain"

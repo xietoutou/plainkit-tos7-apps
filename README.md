@@ -36,6 +36,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Koel](apps/plainkit-koel) | [koel/koel](https://github.com/koel/koel) | MIT | 18099 |
 | [Vane](apps/plainkit-vane) | [ItzCrazyKns/Vane](https://github.com/ItzCrazyKns/Vane) | MIT | 18100 |
 | [Tube Archivist](apps/plainkit-tubearchivist) | [tubearchivist/tubearchivist](https://github.com/tubearchivist/tubearchivist) | GPL-3.0 | 18101 |
+| [Mattermost](apps/plainkit-mattermost) (x86_64 only) | [mattermost/mattermost](https://github.com/mattermost/mattermost) | AGPL-3.0 / MIT | 18102 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
