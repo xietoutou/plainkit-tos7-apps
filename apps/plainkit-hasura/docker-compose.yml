@@ -1,0 +1,102 @@
+version: "3.8"
+
+services:
+  plainkit-hasura-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-hasura-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-hasura/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-hasura/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        umask 022
+        [ -s /login/admin-secret.txt ] || head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/admin-secret.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /login/admin-secret.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-hasura-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-hasura-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-hasura-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-hasura/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-hasura/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=hasura
+      - POSTGRES_USER=hasura
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hasura -d hasura"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-hasura:
+    image: hasura/graphql-engine:v2.51.9-ce
+    container_name: plainkit-hasura
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-hasura-db:
+        condition: service_healthy
+    ports:
+      - "18107:8080"
+    tmpfs:
+      - /tmp
+    volumes:
+      - /Volume1/DockerAppData/plainkit-hasura/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-hasura/login:/login:ro
+    environment:
+      - TZ=UTC
+      - HOME=/tmp
+      - HASURA_GRAPHQL_SERVER_PORT=8080
+      - HASURA_GRAPHQL_ENABLE_CONSOLE=true
+      - HASURA_GRAPHQL_CONSOLE_ASSETS_DIR=/srv/console-assets
+      - HASURA_GRAPHQL_DEV_MODE=false
+      - HASURA_GRAPHQL_ENABLE_TELEMETRY=false
+      - HASURA_GRAPHQL_ENABLED_LOG_TYPES=startup,http-log,webhook-log,websocket-log
+    entrypoint:
+      - sh
+      - -c
+      - |
+        export HASURA_GRAPHQL_DATABASE_URL="postgres://hasura:$$(cat /secrets/db_password)@plainkit-hasura-db:5432/hasura"
+        export HASURA_GRAPHQL_ADMIN_SECRET="$$(cat /login/admin-secret.txt)"
+        exec graphql-engine serve
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18107
+    protocol: http
