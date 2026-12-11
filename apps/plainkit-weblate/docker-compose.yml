@@ -1,0 +1,191 @@
+version: "3.8"
+
+services:
+  plainkit-weblate-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-weblate-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-weblate/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-weblate/login:/login
+      - /Volume1/DockerAppData/plainkit-weblate/config:/config
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password redis_password; do
+          [ -s /secrets/$$f ] || head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        umask 022
+        [ -s /login/admin-password.txt ] || printf 'Wl-%s' "$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+        if [ ! -s /config/weblate.env ]; then
+          cat > /config/weblate.env <<'EOF'
+        # Weblate settings read at every start. Edit, then restart the app.
+        # Lines starting with # are ignored. Leave a value empty to keep the default.
+        #
+        # Address of this Weblate as people open it, without http:// (for example
+        # 192.168.1.20:18111 or weblate.example.com). Used in links that Weblate
+        # writes into e-mails, the API and translation widgets.
+        WEBLATE_SITE_DOMAIN=
+        #
+        # Outgoing e-mail (needed for e-mail invitations, sign-up and password reset).
+        WEBLATE_EMAIL_HOST=
+        WEBLATE_EMAIL_PORT=
+        WEBLATE_EMAIL_HOST_USER=
+        WEBLATE_EMAIL_HOST_PASSWORD=
+        WEBLATE_EMAIL_USE_TLS=
+        WEBLATE_EMAIL_USE_SSL=
+        WEBLATE_SERVER_EMAIL=
+        WEBLATE_DEFAULT_FROM_EMAIL=
+        #
+        # Open self sign-up (1) or invite only (0, default of this package).
+        WEBLATE_REGISTRATION_OPEN=
+        # Require sign-in to see anything (1) or allow anonymous browsing of
+        # public projects (0, upstream default).
+        WEBLATE_REQUIRE_LOGIN=
+        # Show profile pictures from Gravatar (1, upstream default) or not (0).
+        # When on, the NAS downloads them from www.gravatar.com.
+        WEBLATE_ENABLE_AVATARS=
+        EOF
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/redis_password && test -s /login/admin-password.txt && test -s /config/weblate.env"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-weblate-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-weblate-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-weblate-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-weblate/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-weblate/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=weblate
+      - POSTGRES_USER=weblate
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U weblate -d weblate"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-weblate-redis:
+    image: redis:8.12.2
+    container_name: plainkit-weblate-redis
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-weblate-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-weblate/redis:/data
+      - /Volume1/DockerAppData/plainkit-weblate/secrets:/secrets:ro
+    command:
+      - sh
+      - -c
+      - exec redis-server --requirepass "$$(cat /secrets/redis_password)" --appendonly yes --dir /data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$(cat /secrets/redis_password) redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  plainkit-weblate:
+    image: weblate/weblate:2026.12.1.0
+    container_name: plainkit-weblate
+    restart: unless-stopped
+    user: "1000:1000"
+    # The upstream image runs uid 1000 with the supplementary group 0 (root group),
+    # which owns /var/log/nginx (links to stdout/stderr). The root filesystem is
+    # read-only, so the group gives no write access to anything else.
+    group_add:
+      - "0"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-weblate-db:
+        condition: service_healthy
+      plainkit-weblate-redis:
+        condition: service_healthy
+    ports:
+      - "18111:8080"
+    tmpfs:
+      - /tmp:mode=1777
+      - /run:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-weblate/data:/app/data
+      - /Volume1/DockerAppData/plainkit-weblate/cache:/app/cache
+      - /Volume1/DockerAppData/plainkit-weblate/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-weblate/login:/login:ro
+      - /Volume1/DockerAppData/plainkit-weblate/config:/config:ro
+    environment:
+      - TZ=UTC
+      - HOME=/tmp
+      - POSTGRES_HOST=plainkit-weblate-db
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=weblate
+      - POSTGRES_DATABASE=weblate
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+      - POSTGRES_SSL_MODE=disable
+      - REDIS_HOST=plainkit-weblate-redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD_FILE=/secrets/redis_password
+      - WEBLATE_ENABLE_HTTPS=0
+      - WEBLATE_ADMIN_NAME=Weblate Admin
+      - WEBLATE_ADMIN_EMAIL=admin@weblate.local
+      - WEBLATE_REGISTRATION_OPEN=0
+      - WEBLATE_IP_PROXY_HEADER=HTTP_X_FORWARDED_FOR
+      - WEBLATE_WORKERS=2
+      - CELERY_COMBINED_OPTIONS=--concurrency 2
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        while IFS='=' read -r k v; do
+          case "$$k" in
+            WEBLATE_SITE_DOMAIN|WEBLATE_EMAIL_HOST|WEBLATE_EMAIL_PORT|WEBLATE_EMAIL_HOST_USER|WEBLATE_EMAIL_HOST_PASSWORD|WEBLATE_EMAIL_USE_TLS|WEBLATE_EMAIL_USE_SSL|WEBLATE_SERVER_EMAIL|WEBLATE_DEFAULT_FROM_EMAIL|WEBLATE_REGISTRATION_OPEN|WEBLATE_REQUIRE_LOGIN|WEBLATE_ENABLE_AVATARS)
+              v="$$(printf '%s' "$$v" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$$//')"
+              [ -n "$$v" ] && export "$$k=$$v"
+              ;;
+          esac
+        done < /config/weblate.env
+        export WEBLATE_SITE_DOMAIN="$${WEBLATE_SITE_DOMAIN:-localhost:18111}"
+        if [ ! -f /app/data/.plainkit-admin-set ]; then
+          export WEBLATE_ADMIN_PASSWORD_FILE=/login/admin-password.txt
+          ( until curl -sf -o /dev/null http://127.0.0.1:8080/healthz/; do sleep 5; done
+            touch /app/data/.plainkit-admin-set ) &
+        fi
+        exec /app/bin/start runserver
+    healthcheck:
+      test: ["CMD", "/app/bin/health_check"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
+x-app-meta:
+  web:
+    port: 18111
+    protocol: http

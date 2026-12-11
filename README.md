@@ -45,6 +45,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Libredesk](apps/plainkit-libredesk) | [abhinavxd/libredesk](https://github.com/abhinavxd/libredesk) | AGPL-3.0 | 18108 |
 | [Wishlist](apps/plainkit-wishlist) | [cmintey/wishlist](https://github.com/cmintey/wishlist) | MIT | 18109 |
 | [DVinyl](apps/plainkit-dvinyl) | [Kyonew/DVinyl](https://github.com/Kyonew/DVinyl) | MIT | 18110 |
+| [Weblate](apps/plainkit-weblate) | [WeblateOrg/weblate](https://github.com/WeblateOrg/weblate) | GPL-3.0 | 18111 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
