@@ -1,0 +1,114 @@
+version: "3.8"
+
+services:
+  # Writes the SearXNG settings with a random secret key on first start
+  # (JSON output on, which Vane needs), then idles.
+  plainkit-vane-init:
+    image: alpine:3.25.0
+    container_name: plainkit-vane-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-vane/searxng:/config
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        if [ ! -s /config/settings.yml ]; then
+          umask 077
+          KEY="$$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          cat > /config/settings.yml.tmp <<EOF
+        use_default_settings: true
+        general:
+          instance_name: "Vane search"
+        search:
+          formats:
+            - html
+            - json
+        server:
+          secret_key: "$$KEY"
+          limiter: false
+          image_proxy: false
+        engines:
+          - name: wolframalpha
+            disabled: false
+          - name: wikipedia
+            inactive: true
+          - name: wikidata
+            inactive: true
+          - name: openstreetmap
+            inactive: true
+          - name: ahmia
+            inactive: true
+          - name: torch
+            inactive: true
+        EOF
+          mv /config/settings.yml.tmp /config/settings.yml
+        fi
+        [ -e /config/limiter.toml ] || : > /config/limiter.toml
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /config/settings.yml"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  plainkit-vane-searxng:
+    image: searxng/searxng:2026.12.6-410179429
+    container_name: plainkit-vane-searxng
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-vane-init:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-vane/searxng:/etc/searxng
+    tmpfs:
+      - /var/cache/searxng:mode=1777
+      - /tmp:mode=1777
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  plainkit-vane:
+    image: itzcrazykns1337/vane:slim-v1.12.2
+    container_name: plainkit-vane
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-vane-searxng:
+        condition: service_healthy
+    ports:
+      - "18100:3000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-vane/data:/home/vane/data
+      # Download cache of the built-in "Transformers" embedding models. Inside
+      # the image this folder belongs to root, so it is kept in the data folder.
+      - /Volume1/DockerAppData/plainkit-vane/models:/home/vane/node_modules/@huggingface/transformers/.cache
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - SEARXNG_API_URL=http://plainkit-vane-searxng:8080
+      - HOSTNAME=0.0.0.0
+      - HOME=/tmp
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18100
+    protocol: http
