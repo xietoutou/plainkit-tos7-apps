@@ -14,7 +14,7 @@ with sync_playwright() as p:
     errs = []
     pg.on("console", lambda m: m.type == "error" and errs.append(m.text[:160]))
     pg.on("pageerror", lambda e: errs.append("pageerror " + str(e)[:160]))
-    r = pg.goto(url, wait_until="networkidle", timeout=60000); time.sleep(2)
+    r = pg.goto(url, wait_until="load", timeout=60000); time.sleep(6)
     print("status", r.status if r else None, "->", pg.url, "|", pg.title())
     print("inputs:", pg.eval_on_selector_all("input,select,textarea",
           "e => e.filter(x => x.type !== 'hidden').map(x => [x.tagName, x.name, x.id, x.type, x.placeholder].join('|'))"))

@@ -1,0 +1,77 @@
+version: "3.8"
+
+services:
+  plainkit-trek:
+    image: mauriceboe/trek:5.3.0
+    container_name: plainkit-trek
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=128m
+    ports:
+      - "18104:3000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-trek/data:/app/data
+      - /Volume1/DockerAppData/plainkit-trek/uploads:/app/uploads
+      - /Volume1/DockerAppData/plainkit-trek/login:/login
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - TZ=UTC
+      - HOME=/tmp
+      - TREK_SERVICES=off
+      - COOKIE_SECURE=false
+    command:
+      - sh
+      - -c
+      - |
+        if [ ! -s /login/admin-password.txt ]; then
+          (umask 022; node -e 'process.stdout.write(require("crypto").randomBytes(12).toString("base64url"))' > /login/admin-password.txt)
+        fi
+        if [ ! -e /app/data/travel.db ]; then
+          export ADMIN_EMAIL=admin@trek.local
+          export ADMIN_PASSWORD="$$(cat /login/admin-password.txt)"
+        fi
+        if [ ! -e /app/data/.plainkit-registration-closed ]; then
+          node -e '
+            const Db = require("/app/node_modules/better-sqlite3");
+            const fs = require("fs");
+            const f = "/app/data/travel.db";
+            let n = 0;
+            const t = setInterval(() => {
+              if (++n > 300) process.exit(1);
+              try {
+                if (!fs.existsSync(f)) return;
+                const d = new Db(f, { timeout: 5000 });
+                const ok = d.prepare("SELECT name FROM sqlite_master WHERE name = ?").get("app_settings")
+                  && d.prepare("SELECT COUNT(*) AS c FROM users").get().c > 0;
+                if (ok) {
+                  const s = d.prepare("INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)");
+                  s.run("allow_registration", "false");
+                  s.run("password_registration", "false");
+                  fs.writeFileSync("/app/data/.plainkit-registration-closed", "");
+                  console.log("[plainkit] self-registration turned off on first start (Admin > Settings to change)");
+                  clearInterval(t);
+                }
+                d.close();
+              } catch (e) {}
+            }, 1000);
+          ' &
+        fi
+        exec /usr/local/bin/trek-entrypoint
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18104
+    protocol: http
