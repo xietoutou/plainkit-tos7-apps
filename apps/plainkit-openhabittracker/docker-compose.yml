@@ -1,0 +1,80 @@
+version: "3.8"
+
+services:
+  plainkit-openhabittracker-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-openhabittracker-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-openhabittracker/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-openhabittracker/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/jwt_secret ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/jwt_secret
+        umask 022
+        [ -s /login/admin-password.txt ] || head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/admin-password.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/jwt_secret && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-openhabittracker:
+    image: jinjinov/openhabittracker:1.2.7
+    container_name: plainkit-openhabittracker
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-openhabittracker-secrets:
+        condition: service_healthy
+    ports:
+      - "18096:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-openhabittracker/data:/app/.OpenHabitTracker
+      - /Volume1/DockerAppData/plainkit-openhabittracker/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-openhabittracker/login:/login:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - HOME=/app/.OpenHabitTracker
+      - ASPNETCORE_CONTENTROOT=/app
+      - AppSettings__UserName=admin
+      - AppSettings__Email=admin@localhost
+    # The administrator password and the JWT signing key are read from the
+    # generated files (the app takes them only from environment variables).
+    # To change the administrator password, edit login/admin-password.txt and
+    # restart the app. The built-in log viewer (WatchDog) keeps its LiteDB file
+    # in the working directory, so the app runs from data/watchdog; the content
+    # root stays /app.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        export AppSettings__Password="$$(tr -d '\r\n' < /login/admin-password.txt)"
+        export AppSettings__JwtSecret="$$(cat /secrets/jwt_secret)"
+        mkdir -p /app/.OpenHabitTracker/watchdog
+        cd /app/.OpenHabitTracker/watchdog
+        exec dotnet /app/OpenHT.dll
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf \"GET /login HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && head -n1 <&3 | grep -q \" 200\"'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18096
+    protocol: http
