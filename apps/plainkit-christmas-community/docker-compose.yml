@@ -1,0 +1,102 @@
+version: "3.8"
+
+services:
+  plainkit-christmas-community-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-christmas-community-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-christmas-community/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-christmas-community/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/session_secret ] || head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/session_secret
+        umask 022
+        [ -s /login/admin-password.txt ] || printf 'Cc-%s' "$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/session_secret && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-christmas-community:
+    image: wingysam/christmas-community:1.42.1
+    container_name: plainkit-christmas-community
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-christmas-community-secrets:
+        condition: service_healthy
+    ports:
+      - "18112:3000"
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-christmas-community/data:/data
+      - /Volume1/DockerAppData/plainkit-christmas-community/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-christmas-community/login:/login:ro
+    environment:
+      - TZ=UTC
+      - HOME=/tmp
+      - NODE_ENV=production
+      - PORT=3000
+      # The image enables the internal PouchDB/CouchDB API on port 8080, which has
+      # no authentication of its own. Empty turns it off.
+      - DB_EXPOSE_PORT=
+      - DB_PREFIX=/data/dbs/
+      # Upstream can npm-update its product-page parser inside the running
+      # container every hour; the package is updated through the App Center instead.
+      - UPDATE_GPD=false
+      - UPDATE_CHECK=false
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        export SECRET="$$(cat /secrets/session_secret)"
+        mkdir -p /data/dbs
+        if [ ! -f /data/.plainkit-setup-done ]; then
+          (
+            for i in $$(seq 1 120); do
+              code="$$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/setup || true)"
+              [ "$$code" = 200 ] || [ "$$code" = 302 ] && break
+              sleep 1
+            done
+            if [ "$$code" = 200 ]; then
+              curl -s -o /dev/null --data-urlencode adminUsername=admin \
+                --data-urlencode "adminPassword=$$(cat /login/admin-password.txt)" \
+                http://127.0.0.1:3000/setup
+              echo "plainkit: administrator admin created"
+            fi
+            [ "$$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/setup)" = 302 ] && touch /data/.plainkit-setup-done
+          ) &
+        fi
+        exec node built/manager.js
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://127.0.0.1:3000/login || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18112
+    protocol: http

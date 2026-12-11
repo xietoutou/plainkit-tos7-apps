@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="90 100 1100 1100" width="256" height="256">
+<rect x="90" y="100" width="1100" height="1100" rx="200" fill="#ffffff"/>
+<rect x="338" y="558" width="618" height="120" rx="22" fill="#e0c9df"/>
+<rect x="378" y="688" width="544" height="412" rx="22" fill="#c6dbf0"/>
+<rect x="590" y="553" width="98" height="519" fill="#f28e7a"/>
+<g fill="none" stroke="#2f474b" stroke-width="20" stroke-linecap="round" stroke-linejoin="round">
+<path d="M490 533H335q-20 0-20 20v82q0 20 20 20h236M680 655h225q20 0 20-20v-82q0-20-20-20H895M865 533H795M780 533H680M552 533h-22"/>
+<path d="M349 680v20M349 712v88M349 862v200q0 20 20 20h503q20 0 20-20v-12M892 990V665"/>
+<path d="M572 545v533M670 545v133M670 708v55M670 790v288"/>
+<path d="M610 520C585 420 545 345 490 345C430 345 395 390 420 430C455 480 540 505 600 525M630 520C655 420 695 345 750 345C810 345 845 390 820 430C785 480 700 505 640 525"/>
+<path d="M165 1112h15M243 1112h762M1037 1112h48"/>
+</g>
+<g fill="#2f474b"><circle cx="513" cy="533" r="10"/><circle cx="349" cy="831" r="10"/><circle cx="892" cy="1020" r="10"/><circle cx="211" cy="1112" r="10"/></g>
+<path d="M375 242v36M357 260h36M1021 668v36M1003 686h36" stroke="#f07a32" stroke-width="16" stroke-linecap="round"/>
+<circle cx="231" cy="216" r="16" fill="#46b080"/>
+<circle cx="848" cy="268" r="12" fill="#5ab4b4"/>
+<circle cx="1076" cy="550" r="12" fill="#6f8fc4"/>
+<circle cx="196" cy="714" r="16" fill="#a67fbd"/>
+<circle cx="597" cy="333" r="22" fill="none" stroke="#2fa57d" stroke-width="10"/>
+<circle cx="1146" cy="320" r="10" fill="none" stroke="#2fa57d" stroke-width="6"/>
+<path d="M231 348l12 22 22 10-22 10-12 22-12-22-22-10 22-10z" fill="none" stroke="#e0567a" stroke-width="9" stroke-linejoin="round"/>
+<path d="M1120 612l7 13 14 7-14 7-7 13-7-13-14-7 14-7z" fill="none" stroke="#4e8b94" stroke-width="7" stroke-linejoin="round"/>
+<path d="M919 160v20M919 194v20M891 187h20M927 187h20M899 167l10 10M929 197l10 10M939 167l-10 10M909 197l-10 10M282 766v18M282 802v18M255 793h18M291 793h18M263 774l9 9M291 802l9 9M301 774l-9 9M273 802l-9 9" stroke="#4e8b94" stroke-width="8" stroke-linecap="round"/>
+<path d="M613 241v8M613 263v8M598 256h8M620 256h8M603 246l5 5M618 261l5 5M623 246l-5 5M608 261l-5 5" stroke="#6f8fc4" stroke-width="4" stroke-linecap="round"/>
+</svg>
