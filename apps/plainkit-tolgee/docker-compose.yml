@@ -1,0 +1,101 @@
+version: "3.8"
+
+services:
+  plainkit-tolgee-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-tolgee-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tolgee/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-tolgee/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password jwt_secret; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        umask 022
+        [ -s /login/admin-password.txt ] || head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/admin-password.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/jwt_secret && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-tolgee-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-tolgee-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-tolgee-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tolgee/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-tolgee/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=tolgee
+      - POSTGRES_USER=tolgee
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tolgee -d tolgee"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-tolgee:
+    image: tolgee/tolgee:v3.256.5
+    container_name: plainkit-tolgee
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-tolgee-db:
+        condition: service_healthy
+    ports:
+      - "18106:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tolgee/data:/data
+      - /Volume1/DockerAppData/plainkit-tolgee/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-tolgee/login:/login:ro
+    environment:
+      - TZ=UTC
+      - HOME=/tmp
+      - TOLGEE_POSTGRES_AUTOSTART_ENABLED=false
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://plainkit-tolgee-db:5432/tolgee
+      - SPRING_DATASOURCE_USERNAME=tolgee
+      - TOLGEE_AUTHENTICATION_ENABLED=true
+      - TOLGEE_AUTHENTICATION_INITIAL_USERNAME=admin
+      - TOLGEE_AUTHENTICATION_REGISTRATIONS_ALLOWED=false
+      - TOLGEE_TELEMETRY_ENABLED=false
+      - TOLGEE_FILE_STORAGE_FS_DATA_PATH=/data
+    entrypoint:
+      - sh
+      - -c
+      - |
+        export SPRING_DATASOURCE_PASSWORD="$$(cat /secrets/db_password)"
+        export TOLGEE_AUTHENTICATION_JWT_SECRET="$$(cat /secrets/jwt_secret)"
+        export TOLGEE_AUTHENTICATION_INITIAL_PASSWORD="$$(cat /login/admin-password.txt)"
+        exec /app/cmd.sh
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:8080/actuator/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+x-app-meta:
+  web:
+    port: 18106
+    protocol: http
