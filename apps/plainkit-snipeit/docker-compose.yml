@@ -1,0 +1,153 @@
+version: "3.8"
+
+services:
+  plainkit-snipeit-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-snipeit-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-snipeit/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-snipeit-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-snipeit-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-snipeit-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-snipeit/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-snipeit/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=snipeit
+      - MARIADB_USER=snipeit
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_MYSQL_LOCALHOST_USER=1
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-snipeit:
+    image: snipe/snipe-it:v8.8.6-alpine
+    container_name: plainkit-snipeit
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-snipeit-db:
+        condition: service_healthy
+    ports:
+      - "18086:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-snipeit/data:/var/lib/snipeit
+      - /Volume1/DockerAppData/plainkit-snipeit/storage:/var/www/html/storage
+      - /Volume1/DockerAppData/plainkit-snipeit/secrets:/secrets:ro
+    tmpfs:
+      - /var/www/html/bootstrap/cache:uid=1000,gid=1000,mode=0755
+      - /tmp:uid=1000,gid=1000,mode=1777
+    environment:
+      - APP_ENV=production
+      - APP_DEBUG=false
+      - APP_TIMEZONE=UTC
+      - APP_LOCALE=en-US
+      - DB_CONNECTION=mysql
+      - DB_HOST=plainkit-snipeit-db
+      - DB_PORT=3306
+      - DB_DATABASE=snipeit
+      - DB_USERNAME=snipeit
+      - SESSION_DRIVER=file
+      - CACHE_DRIVER=file
+      - MAIL_MAILER=log
+      - MAIL_FROM_ADDR=snipeit@localhost
+      - MAIL_FROM_NAME=Snipe-IT
+      - MAIL_REPLYTO_ADDR=snipeit@localhost
+      - MAIL_REPLYTO_NAME=Snipe-IT
+      - HOME=/tmp
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        cd /var/www/html
+        D=/var/lib/snipeit
+        for d in data/private_uploads data/uploads/accessories data/uploads/avatars data/uploads/barcodes \
+                 data/uploads/categories data/uploads/companies data/uploads/components data/uploads/consumables \
+                 data/uploads/departments data/uploads/locations data/uploads/maintenances data/uploads/manufacturers \
+                 data/uploads/models data/uploads/suppliers dumps keys; do mkdir -p "$$D/$$d"; done
+        [ -f $$D/data/uploads/default.png ] || cp public/img/default.png $$D/data/uploads/default.png
+        mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/app/backups storage/logs storage/debugbar
+        ln -sfn $$D/keys/oauth-private.key storage/oauth-private.key
+        ln -sfn $$D/keys/oauth-public.key storage/oauth-public.key
+        ln -sfn $$D/data/private_uploads storage/private_uploads
+        if [ ! -s $$D/keys/app_key ]; then
+          (umask 077; php artisan key:generate --show --no-ansi | grep '^base64:' > $$D/keys/app_key.tmp)
+          mv $$D/keys/app_key.tmp $$D/keys/app_key
+        fi
+        export APP_KEY="$$(cat $$D/keys/app_key)"
+        export DB_PASSWORD="$$(cat /secrets/db_password)"
+        [ -s $$D/keys/oauth-private.key ] || php artisan passport:keys --force --no-interaction
+        chmod 600 $$D/keys/oauth-private.key 2>/dev/null || true
+        php artisan migrate --force --no-interaction
+        if [ ! -f $$D/keys/personal_client_created ]; then
+          php artisan passport:client --personal --name="Snipe-IT Personal Access Client" --provider=users --no-interaction
+          touch $$D/keys/personal_client_created
+        fi
+        php artisan config:clear --no-interaction
+        A=/tmp/apache; mkdir -p $$A/conf.d
+        sed -e 's/^Listen 80$$/Listen 8080/' -e 's/^User apache/#User apache/' -e 's/^Group apache/#Group apache/' \
+            -e 's#^ErrorLog .*#ErrorLog /dev/stderr#' -e 's#^\([[:space:]]*\)CustomLog .*#\1CustomLog /dev/stdout combined#' \
+            -e 's#^IncludeOptional /etc/apache2/conf.d/\*.conf#IncludeOptional /tmp/apache/conf.d/*.conf#' \
+            /etc/apache2/httpd.conf > $$A/httpd.conf
+        cat > $$A/app_url.php <<'PHP'
+        <?php
+        // APP_URL follows the address the browser used, so links work with any NAS IP or domain
+        $$h = $$_SERVER['HTTP_HOST'] ?? '';
+        if (!preg_match('/^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$$/', $$h)) { $$h = 'localhost'; }
+        $$https = ($$_SERVER['HTTPS'] ?? '') === 'on' || strtolower($$_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+        $$u = ($$https ? 'https' : 'http') . '://' . $$h;
+        $$_SERVER['APP_URL'] = $$_ENV['APP_URL'] = $$u;
+        putenv('APP_URL=' . $$u);
+        PHP
+        printf 'PidFile /tmp/apache/httpd.pid\nDefaultRuntimeDir /tmp/apache\nServerName localhost\nphp_value auto_prepend_file /tmp/apache/app_url.php\nphp_value upload_max_filesize 100M\nphp_value post_max_size 105M\n' >> $$A/httpd.conf
+        for f in /etc/apache2/conf.d/*.conf; do
+          sed -e 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' -e 's#ErrorLog .*#ErrorLog /dev/stderr#' \
+              -e 's#CustomLog .*#CustomLog /dev/stdout combined#' "$$f" > $$A/conf.d/$$(basename "$$f")
+        done
+        exec httpd -f $$A/httpd.conf -DNO_DETACH < /dev/null
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18086
+    protocol: http
