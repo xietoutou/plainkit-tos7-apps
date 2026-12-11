@@ -1,0 +1,64 @@
+version: "3.8"
+
+services:
+  plainkit-trailbase:
+    image: trailbase/trailbase:0.37.5
+    container_name: plainkit-trailbase
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18117:4000"
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-trailbase/depot:/app/traildepot
+      - /Volume1/DockerAppData/plainkit-trailbase/login:/login
+    # First start: TrailBase creates an admin account with a random password
+    # that it only prints to the log. The wrapper starts the server once on an
+    # internal port, renames that admin to admin@example.com, gives it the
+    # password from login/admin-password.txt and turns off open sign-up
+    # (disable_password_auth). Later starts go straight to the server.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        umask 022
+        D=/app/traildepot
+        T="/app/trail --depot $$D"
+        [ -s /login/admin-password.txt ] || { printf 'Tb-'; head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n'; echo; } > /login/admin-password.txt
+        if [ ! -f "$$D/.plainkit-setup-done" ]; then
+          $$T run --address 127.0.0.1:4999 > /tmp/first-run.log 2>&1 &
+          pid=$$!
+          i=0
+          until grep -q 'Listening on' /tmp/first-run.log; do
+            i=$$((i+1)); [ $$i -lt 60 ] || { cat /tmp/first-run.log; exit 1; }
+            sleep 1
+          done
+          kill $$pid 2>/dev/null || true
+          wait $$pid 2>/dev/null || true
+          admin=$$($$T admin list | awk 'NR>1 && $$2 ~ /@/ {print $$2; exit}')
+          [ "$$admin" = admin@example.com ] || $$T user change-email "$$admin" admin@example.com
+          $$T user change-password admin@example.com "$$(cat /login/admin-password.txt)"
+          grep -q disable_password_auth "$$D/config.textproto" || sed -i 's/^auth {/auth {\n  disable_password_auth: true/' "$$D/config.textproto"
+          touch "$$D/.plainkit-setup-done"
+          echo "plainkit: admin account admin@example.com ready, open sign-up turned off"
+        fi
+        chmod 600 "$$D"/secrets/keys/private_key.pem "$$D"/secrets/secrets.textproto 2>/dev/null || true
+        exec $$T run --address 0.0.0.0:4000
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:4000/api/healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18117
+    protocol: http
