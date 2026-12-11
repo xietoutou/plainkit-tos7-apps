@@ -19,6 +19,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Semaphore UI](apps/plainkit-semaphore) | [semaphoreui/semaphore](https://github.com/semaphoreui/semaphore) | MIT | 13000 |
 | [Silo](apps/plainkit-silo) | [pgsty/silo](https://github.com/pgsty/silo) | AGPL-3.0 | 19001 |
 | [Halo](apps/plainkit-halo) | [halo-dev/halo](https://github.com/halo-dev/halo) | GPL-3.0 | 18090 |
+| [OmniTools](apps/plainkit-omnitools) | [iib0011/omni-tools](https://github.com/iib0011/omni-tools) | MIT | 18083 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

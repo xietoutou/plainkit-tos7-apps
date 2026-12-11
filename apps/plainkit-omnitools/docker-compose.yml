@@ -1,0 +1,64 @@
+version: "3.8"
+
+services:
+  plainkit-omnitools:
+    image: iib0011/omni-tools:0.7.0
+    container_name: plainkit-omnitools
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    ports:
+      - "18083:8080"
+    environment:
+      - TZ=UTC
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cat > /tmp/nginx.conf <<'EOF'
+        worker_processes 1;
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr warn;
+        events { worker_connections 1024; }
+        http {
+          include /etc/nginx/mime.types;
+          default_type application/octet-stream;
+          client_body_temp_path /tmp/client_temp;
+          proxy_temp_path /tmp/proxy_temp;
+          fastcgi_temp_path /tmp/fastcgi_temp;
+          uwsgi_temp_path /tmp/uwsgi_temp;
+          scgi_temp_path /tmp/scgi_temp;
+          access_log off;
+          sendfile on;
+          gzip on;
+          gzip_types text/css application/javascript application/json image/svg+xml;
+          server {
+            listen 8080;
+            root /usr/share/nginx/html;
+            index index.html;
+            location / {
+              try_files $$uri $$uri/ /index.html;
+              sub_filter '<head>' '<head><script>if(window.crypto&&!crypto.randomUUID){crypto.randomUUID=function(){var b=crypto.getRandomValues(new Uint8Array(16));b[6]=b[6]&15|64;b[8]=b[8]&63|128;var h=[];for(var i=0;i<16;i++){h.push((b[i]+256).toString(16).slice(1));}return h.slice(0,4).join("")+"-"+h.slice(4,6).join("")+"-"+h.slice(6,8).join("")+"-"+h.slice(8,10).join("")+"-"+h.slice(10).join("");};}if(!navigator.clipboard){Object.defineProperty(navigator,"clipboard",{value:{writeText:function(t){return new Promise(function(ok,fail){var a=document.createElement("textarea");a.value=t;a.style.position="fixed";a.style.opacity="0";document.body.appendChild(a);a.select();var r=document.execCommand("copy");document.body.removeChild(a);r?ok():fail(new Error("copy failed"));});}}});}</script>';
+              sub_filter_once on;
+            }
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+
+x-app-meta:
+  web:
+    port: 18083
+    protocol: http
