@@ -1,0 +1,110 @@
+version: "3.8"
+
+services:
+  plainkit-wishlist-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-wishlist-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-wishlist/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 022
+        [ -s /login/admin-password.txt ] || printf 'Wl-%s-k9' "$$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-wishlist:
+    image: cmintey/wishlist:v0.70.0
+    container_name: plainkit-wishlist
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-wishlist-secrets:
+        condition: service_healthy
+    ports:
+      - "18109:3280"
+    tmpfs:
+      - /tmp
+    volumes:
+      - /Volume1/DockerAppData/plainkit-wishlist/data:/usr/src/app/data
+      - /Volume1/DockerAppData/plainkit-wishlist/uploads:/usr/src/app/uploads
+      - /Volume1/DockerAppData/plainkit-wishlist/login:/login:ro
+    environment:
+      - TZ=UTC
+      - HOME=/tmp
+      - XDG_CONFIG_HOME=/tmp
+      - XDG_DATA_HOME=/tmp
+      - DEFAULT_CURRENCY=USD
+      - TOKEN_TIME=72
+    # ORIGIN is left unset on purpose: the bundled Caddy passes the address the browser used, so the app works
+    # at http://NAS-IP:18109 or any other address without a fixed setting.
+    # First start only: once the app answers, create the administrator "admin" through the app's own sign-up
+    # form (the first account becomes the administrator) with the password from login/admin-password.txt, then
+    # turn off open sign-up. It runs only while the database has no users.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cd /usr/src/app
+        if [ ! -f data/.plainkit-setup-done ]; then
+          (
+            n=0
+            until node -e 'fetch("http://127.0.0.1:3280/setup-wizard",{redirect:"manual"}).then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))'; do
+              n=$$((n+1)); [ $$n -gt 150 ] && exit 1; sleep 2
+            done
+            node -e '
+              const pw = require("fs").readFileSync("/login/admin-password.txt", "utf8").trim();
+              const base = "http://127.0.0.1:3280";
+              (async () => {
+                const probe = await fetch(base + "/setup-wizard", { redirect: "manual" });
+                if (probe.status !== 200) { console.log("plainkit: users exist, nothing to set up"); process.exit(3); }
+                const body = new URLSearchParams({ name: "Admin", username: "admin", email: "admin@wishlist.local", password: pw });
+                const r = await fetch(base + "/signup", { method: "POST", body, redirect: "manual",
+                  headers: { origin: base, "x-sveltekit-action": "true", "content-type": "application/x-www-form-urlencoded" } });
+                const t = await r.text();
+                if (!t.includes("\"type\":\"success\"")) { console.log("plainkit: admin sign-up failed: " + r.status + " " + t.slice(0, 200)); process.exit(1); }
+                console.log("plainkit: administrator admin created");
+              })().catch(e => { console.log("plainkit: " + e); process.exit(1); });
+            '
+            rc=$$?
+            if [ $$rc -eq 0 ]; then
+              echo "INSERT INTO system_config (key, value, groupId) VALUES ('enableSignup', 'false', 'global') ON CONFLICT(key, groupId) DO UPDATE SET value = 'false';" \
+                | DATABASE_URL=file:/usr/src/app/data/prod.db node_modules/.bin/prisma db execute --stdin \
+                && echo "plainkit: open sign-up turned off" && touch data/.plainkit-setup-done
+            elif [ $$rc -eq 3 ]; then
+              touch data/.plainkit-setup-done
+            fi
+          ) &
+        fi
+        exec sh entrypoint.sh
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3280/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18109
+    protocol: http
