@@ -1,0 +1,87 @@
+version: "3.8"
+
+services:
+  plainkit-ledgersmb-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-ledgersmb-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ledgersmb/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        [ -s /login/postgres-password.txt ] || { printf 'Pg-'; head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n'; echo; } > /login/postgres-password.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /login/postgres-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-ledgersmb-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-ledgersmb-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-ledgersmb-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ledgersmb/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-ledgersmb/login:/login:ro
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD_FILE=/login/postgres-password.txt
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-ledgersmb:
+    image: ledgersmb/ledgersmb:1.13.9
+    container_name: plainkit-ledgersmb
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-ledgersmb-db:
+        condition: service_healthy
+    ports:
+      - "18116:5762"
+    tmpfs:
+      - /tmp:mode=1777
+      - /srv/ledgersmb/local/conf:uid=1000,gid=1000
+      - /srv/ledgersmb/lsmb_templates:uid=1000,gid=1000
+    environment:
+      - POSTGRES_HOST=plainkit-ledgersmb-db
+      - POSTGRES_PORT=5432
+      - LSMB_WORKERS=3
+    # The image's /init (s6) needs root; the LedgerSMB start script is run
+    # directly instead. It writes ledgersmb.yaml into a tmpfs on every start
+    # and runs the starman application server on port 5762.
+    entrypoint: ["/usr/local/bin/start.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new(PeerAddr => q(127.0.0.1:5762)) ? 0 : 1)'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18116
+    protocol: http
