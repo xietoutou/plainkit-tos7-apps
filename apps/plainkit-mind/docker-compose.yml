@@ -1,0 +1,77 @@
+version: "3.8"
+
+services:
+  plainkit-mind-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-mind-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mind/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        [ -s /login/admin-password.txt ] || head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/admin-password.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-mind:
+    image: mrcas/mind:v1.5.4
+    container_name: plainkit-mind
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-mind-secrets:
+        condition: service_healthy
+    ports:
+      - "18095:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mind/db:/app/db
+      - /Volume1/DockerAppData/plainkit-mind/logs:/app/logs
+      - /Volume1/DockerAppData/plainkit-mind/login:/login:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - TZ=UTC
+      - PYTHONPATH=/tmp/pyhook
+      - PYTHONDONTWRITEBYTECODE=1
+    # MIND creates its admin account with the built-in password "admin" when
+    # the database is new. A sitecustomize hook replaces that default with the
+    # generated password from login/admin-password.txt before MIND starts;
+    # nothing else in MIND is changed.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        mkdir -p /tmp/pyhook
+        cat > /tmp/pyhook/sitecustomize.py <<'EOF'
+        import sys
+        sys.path.insert(0, "/app")
+        from backend.base.definitions import Constants
+        with open("/login/admin-password.txt", encoding="utf-8") as f:
+            Constants.ADMIN_PASSWORD = f.read().strip()
+        EOF
+        exec python3 /app/MIND.py --DatabaseFolder /app/db --LogFolder /app/logs --Host 0.0.0.0 --Port 8080
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=5)\" || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18095
+    protocol: http
