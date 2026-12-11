@@ -1,0 +1,154 @@
+version: "3.8"
+
+services:
+  plainkit-timetracker-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-timetracker-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-timetracker/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-timetracker/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password secret_key; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        # Fernet key (urlsafe base64 of 32 random bytes) for secrets stored in the database
+        [ -s /secrets/settings_key ] || head -c 32 /dev/urandom | base64 | tr '+/' '-_' > /secrets/settings_key
+        umask 022
+        [ -s /login/admin-password.txt ] || printf 'Tt-%s' "$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/secret_key && test -s /secrets/settings_key && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-timetracker-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-timetracker-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-timetracker-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-timetracker/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-timetracker/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=timetracker
+      - POSTGRES_USER=timetracker
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U timetracker -d timetracker"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-timetracker:
+    image: drytrix/timetracker:5.24.0
+    container_name: plainkit-timetracker
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-timetracker-db:
+        condition: service_healthy
+    ports:
+      - "18113:8080"
+    tmpfs:
+      - /tmp:mode=1777
+      - /app/logs:uid=1000,gid=1000
+      - /app/instance:uid=1000,gid=1000
+    volumes:
+      - /Volume1/DockerAppData/plainkit-timetracker/data:/data
+      - /Volume1/DockerAppData/plainkit-timetracker/logos:/app/app/static/uploads
+      - /Volume1/DockerAppData/plainkit-timetracker/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-timetracker/login:/login:ro
+    environment:
+      - TZ=UTC
+      - HOME=/tmp
+      - FLASK_ENV=production
+      - LOG_FILE=/app/logs/timetracker.log
+      - ADMIN_USERNAMES=admin
+      - ALLOW_SELF_REGISTER=false
+      - ENABLE_TELEMETRY=false
+      - SETTINGS_ENCRYPTION_KEY_FILE=/secrets/settings_key
+      - WTF_CSRF_ENABLED=true
+      - WTF_CSRF_SSL_STRICT=false
+      - SESSION_COOKIE_SECURE=false
+      - REMEMBER_COOKIE_SECURE=false
+      - CSRF_COOKIE_SECURE=false
+      - SESSION_COOKIE_SAMESITE=Lax
+      - CSRF_COOKIE_SAMESITE=Lax
+      - PREFERRED_URL_SCHEME=http
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        export SECRET_KEY="$$(cat /secrets/secret_key)"
+        export DATABASE_URL="postgresql+psycopg2://timetracker:$$(cat /secrets/db_password)@plainkit-timetracker-db:5432/timetracker"
+        mkdir -p /data/uploads /app/app/static/uploads/logos
+        cd /app
+        # Upstream start.py creates the user "admin" without a password, and the first
+        # person to sign in as admin sets it. Before setup is marked complete every page
+        # also redirects to the /setup wizard, which needs no sign-in. Give admin the
+        # generated password and close the wizard before the web server starts, then run
+        # the upstream start sequence unchanged.
+        exec python -c '
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ttstart", "/app/start.py")
+        st = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(st)
+        upstream_defaults = st.ensure_default_data
+        def ensure_default_data(app):
+            result = upstream_defaults(app)
+            from app import db
+            from app.models import User
+            with app.app_context():
+                admin = User.query.filter_by(username="admin").first()
+                if admin is not None and not admin.has_password:
+                    admin.set_password(open("/login/admin-password.txt").read().strip())
+                    db.session.commit()
+                    print("plainkit: password set for user admin", flush=True)
+                # upstream helper: make admin Super Admin when none exists, so it can
+                # give other people the Admin role (the Docker start path skips it)
+                from app.utils.database_bootstrap import ensure_super_admin_exists
+                ensure_super_admin_exists(app)
+            from app.utils.installation import get_installation_config
+            installation = get_installation_config()
+            if not installation.is_setup_complete():
+                installation.mark_setup_complete(telemetry_enabled=False)
+                print("plainkit: first-run wizard closed (settings are in Admin)", flush=True)
+            return result
+        st.ensure_default_data = ensure_default_data
+        st.main()
+        '
+    healthcheck:
+      test: ["CMD", "curl", "-f", "-s", "-o", "/dev/null", "http://127.0.0.1:8080/_health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18113
+    protocol: http

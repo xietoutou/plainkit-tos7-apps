@@ -47,6 +47,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [DVinyl](apps/plainkit-dvinyl) | [Kyonew/DVinyl](https://github.com/Kyonew/DVinyl) | MIT | 18110 |
 | [Weblate](apps/plainkit-weblate) | [WeblateOrg/weblate](https://github.com/WeblateOrg/weblate) | GPL-3.0 | 18111 |
 | [Christmas Community](apps/plainkit-christmas-community) | [Wingysam/Christmas-Community](https://github.com/Wingysam/Christmas-Community) | AGPL-3.0 | 18112 |
+| [TimeTracker](apps/plainkit-timetracker) | [drytrix/TimeTracker](https://github.com/drytrix/TimeTracker) | GPL-3.0 | 18113 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
