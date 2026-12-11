@@ -1,0 +1,135 @@
+version: "3.8"
+
+services:
+  # Creates the secrets and the database schema on first start, then idles.
+  # It uses the Guacamole image itself, which ships the PostgreSQL schema.
+  plainkit-guacamole-init:
+    image: guacamole/guacamole:1.6.0
+    container_name: plainkit-guacamole-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-guacamole/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-guacamole/login:/login
+      - /Volume1/DockerAppData/plainkit-guacamole/initdb:/initdb
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        umask 022
+        [ -s /login/admin-password.txt ] || head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/admin-password.txt
+        [ -s /initdb/001-schema.sql ] || /opt/guacamole/bin/initdb.sh --postgresql > /initdb/001-schema.sql
+        # Replaces the schema's default guacadmin/guacadmin password with the
+        # generated one (salted SHA-256, the format Guacamole uses).
+        cat > /initdb/002-admin-password.sh <<'EOF'
+        PW="$$(tr -d '\r\n' < /login/admin-password.txt)"
+        SALT="$$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' | tr a-f A-F)"
+        psql -v ON_ERROR_STOP=1 --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" \
+          -v pw="$$PW" -v salt="$$SALT" <<'SQL'
+        UPDATE guacamole_user
+           SET password_salt = decode(:'salt', 'hex'),
+               password_hash = sha256(convert_to(:'pw' || :'salt', 'UTF8')),
+               password_date = CURRENT_TIMESTAMP
+         WHERE entity_id = (SELECT entity_id FROM guacamole_entity
+                             WHERE name = 'guacadmin' AND type = 'USER');
+        SQL
+        EOF
+        touch /initdb/.ready
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /initdb/.ready && test -s /secrets/db_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  plainkit-guacamole-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-guacamole-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-guacamole-init:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-guacamole/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-guacamole/initdb:/docker-entrypoint-initdb.d:ro
+      - /Volume1/DockerAppData/plainkit-guacamole/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-guacamole/login:/login:ro
+    environment:
+      - POSTGRES_USER=guacamole
+      - POSTGRES_DB=guacamole
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U guacamole -d guacamole"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-guacamole-guacd:
+    image: guacamole/guacd:1.6.0
+    container_name: plainkit-guacamole-guacd
+    restart: unless-stopped
+    user: "1000:1000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-guacamole/drive:/drive
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 4822 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  plainkit-guacamole:
+    image: guacamole/guacamole:1.6.0
+    container_name: plainkit-guacamole
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-guacamole-db:
+        condition: service_healthy
+      plainkit-guacamole-guacd:
+        condition: service_healthy
+    ports:
+      - "18093:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-guacamole/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - WEBAPP_CONTEXT=ROOT
+      - GUACD_HOSTNAME=plainkit-guacamole-guacd
+      - GUACD_PORT=4822
+      - POSTGRESQL_HOSTNAME=plainkit-guacamole-db
+      - POSTGRESQL_DATABASE=guacamole
+      - POSTGRESQL_USERNAME=guacamole
+    # Guacamole reads the database password from an environment variable only,
+    # so it is loaded from the generated secret file just before start.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        export POSTGRESQL_PASSWORD="$$(cat /secrets/db_password)"
+        exec /opt/guacamole/bin/entrypoint.sh
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18093
+    protocol: http
