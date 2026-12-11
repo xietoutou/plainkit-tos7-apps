@@ -23,6 +23,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Zipline](apps/plainkit-zipline) | [diced/zipline](https://github.com/diced/zipline) | MIT | 13300 |
 | [Snipe-IT](apps/plainkit-snipeit) | [grokability/snipe-it](https://github.com/grokability/snipe-it) | AGPL-3.0 | 18086 |
 | [NetBox](apps/plainkit-netbox) | [netbox-community/netbox](https://github.com/netbox-community/netbox) | Apache-2.0 | 18087 |
+| [Leantime](apps/plainkit-leantime) | [Leantime/leantime](https://github.com/Leantime/leantime) | AGPL-3.0 | 18088 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

@@ -1,0 +1,98 @@
+version: "3.8"
+
+services:
+  plainkit-leantime-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-leantime-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-leantime/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password session_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /secrets/session_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-leantime-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-leantime-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-leantime-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-leantime/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-leantime/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=leantime
+      - MARIADB_USER=leantime
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_MYSQL_LOCALHOST_USER=1
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  plainkit-leantime:
+    image: leantime/leantime:3.17.0
+    container_name: plainkit-leantime
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-leantime-db:
+        condition: service_healthy
+    ports:
+      - "18088:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-leantime/userfiles:/var/www/html/userfiles
+      - /Volume1/DockerAppData/plainkit-leantime/public-userfiles:/var/www/html/public/userfiles
+      - /Volume1/DockerAppData/plainkit-leantime/plugins:/var/www/html/app/Plugins
+      - /Volume1/DockerAppData/plainkit-leantime/logs:/var/www/html/storage/logs
+      - /Volume1/DockerAppData/plainkit-leantime/secrets:/secrets:ro
+    environment:
+      - LEAN_DB_HOST=plainkit-leantime-db
+      - LEAN_DB_PORT=3306
+      - LEAN_DB_DATABASE=leantime
+      - LEAN_DB_USER=leantime
+      - LEAN_DB_PASSWORD_FILE=/secrets/db_password
+      - LEAN_SESSION_PASSWORD_FILE=/secrets/session_password
+      - LEAN_SITENAME=Leantime
+      - LEAN_LANGUAGE=en-US
+      - LEAN_DEFAULT_TIMEZONE=UTC
+      - LEAN_ALLOW_TELEMETRY=false
+      - LEAN_LOG_CHANNELS=single,stderr
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:8080/auth/login || wget -q -O /dev/null http://127.0.0.1:8080/auth/login"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18088
+    protocol: http
