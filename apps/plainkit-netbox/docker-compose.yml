@@ -1,0 +1,166 @@
+version: "3.8"
+
+services:
+  plainkit-netbox-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-netbox-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-netbox/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-netbox/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password redis_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        [ -s /secrets/redis_cache_password ] || cp /secrets/redis_password /secrets/redis_cache_password
+        for f in secret_key api_token_pepper_1; do
+          [ -s /secrets/$$f ] || head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /login/admin-password.txt ]; then
+          umask 022
+          head -c 18 /dev/urandom | base64 | tr -d '\n/+=' > /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/redis_password && test -s /secrets/secret_key && test -s /secrets/api_token_pepper_1 && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-netbox-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-netbox-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-netbox-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-netbox/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-netbox/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=netbox
+      - POSTGRES_USER=netbox
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netbox -d netbox"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-netbox-redis:
+    image: valkey/valkey:9.2.2-alpine3.25
+    container_name: plainkit-netbox-redis
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-netbox-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-netbox/redis:/data
+      - /Volume1/DockerAppData/plainkit-netbox/secrets:/secrets:ro
+    entrypoint:
+      - sh
+      - -c
+      - exec valkey-server --appendonly yes --dir /data --requirepass "$$(cat /secrets/redis_password)"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /secrets/redis_password)\" valkey-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-netbox:
+    image: netboxcommunity/netbox:v4.7-5.1.2
+    container_name: plainkit-netbox
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-netbox-db:
+        condition: service_healthy
+      plainkit-netbox-redis:
+        condition: service_healthy
+    ports:
+      - "18087:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-netbox/media:/opt/netbox/netbox/media
+      - /Volume1/DockerAppData/plainkit-netbox/reports:/opt/netbox/netbox/reports
+      - /Volume1/DockerAppData/plainkit-netbox/scripts:/opt/netbox/netbox/scripts
+      - /Volume1/DockerAppData/plainkit-netbox/secrets:/run/secrets:ro
+      - /Volume1/DockerAppData/plainkit-netbox/login:/login:ro
+    environment: &netbox-env
+      - DB_HOST=plainkit-netbox-db
+      - DB_NAME=netbox
+      - DB_USER=netbox
+      - REDIS_HOST=plainkit-netbox-redis
+      - REDIS_DATABASE=0
+      - REDIS_CACHE_HOST=plainkit-netbox-redis
+      - REDIS_CACHE_DATABASE=1
+      - ALLOWED_HOSTS=*
+      - SUPERUSER_NAME=admin
+      - SUPERUSER_EMAIL=admin@example.com
+      - GRANIAN_WORKERS=2
+      - MEDIA_ROOT=/opt/netbox/netbox/media
+      - EMAIL_TIMEOUT=5
+      - TIME_ZONE=UTC
+      - HOME=/tmp
+    entrypoint:
+      - /usr/bin/tini
+      - --
+      - sh
+      - -c
+      - |
+        export SUPERUSER_PASSWORD="$$(cat /login/admin-password.txt)"
+        exec /opt/netbox/docker-entrypoint.sh /opt/netbox/launch-netbox.sh
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/login/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 900s
+
+  plainkit-netbox-worker:
+    image: netboxcommunity/netbox:v4.7-5.1.2
+    container_name: plainkit-netbox-worker
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-netbox:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-netbox/media:/opt/netbox/netbox/media
+      - /Volume1/DockerAppData/plainkit-netbox/reports:/opt/netbox/netbox/reports
+      - /Volume1/DockerAppData/plainkit-netbox/scripts:/opt/netbox/netbox/scripts
+      - /Volume1/DockerAppData/plainkit-netbox/secrets:/run/secrets:ro
+    environment: *netbox-env
+    entrypoint:
+      - /usr/bin/tini
+      - --
+    command:
+      - /opt/netbox/venv/bin/python
+      - /opt/netbox/netbox/manage.py
+      - rqworker
+    healthcheck:
+      test: ["CMD-SHELL", "ps -eo args | grep -v grep | grep -q rqworker"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18087
+    protocol: http
