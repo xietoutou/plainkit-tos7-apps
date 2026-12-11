@@ -25,6 +25,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [NetBox](apps/plainkit-netbox) | [netbox-community/netbox](https://github.com/netbox-community/netbox) | Apache-2.0 | 18087 |
 | [Leantime](apps/plainkit-leantime) | [Leantime/leantime](https://github.com/Leantime/leantime) | AGPL-3.0 | 18088 |
 | [rotki](apps/plainkit-rotki) | [rotki/rotki](https://github.com/rotki/rotki) | AGPL-3.0 | 18091 |
+| [OliveTin](apps/plainkit-olivetin) | [OliveTin/OliveTin](https://github.com/OliveTin/OliveTin) | AGPL-3.0 | 11337 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

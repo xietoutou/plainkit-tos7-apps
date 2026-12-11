@@ -1,0 +1,107 @@
+version: "3.8"
+
+services:
+  plainkit-olivetin:
+    image: jamesread/olivetin:3000.24.1
+    container_name: plainkit-olivetin
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "11337:1337"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-olivetin/config:/config
+    environment:
+      - TZ=UTC
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        if [ ! -s /config/config.yaml ]; then
+        cat > /config/config.yaml <<'YAML'
+        # OliveTin configuration (created by the TOS package on first start).
+        # Edit this file in DockerAppData/plainkit-olivetin/config and restart the app.
+        # Documentation: https://docs.olivetin.app/
+        # Actions run inside the OliveTin container as uid 1000, not on the NAS itself.
+        listenAddressSingleHTTPFrontend: 0.0.0.0:1337
+        logLevel: "INFO"
+        pageTitle: "OliveTin"
+
+        actions:
+          - title: Ping a host
+            id: ping_host
+            icon: ping
+            exec: ["ping", "-c", "{{ count }}", "{{ host }}"]
+            timeout: 60
+            popupOnStart: execution-dialog-stdout-only
+            arguments:
+              - name: host
+                title: Host name or IP address
+                type: ascii_identifier
+                default: example.com
+              - name: count
+                title: Count
+                type: int
+                default: 3
+
+          - title: Check a website
+            id: check_website
+            icon: '&#127760;'
+            exec: ["curl", "-sS", "-o", "/dev/null", "-L", "--max-time", "20", "-w", 'HTTP %{http_code} in %{time_total}s\n', "{{ url }}"]
+            timeout: 30
+            popupOnStart: execution-dialog-stdout-only
+            arguments:
+              - name: url
+                title: Address
+                type: url
+                default: https://example.com
+
+          - title: Look up DNS
+            id: dns_lookup
+            icon: '&#128269;'
+            exec: ["getent", "ahosts", "{{ host }}"]
+            timeout: 30
+            popupOnStart: execution-dialog-stdout-only
+            arguments:
+              - name: host
+                title: Host name
+                type: ascii_identifier
+                default: example.com
+
+          - title: Call a webhook
+            id: call_webhook
+            icon: '&#128279;'
+            exec: ["curl", "-sS", "-X", "POST", "--max-time", "30", "{{ url }}"]
+            timeout: 40
+            popupOnStart: execution-dialog
+            arguments:
+              - name: url
+                title: Webhook address
+                type: url
+                default: https://example.com/webhook
+
+          - title: Free space of the app folder
+            id: disk_space
+            icon: disk
+            exec: ["df", "-h", "/config"]
+            popupOnStart: execution-dialog-stdout-only
+
+          - title: Show date and uptime
+            id: date_uptime
+            icon: '&#128337;'
+            shell: date && uptime
+            popupOnStart: execution-dialog-stdout-only
+        YAML
+        fi
+        exec /usr/bin/OliveTin
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:1337/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 11337
+    protocol: http
