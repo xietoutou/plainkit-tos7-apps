@@ -1,0 +1,91 @@
+version: "3.8"
+
+services:
+  plainkit-halo-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-halo-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-halo/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-halo-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-halo-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-halo-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-halo/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-halo/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=halo
+      - POSTGRES_USER=halo
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U halo -d halo"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-halo:
+    image: halohub/halo:2.27.4
+    container_name: plainkit-halo
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-halo-db:
+        condition: service_healthy
+    ports:
+      - "18090:8090"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-halo/halo:/data
+      - /Volume1/DockerAppData/plainkit-halo/secrets:/secrets:ro
+    environment:
+      - HALO_WORK_DIR=/data
+      - SPRING_CONFIG_LOCATION=optional:classpath:/;optional:file:/data/
+      - HOME=/data
+      - JVM_OPTS=-Xmx512m -Xms256m
+      - TZ=UTC
+    entrypoint:
+      - sh
+      - -c
+      - |
+        exec java $${JVM_OPTS} -XX:SharedArchiveFile=application.jsa -jar application.jar \
+          --spring.r2dbc.url=r2dbc:pool:postgresql://plainkit-halo-db:5432/halo \
+          --spring.r2dbc.username=halo \
+          --spring.r2dbc.password="$$(cat /secrets/db_password)" \
+          --spring.sql.init.platform=postgresql
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/actuator/health/readiness"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18090
+    protocol: http
