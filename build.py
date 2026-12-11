@@ -122,6 +122,12 @@ def build(app_dir):
     assert app_dir.name == app_id
     compose = (app_dir / "docker-compose.yml").read_text(encoding="utf-8")
     icon = (app_dir / "icon.svg").read_text(encoding="utf-8")
+    # The store's parser rejects icons over 50 KB, with more than 50 elements, or with embedded bitmaps
+    # (icon_validation_failed); the self-test tool does not check this.
+    assert len(icon.encode("utf-8")) <= 50_000, f"icon.svg is {len(icon.encode('utf-8'))} bytes, limit 50 KB"
+    n_el = len(re.findall(r"<[A-Za-z]", icon))
+    assert n_el <= 50, f"icon.svg has {n_el} elements, limit 50"
+    assert "<image" not in icon, "icon.svg must not embed a bitmap"
     assert meta["image"] in compose, "image mismatch between app.json and compose"
     doc = yaml.safe_load(compose)
     assert doc["x-app-meta"]["web"]["port"] == meta["port"]
