@@ -1,0 +1,112 @@
+version: "3.8"
+
+services:
+  # Creates the Elasticsearch password and the admin password on first start,
+  # then idles.
+  plainkit-tubearchivist-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-tubearchivist-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tubearchivist/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-tubearchivist/login:/login
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        umask 077
+        [ -s /secrets/es_password ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/es_password
+        umask 022
+        [ -s /login/admin-password.txt ] || head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/admin-password.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/es_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  plainkit-tubearchivist-es:
+    image: elasticsearch:9.5.7
+    container_name: plainkit-tubearchivist-es
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-tubearchivist-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tubearchivist/es:/usr/share/elasticsearch/data
+      - /Volume1/DockerAppData/plainkit-tubearchivist/secrets:/secrets:ro
+    environment:
+      - ELASTIC_PASSWORD_FILE=/secrets/es_password
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+      - xpack.security.enabled=true
+      - discovery.type=single-node
+      - path.repo=/usr/share/elasticsearch/data/snapshot
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -u \"elastic:$$(cat /secrets/es_password)\" 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+  plainkit-tubearchivist-redis:
+    image: redis:8.12.2
+    container_name: plainkit-tubearchivist-redis
+    restart: unless-stopped
+    user: "1000:1000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tubearchivist/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  plainkit-tubearchivist:
+    image: bbilly1/tubearchivist:v0.6.1
+    container_name: plainkit-tubearchivist
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-tubearchivist-es:
+        condition: service_healthy
+      plainkit-tubearchivist-redis:
+        condition: service_healthy
+    ports:
+      - "18101:8000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tubearchivist/youtube:/youtube
+      - /Volume1/DockerAppData/plainkit-tubearchivist/cache:/cache
+      - /Volume1/DockerAppData/plainkit-tubearchivist/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-tubearchivist/login:/login:ro
+    environment:
+      - ES_URL=http://plainkit-tubearchivist-es:9200
+      - ELASTIC_PASSWORD_FILE=/secrets/es_password
+      - REDIS_CON=redis://plainkit-tubearchivist-redis:6379
+      - TA_USERNAME=admin
+      - TA_PASSWORD_FILE=/login/admin-password.txt
+      # The NAS address is not known in advance, so any host name is accepted.
+      # Requests from the web page are same-origin, which Django's CSRF check
+      # accepts without a fixed address.
+      - TA_HOST=*
+      - TZ=UTC
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+x-app-meta:
+  web:
+    port: 18101
+    protocol: http
