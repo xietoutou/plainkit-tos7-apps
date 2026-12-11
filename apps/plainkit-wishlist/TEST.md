@@ -59,6 +59,9 @@ another machine through the host's LAN IP over plain HTTP, the way users open it
   - the outbound requests above, and that icons are missing without internet access;
   - plain http on the LAN, and VPN or HTTPS reverse proxy for internet access.
 - Data: `DockerAppData/plainkit-wishlist` (`data`, `uploads`, `login`).
-- License: MIT. The icon is the upstream Wishlist logo (`static/android-chrome-512x512.png`) traced to SVG without
-  changes to its shapes or colours.
+- License: MIT. The icon is the upstream Wishlist logo (`static/android-chrome-512x512.png`), a watercolour PNG,
+  traced to SVG in its original colours and simplified to fit the store icon limits (8 elements, 45 KB): strokes are
+  slightly bolder and the scribbled lines are shorter.
+- Package revision 0.70.0.1: same app and compose as 0.70.0; only the icon changed, because the first upload's traced
+  icon was over the store's 50 KB / 50-element limit.
 - Support and feedback: https://github.com/xietoutou/plainkit-tos7-apps/issues

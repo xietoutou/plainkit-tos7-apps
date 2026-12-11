@@ -1,7 +1,7 @@
 {
   "id": "plainkit-wishlist",
   "app_version": "0.70.0",
-  "pkg_rev": "",
+  "pkg_rev": "1",
   "image": "cmintey/wishlist:v0.70.0",
   "images": [
     "cmintey/wishlist:v0.70.0",
@@ -19,7 +19,7 @@
   ],
   "name": "Wishlist",
   "auth": "Wishlist project, Carter Mintey (cmintey) and contributors (packaged by PlainKit)",
-  "icon_note": "The icon is the upstream Wishlist logo (static/android-chrome-512x512.png) traced to SVG without changes to its shapes or colours.",
+  "icon_note": "The icon is the upstream Wishlist logo (static/android-chrome-512x512.png) traced to SVG in its original colours and simplified to fit the store icon limits (50 KB, 50 elements), so strokes are slightly bolder and the scribbled lines are shorter.",
   "data_paths": [
     "data -> /usr/src/app/data (SQLite database: users, lists, items, claims, settings)",
     "uploads -> /usr/src/app/uploads (item pictures)",

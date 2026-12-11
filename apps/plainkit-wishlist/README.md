@@ -3,7 +3,7 @@
 Docker app package of [Wishlist](https://github.com/cmintey/wishlist) for the TOS 7 App Center.
 Upstream project: https://github.com/cmintey/wishlist (MIT license). Images: `cmintey/wishlist:v0.70.0`, `alpine:3.25.0` (Docker Hub).
 This package only adds the TOS 7 packaging files (config.ini, language file, icon, docker-compose.yml);
-the application itself is the unmodified upstream image. The icon is the upstream Wishlist logo (static/android-chrome-512x512.png) traced to SVG without changes to its shapes or colours.
+the application itself is the unmodified upstream image. The icon is the upstream Wishlist logo (static/android-chrome-512x512.png) traced to SVG in its original colours and simplified to fit the store icon limits (50 KB, 50 elements), so strokes are slightly bolder and the scribbled lines are shorter.
 
 Packaged by PlainKit. Support and feedback: https://github.com/xietoutou/plainkit-tos7-apps/issues
 
