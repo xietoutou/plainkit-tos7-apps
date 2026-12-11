@@ -1,0 +1,117 @@
+version: "3.8"
+
+services:
+  plainkit-dvinyl-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-dvinyl-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-dvinyl/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-dvinyl/login:/login
+      - /Volume1/DockerAppData/plainkit-dvinyl/config:/config
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/passjwt ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/passjwt
+        [ -s /secrets/session_secret ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/session_secret
+        umask 022
+        [ -s /login/setup-token.txt ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/setup-token.txt
+        if [ ! -e /config/keys.env ]; then
+          cat > /config/keys.env <<'EOF'
+        # Optional API keys for looking up items (see https://github.com/Kyonew/DVinyl/blob/main/docs/api-keys.md).
+        # Put a value after the = sign, save this file, then restart DVinyl. Empty lines are ignored.
+        # Music (Discogs personal access token)
+        DISCOGS_TOKEN=
+        # Books (Hardcover)
+        HARDCOVER_API_KEY=
+        # Movies and series (TMDB)
+        TMDB_API_KEY=
+        # Video games (Twitch / IGDB)
+        TWITCH_CLIENT_ID=
+        TWITCH_CLIENT_SECRET=
+        # LEGO (Rebrickable)
+        REBRICKABLE_API_KEY=
+        # Board games (BoardGameGeek, approved by hand)
+        BGG_API_KEY=
+        EOF
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/passjwt && test -s /secrets/session_secret && test -s /login/setup-token.txt && test -e /config/keys.env"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-dvinyl:
+    image: kyonew/dvinyl:4.0.1
+    container_name: plainkit-dvinyl
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-dvinyl-secrets:
+        condition: service_healthy
+    ports:
+      - "18110:3099"
+    tmpfs:
+      - /tmp
+    volumes:
+      - /Volume1/DockerAppData/plainkit-dvinyl/data:/app/data
+      - /Volume1/DockerAppData/plainkit-dvinyl/uploads:/app/public/uploads
+      - /Volume1/DockerAppData/plainkit-dvinyl/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-dvinyl/login:/login:ro
+      - /Volume1/DockerAppData/plainkit-dvinyl/config:/config:ro
+    environment:
+      - TZ=UTC
+      - HOME=/tmp
+      - VINYL_PORT=3099
+      # production mode for Express: error pages without stack traces, cached templates
+      - NODE_ENV=production
+      # plain http on the LAN: cookies without the Secure flag
+      - PROD=false
+    # The secrets and the setup token come from files written by plainkit-dvinyl-secrets. The setup token
+    # (login/setup-token.txt) must be entered on the first-run page, so nobody else on the network can create
+    # the administrator first. Optional API keys are read from config/keys.env, which the user edits.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        export PASSJWT="$$(cat /secrets/passjwt)"
+        export SESSION_SECRET="$$(cat /secrets/session_secret)"
+        export SETUP_TOKEN="$$(cat /login/setup-token.txt)"
+        if [ -f /config/keys.env ]; then
+          while IFS='=' read -r k v; do
+            case "$$k" in
+              DISCOGS_TOKEN|HARDCOVER_API_KEY|TMDB_API_KEY|TWITCH_CLIENT_ID|TWITCH_CLIENT_SECRET|REBRICKABLE_API_KEY|BGG_API_KEY)
+                v="$$(printf '%s' "$$v" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$$//')"
+                [ -n "$$v" ] && export "$$k=$$v" ;;
+            esac
+          done < /config/keys.env
+        fi
+        cd /app
+        exec node --import tsx app.ts
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3099/login"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18110
+    protocol: http
