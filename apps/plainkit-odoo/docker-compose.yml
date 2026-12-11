@@ -1,0 +1,108 @@
+version: "3.8"
+
+services:
+  plainkit-odoo-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-odoo-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-odoo/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-odoo/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        umask 022
+        [ -s /login/master-password.txt ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/master-password.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /login/master-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-odoo-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-odoo-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-odoo-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-odoo/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-odoo/secrets:/secrets:ro
+    environment:
+      - POSTGRES_USER=odoo
+      - POSTGRES_DB=postgres
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U odoo -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-odoo:
+    image: odoo:19.0-20261203
+    container_name: plainkit-odoo
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-odoo-db:
+        condition: service_healthy
+    ports:
+      - "18092:8069"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-odoo/data:/var/lib/odoo
+      - /Volume1/DockerAppData/plainkit-odoo/addons:/mnt/extra-addons
+      - /Volume1/DockerAppData/plainkit-odoo/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-odoo/login:/login:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/var/lib/odoo
+      - ODOO_RC=/tmp/odoo.conf
+    # The configuration is written to /tmp on every start from the secrets:
+    # database password and the master password used by Odoo's database manager.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        umask 077
+        {
+          echo "[options]"
+          echo "addons_path = /mnt/extra-addons"
+          echo "data_dir = /var/lib/odoo"
+          echo "db_host = plainkit-odoo-db"
+          echo "db_port = 5432"
+          echo "db_user = odoo"
+          echo "db_password = $$(cat /secrets/db_password)"
+          echo "admin_passwd = $$(cat /login/master-password.txt | tr -d '\r\n')"
+          echo "list_db = True"
+          echo "proxy_mode = False"
+          echo "http_interface = 0.0.0.0"
+        } > /tmp/odoo.conf
+        exec /entrypoint.sh odoo
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:8069/web/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18092
+    protocol: http
