@@ -1,0 +1,87 @@
+version: "3.8"
+
+services:
+  plainkit-titra-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-titra-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-titra/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/mongo_password ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/mongo_password
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/mongo_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-titra-db:
+    image: mongo:8.0.40-noble
+    container_name: plainkit-titra-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-titra-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-titra/db:/data/db
+      - /Volume1/DockerAppData/plainkit-titra/configdb:/data/configdb
+      - /Volume1/DockerAppData/plainkit-titra/secrets:/secrets:ro
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=titra
+      - MONGO_INITDB_ROOT_PASSWORD_FILE=/secrets/mongo_password
+      - MONGO_INITDB_DATABASE=titra
+    command: ["mongod", "--quiet"]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval \"db.adminCommand('ping').ok\" | grep -q 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  plainkit-titra:
+    image: titraio/titra:v1.2.1
+    container_name: plainkit-titra
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-titra-db:
+        condition: service_healthy
+    ports:
+      - "18097:3000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-titra/secrets:/secrets:ro
+    environment:
+      - PORT=3000
+      - ROOT_URL=http://localhost:18097
+    # The database password is generated on first start and passed in the
+    # connection URL, which titra reads only from the environment.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        export MONGO_URL="mongodb://titra:$$(cat /secrets/mongo_password)@plainkit-titra-db:27017/titra?authSource=admin&directConnection=true"
+        exec /docker/entrypoint.sh node bundle/main.js
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:3000/',r=>process.exit(r.statusCode<500?0:1)).on('error',()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18097
+    protocol: http
