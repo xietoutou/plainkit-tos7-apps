@@ -1,0 +1,132 @@
+version: "3.8"
+
+services:
+  plainkit-farmos-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-farmos-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-farmos/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-farmos/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        umask 022
+        [ -s /login/admin-password.txt ] || { printf 'Fo-'; head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n'; echo; } > /login/admin-password.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-farmos-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-farmos-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-farmos-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-farmos/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-farmos/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=farm
+      - POSTGRES_USER=farm
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U farm -d farm"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-farmos:
+    image: farmos/farmos:3.5.13
+    container_name: plainkit-farmos
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-farmos-db:
+        condition: service_healthy
+    ports:
+      - "18115:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-farmos/sites:/opt/drupal/web/sites
+      - /Volume1/DockerAppData/plainkit-farmos/private:/opt/drupal/private
+      - /Volume1/DockerAppData/plainkit-farmos/keys:/opt/drupal/keys
+      - /Volume1/DockerAppData/plainkit-farmos/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-farmos/login:/login:ro
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/run/apache2:mode=1777
+    environment:
+      - PHP_INI_SCAN_DIR=:/tmp/php-conf.d
+      - HOME=/tmp
+    # A non-root Apache cannot listen on port 80, so a copy of the Apache
+    # configuration is made in /tmp with port 8080. On first start the sites
+    # folder is filled from the image, settings.php gets the private files
+    # folder, and drush installs farmOS with the admin password from
+    # login/admin-password.txt, then Drupal's automated cron is turned on (it
+    # runs cron after page requests). Later starts only run pending database
+    # updates.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        rm -rf /tmp/apache2 && cp -a /etc/apache2 /tmp/apache2
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-available/000-default.conf
+        mkdir -p /tmp/php-conf.d
+        printf 'upload_max_filesize = 128M\npost_max_size = 128M\nmemory_limit = 512M\nmax_execution_time = 300\n' > /tmp/php-conf.d/zz-plainkit.ini
+        S=/opt/drupal/web/sites
+        [ -f $$S/default/default.settings.php ] || cp -r /var/farmOS/web/sites/. $$S/
+        cd /opt/drupal
+        DBPW=$$(cat /secrets/db_password)
+        until php -r 'try { new PDO("pgsql:host=plainkit-farmos-db;dbname=farm", "farm", $$argv[1]); } catch (Exception $$e) { exit(1); }' "$$DBPW"; do
+          echo "waiting for database"; sleep 2
+        done
+        if [ ! -f /opt/drupal/private/.plainkit-installed ]; then
+          chmod u+w $$S/default $$S/default/settings.php 2>/dev/null || true
+          cp $$S/default/default.settings.php $$S/default/settings.php
+          printf "\n\$$settings['file_private_path'] = '/opt/drupal/private';\n\$$settings['config_sync_directory'] = '/opt/drupal/private/config/sync';\n" >> $$S/default/settings.php
+          drush site:install farm -y \
+            --db-url="pgsql://farm:$$DBPW@plainkit-farmos-db:5432/farm" \
+            --account-name=admin --account-mail=admin@example.com \
+            --account-pass="$$(cat /login/admin-password.txt)" \
+            --site-name=farmOS --site-mail=admin@example.com
+          drush pm:install automated_cron -y
+          touch /opt/drupal/private/.plainkit-installed
+        else
+          drush updatedb -y || true
+        fi
+        chmod 600 $$S/default/settings.php
+        exec docker-entrypoint.sh apache2-foreground -d /tmp/apache2
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:8080/user/login || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+x-app-meta:
+  web:
+    port: 18115
+    protocol: http
