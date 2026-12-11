@@ -48,6 +48,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Weblate](apps/plainkit-weblate) | [WeblateOrg/weblate](https://github.com/WeblateOrg/weblate) | GPL-3.0 | 18111 |
 | [Christmas Community](apps/plainkit-christmas-community) | [Wingysam/Christmas-Community](https://github.com/Wingysam/Christmas-Community) | AGPL-3.0 | 18112 |
 | [TimeTracker](apps/plainkit-timetracker) | [drytrix/TimeTracker](https://github.com/drytrix/TimeTracker) | GPL-3.0 | 18113 |
+| [LibreBooking](apps/plainkit-librebooking) | [LibreBooking/librebooking](https://github.com/LibreBooking/librebooking) | GPL-3.0 | 18114 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

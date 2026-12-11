@@ -1,0 +1,206 @@
+version: "3.8"
+
+services:
+  plainkit-librebooking-init:
+    image: librebooking/librebooking:8.0.0-3.7.0
+    container_name: plainkit-librebooking-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["/bin/sh", "-c"]
+    tmpfs:
+      - /config:uid=1000,gid=1000
+    volumes:
+      - /Volume1/DockerAppData/plainkit-librebooking/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-librebooking/login:/login
+      - /Volume1/DockerAppData/plainkit-librebooking/config:/seed/config
+      - /Volume1/DockerAppData/plainkit-librebooking/uploads:/seed/uploads
+    command:
+      - |
+        set -e
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        umask 022
+        [ -s /login/admin-password.txt ] || printf 'Lb-%s' "$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+        # Program files of the config folder come from the image on every start, so an update brings the new ones.
+        for f in .htaccess index.html timezones.php config.dist.php lang-overrides.example.php; do
+          cp -f /var/www/html/config/$$f /seed/config/$$f
+        done
+        # config.php is created once and then belongs to the administrator (Application Configuration edits it).
+        if [ ! -s /seed/config/config.php ]; then
+          sed -e "s#'script.url' => ''#'script.url' => '/Web'#" \
+              -e "s#'default.timezone' => 'Europe/London'#'default.timezone' => 'UTC'#" \
+              -e "s#'allow.self.registration' => true#'allow.self.registration' => false#" \
+              -e "s#'folder' => '/var/log/librebooking/log'#'folder' => '/tmp/librebooking-log'#" \
+              -e "/'email' => \[/,/\]/s#'enabled' => true#'enabled' => false#" \
+              -e "s#'view.schedules' => true#'view.schedules' => false#" \
+              /var/www/html/config/config.dist.php > /seed/config/config.php.new
+          mv /seed/config/config.php.new /seed/config/config.php
+        fi
+        # It can hold the mail server password once the administrator sets one.
+        chmod 600 /seed/config/config.php
+        for d in images reservation tos; do
+          mkdir -p /seed/uploads/$$d
+          [ -e /seed/uploads/$$d/index.html ] || : > /seed/uploads/$$d/index.html
+        done
+        [ -e /seed/uploads/index.html ] || : > /seed/uploads/index.html
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /login/admin-password.txt && test -s /seed/config/config.php && test -s /seed/config/timezones.php"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-librebooking-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-librebooking-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-librebooking-init:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-librebooking/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-librebooking/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=librebooking
+      - MARIADB_USER=librebooking
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_MYSQL_LOCALHOST_USER=1
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-librebooking:
+    image: librebooking/librebooking:8.0.0-3.7.0
+    container_name: plainkit-librebooking
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-librebooking-db:
+        condition: service_healthy
+    ports:
+      - "18114:8080"
+    tmpfs:
+      - /tmp:mode=1777
+      - /config:uid=1000,gid=1000
+      - /var/run/apache2:uid=1000,gid=1000
+      - /var/lock/apache2:uid=1000,gid=1000
+      - /var/www/html/tpl_c:uid=1000,gid=1000
+    volumes:
+      - /Volume1/DockerAppData/plainkit-librebooking/config:/var/www/html/config
+      - /Volume1/DockerAppData/plainkit-librebooking/uploads:/var/www/html/Web/uploads
+      - /Volume1/DockerAppData/plainkit-librebooking/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-librebooking/login:/login:ro
+    environment:
+      - LB_DATABASE_HOSTSPEC=plainkit-librebooking-db
+      - LB_DATABASE_NAME=librebooking
+      - LB_DATABASE_USER=librebooking
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        export LB_DATABASE_PASSWORD="$$(cat /secrets/db_password)"
+        mkdir -p /tmp/librebooking-log
+        touch /tmp/librebooking-log/app.log
+        tail -F -q /tmp/librebooking-log/app.log 2>/dev/null &
+        cat > /tmp/plainkit-setup.php <<'PHP'
+        <?php
+        define('ROOT_DIR', '/var/www/html/');
+        require_once(ROOT_DIR . 'Presenters/Install/Installer.php');
+        require_once(ROOT_DIR . 'Presenters/Install/MySqlScript.php');
+        require_once(ROOT_DIR . 'Presenters/Install/InstallationResult.php');
+        require_once(ROOT_DIR . 'lib/Application/Authentication/namespace.php');
+        require_once(ROOT_DIR . 'Pages/Pages.php');
+        mysqli_report(MYSQLI_REPORT_OFF);
+
+        $$dbUser = getenv('LB_DATABASE_USER');
+        $$dbPassword = getenv('LB_DATABASE_PASSWORD');
+        $$link = false;
+        for ($$i = 0; $$i < 60 && !$$link; $$i++) {
+            $$link = @mysqli_connect(getenv('LB_DATABASE_HOSTSPEC'), $$dbUser, $$dbPassword, getenv('LB_DATABASE_NAME'));
+            if (!$$link) {
+                sleep(2);
+            }
+        }
+        if (!$$link) {
+            fwrite(STDERR, "plainkit: the database cannot be reached\n");
+            exit(1);
+        }
+        mysqli_close($$link);
+
+        $$installer = new Installer($$dbUser, $$dbPassword);
+        if ($$installer->GetVersion() === false) {
+            echo "plainkit: creating the database tables\n";
+            $$results = $$installer->InstallFresh(false, false, false);
+        } else {
+            $$results = $$installer->Upgrade();
+        }
+        foreach ($$results as $$r) {
+            if (!$$r->WasSuccessful()) {
+                fwrite(STDERR, "plainkit: database step failed: " . $$r->taskName . " " . $$r->sqlErrorText . "\n");
+                exit(1);
+            }
+        }
+
+        try {
+            $$users = new UserRepository();
+            $$count = (int)$$users->GetCount();
+            if ($$count === 0) {
+                $$password = trim(file_get_contents('/login/admin-password.txt'));
+                $$registration = new Registration();
+                $$registration->Register('admin', 'admin@example.com', 'Admin', 'User', $$password, 'UTC', 'en_us', Pages::DEFAULT_HOMEPAGE_ID);
+                echo "plainkit: created the account admin\n";
+                $$count = 1;
+            }
+            // The first account is made an application administrator (upstream does this at its first sign-in).
+            $$admin = $$users->LoadByUsername('admin');
+            if ($$count === 1 && $$admin->Id() && count($$admin->Groups()) === 0) {
+                (new SetAdminFirstRegistrationStrategy())->HandleLogin($$admin, $$users, new GroupRepository());
+                echo "plainkit: admin is in the group Administrators\n";
+            }
+        } catch (Throwable $$e) {
+            fwrite(STDERR, "plainkit: creating the administrator failed: " . $$e->getMessage() . "\n");
+            exit(1);
+        }
+        PHP
+        php -f /tmp/plainkit-setup.php
+        rm -f /tmp/plainkit-setup.php
+        cat > /tmp/crontab <<'CRON'
+        * * * * * /usr/local/bin/php -f /var/www/html/Jobs/autorelease.php
+        * * * * * /usr/local/bin/php -f /var/www/html/Jobs/sendmissedcheckin.php
+        * * * * * /usr/local/bin/php -f /var/www/html/Jobs/sendreminders.php
+        0 0 * * * /usr/local/bin/php -f /var/www/html/Jobs/sendseriesend.php
+        * * * * * /usr/local/bin/php -f /var/www/html/Jobs/sendwaitlist.php
+        0 0 * * * /usr/local/bin/php -f /var/www/html/Jobs/sessioncleanup.php
+        CRON
+        /usr/local/bin/supercronic -quiet /tmp/crontab &
+        exec apache2-foreground
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/Web/index.php"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18114
+    protocol: http
