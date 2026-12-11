@@ -1,0 +1,123 @@
+version: "3.8"
+
+services:
+  plainkit-flagsmith-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-flagsmith-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-flagsmith/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-flagsmith/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password django_secret warehouse_secret; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        umask 022
+        [ -s /login/admin-password.txt ] || head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/admin-password.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/django_secret && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-flagsmith-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-flagsmith-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-flagsmith-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-flagsmith/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-flagsmith/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=flagsmith
+      - POSTGRES_USER=flagsmith
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flagsmith -d flagsmith"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-flagsmith:
+    image: flagsmith/flagsmith:2.299.0
+    container_name: plainkit-flagsmith
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-flagsmith-db:
+        condition: service_healthy
+    ports:
+      - "18105:8000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-flagsmith/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-flagsmith/login:/login:ro
+    environment:
+      - TZ=UTC
+      - HOME=/tmp
+      - ENVIRONMENT=production
+      - DJANGO_ALLOWED_HOSTS=*
+      - USE_POSTGRES_FOR_ANALYTICS=true
+      - ENABLE_TELEMETRY=false
+      - FLAGSMITH_ON_FLAGSMITH_API_URL=/api/v1/
+      - FLAGSMITH_ON_FLAGSMITH_API_KEY=plainkit-local-only
+      - USE_SECURE_COOKIES=false
+      - COOKIE_SAME_SITE=lax
+      - ALLOW_REGISTRATION_WITHOUT_INVITE=false
+      - ALLOW_ADMIN_INITIATION_VIA_URL=false
+      - PLAINKIT_ADMIN_EMAIL=admin@flagsmith.local
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        mkdir -p "$${PROMETHEUS_MULTIPROC_DIR:-/tmp/prometheus}"
+        export DATABASE_URL="postgresql://flagsmith:$$(cat /secrets/db_password)@plainkit-flagsmith-db:5432/flagsmith"
+        export DJANGO_SECRET_KEY="$$(cat /secrets/django_secret)"
+        export WAREHOUSE_CREDENTIALS_SECRET="$$(cat /secrets/warehouse_secret)"
+        flagsmith migrate
+        python manage.py shell -c '
+        import os
+        from users.models import FFAdminUser
+        if not FFAdminUser.objects.exists():
+            FFAdminUser.objects.create_superuser(email=os.environ["PLAINKIT_ADMIN_EMAIL"],
+                password=open("/login/admin-password.txt").read().strip(), first_name="Admin", last_name="User")
+            print("[plainkit] created admin user " + os.environ["PLAINKIT_ADMIN_EMAIL"])
+        from environments.models import Environment
+        from organisations.models import Organisation
+        from projects.models import Project
+        key = os.environ["FLAGSMITH_ON_FLAGSMITH_API_KEY"]
+        if not Environment.objects.filter(api_key=key).exists():
+            org = Organisation.objects.create(name="Dashboard settings (Flagsmith on Flagsmith)")
+            prj = Project.objects.create(name="Flagsmith dashboard", organisation=org)
+            Environment.objects.create(name="Dashboard", project=prj, api_key=key)
+            print("[plainkit] created the local project the dashboard reads its own flags from")
+        '
+        exec flagsmith serve
+    healthcheck:
+      test: ["CMD", "flagsmith", "healthcheck", "tcp"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+x-app-meta:
+  web:
+    port: 18105
+    protocol: http
