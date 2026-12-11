@@ -1,0 +1,94 @@
+version: "3.8"
+
+services:
+  plainkit-zipline-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-zipline-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-zipline/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password core_secret; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/core_secret"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-zipline-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-zipline-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-zipline-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-zipline/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-zipline/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=zipline
+      - POSTGRES_USER=zipline
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zipline -d zipline"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-zipline:
+    image: diced/zipline:4.8.4
+    container_name: plainkit-zipline
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-zipline-db:
+        condition: service_healthy
+    ports:
+      - "13300:3000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-zipline/uploads:/zipline/uploads
+      - /Volume1/DockerAppData/plainkit-zipline/public:/zipline/public
+      - /Volume1/DockerAppData/plainkit-zipline/themes:/zipline/themes
+      - /Volume1/DockerAppData/plainkit-zipline/secrets:/secrets:ro
+    environment:
+      - CORE_HOSTNAME=0.0.0.0
+      - CORE_PORT=3000
+      - DATASOURCE_TYPE=local
+      - DATASOURCE_LOCAL_DIRECTORY=/zipline/uploads
+      - HOME=/tmp
+      - TZ=UTC
+    entrypoint:
+      - sh
+      - -c
+      - |
+        export DATABASE_URL="postgres://zipline:$$(cat /secrets/db_password)@plainkit-zipline-db:5432/zipline"
+        export CORE_SECRET="$$(cat /secrets/core_secret)"
+        exec /zipline/entrypoint
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 13300
+    protocol: http
