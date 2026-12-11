@@ -1,0 +1,176 @@
+version: "3.8"
+
+services:
+  plainkit-rocketchat-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-rocketchat-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-rocketchat/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-rocketchat/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/mongo_password ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/mongo_password
+        [ -s /secrets/mongo_keyfile ] || head -c 600 /dev/urandom | base64 | tr -d '\n' > /secrets/mongo_keyfile
+        umask 022
+        [ -s /login/admin-password.txt ] || head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n' > /login/admin-password.txt
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/mongo_password && test -s /secrets/mongo_keyfile && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Rocket.Chat needs MongoDB as a replica set (it uses change streams). This is
+  # a single-member set; the healthcheck initiates it on the first start.
+  plainkit-rocketchat-db:
+    image: mongo:8.0.40-noble
+    container_name: plainkit-rocketchat-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-rocketchat-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-rocketchat/db:/data/db
+      - /Volume1/DockerAppData/plainkit-rocketchat/configdb:/data/configdb
+      - /Volume1/DockerAppData/plainkit-rocketchat/secrets:/secrets:ro
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=rocketchat
+      - MONGO_INITDB_ROOT_PASSWORD_FILE=/secrets/mongo_password
+    command: ["mongod", "--quiet", "--replSet", "rs0", "--keyFile", "/secrets/mongo_keyfile", "--bind_ip_all"]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet -u rocketchat -p \"$$(cat /secrets/mongo_password)\" --authenticationDatabase admin --eval \"try { rs.status().ok } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'plainkit-rocketchat-db:27017'}]}).ok }\" | grep -q 1"]
+      interval: 15s
+      timeout: 15s
+      retries: 10
+      start_period: 40s
+
+  plainkit-rocketchat:
+    image: rocketchat/rocket.chat:8.9.2
+    container_name: plainkit-rocketchat
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-rocketchat-db:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-rocketchat/uploads:/app/uploads
+      - /Volume1/DockerAppData/plainkit-rocketchat/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-rocketchat/login:/login:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - PORT=3000
+      - ROOT_URL=http://localhost:18098
+      - DEPLOY_PLATFORM=docker
+      - HTTP_FORWARDED_COUNT=1
+      - ADMIN_USERNAME=admin
+      - ADMIN_NAME=Administrator
+      - ADMIN_EMAIL=admin@rocketchat.local
+      - OVERWRITE_SETTING_Show_Setup_Wizard=completed
+      # Initial values only; the administrator can change them later.
+      # Registration starts closed (the administrator adds accounts), and
+      # e-mail two-factor is not switched on for new accounts because no mail
+      # server is configured (they could not receive the code).
+      - Accounts_RegistrationForm=Disabled
+      - Accounts_TwoFactorAuthentication_By_Email_Auto_Opt_In=false
+    # The database password is generated on first start and passed in the
+    # connection URL; the first administrator gets the generated password from
+    # login/admin-password.txt (Rocket.Chat reads both only from the environment).
+    entrypoint:
+      - sh
+      - -c
+      - |
+        export MONGO_URL="mongodb://rocketchat:$$(cat /secrets/mongo_password)@plainkit-rocketchat-db:27017/rocketchat?authSource=admin&replicaSet=rs0"
+        export ADMIN_PASS="$$(tr -d '\r\n' < /login/admin-password.txt)"
+        exec docker-entrypoint.sh node main.js
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/info"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+  # Rocket.Chat refuses logins over its websocket when the connection carries no
+  # client address, which is the case without a reverse proxy. This small nginx
+  # passes the browser's address in X-Forwarded-For (HTTP_FORWARDED_COUNT=1).
+  # Browsers offer crypto.randomUUID only on HTTPS or localhost, and the web app
+  # needs it to show room history; on plain http://NAS-IP the proxy adds a
+  # same-origin script that defines it with crypto.getRandomValues.
+  plainkit-rocketchat-web:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+    container_name: plainkit-rocketchat-web
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-rocketchat:
+        condition: service_healthy
+    ports:
+      - "18098:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr error;
+        events {}
+        http {
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          access_log off;
+          server_tokens off;
+          client_max_body_size 200m;
+          map $$http_upgrade $$connection_upgrade { default upgrade; '' close; }
+          server {
+            listen 8080;
+            location = /plainkit-polyfill.js {
+              default_type application/javascript;
+              add_header Cache-Control "no-cache";
+              return 200 "if (window.crypto && !crypto.randomUUID) { crypto.randomUUID = function () { var b = crypto.getRandomValues(new Uint8Array(16)), h = '', i; b[6] = b[6] & 15 | 64; b[8] = b[8] & 63 | 128; for (i = 0; i < 16; i++) { h += (b[i] + 256).toString(16).slice(1); if (i == 3 || i == 5 || i == 7 || i == 9) h += '-'; } return h; }; }\n";
+            }
+            location / {
+              proxy_pass http://plainkit-rocketchat:3000;
+              proxy_set_header Accept-Encoding "";
+              sub_filter_once on;
+              sub_filter "<head>" "<head><script src=\"/plainkit-polyfill.js\"></script>";
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade $$http_upgrade;
+              proxy_set_header Connection $$connection_upgrade;
+              proxy_set_header Host $$http_host;
+              proxy_set_header X-Real-IP $$remote_addr;
+              proxy_set_header X-Forwarded-For $$remote_addr;
+              proxy_set_header X-Forwarded-Proto http;
+              proxy_read_timeout 300s;
+            }
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/info"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18098
+    protocol: http
