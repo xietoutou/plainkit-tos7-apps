@@ -1,0 +1,142 @@
+version: "3.8"
+
+services:
+  plainkit-youtarr-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-youtarr-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-youtarr/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-youtarr/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /login/admin-password.txt ]; then
+          pw="Yt-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'Youtarr\nUsername: admin\nPassword: %s\n' "$$pw" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-youtarr-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-youtarr-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-youtarr-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-youtarr/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-youtarr/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=youtarr
+      - MARIADB_USER=youtarr
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_MYSQL_LOCALHOST_USER=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-youtarr:
+    image: dialmaster/youtarr:v1.97.2
+    container_name: plainkit-youtarr
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-youtarr-db:
+        condition: service_healthy
+    ports:
+      - "18120:3011"
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-youtarr/downloads:/usr/src/app/data
+      - /Volume1/DockerAppData/plainkit-youtarr/config:/app/config
+      - /Volume1/DockerAppData/plainkit-youtarr/jobs:/app/jobs
+      - /Volume1/DockerAppData/plainkit-youtarr/images:/app/server/images
+      - /Volume1/DockerAppData/plainkit-youtarr/tools:/tools
+      - /Volume1/DockerAppData/plainkit-youtarr/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-youtarr/login:/login:ro
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - DB_HOST=plainkit-youtarr-db
+      - DB_PORT=3306
+      - DB_USER=youtarr
+      - DB_NAME=youtarr
+      - LOG_LEVEL=info
+      - YOUTUBE_OUTPUT_DIR=DockerAppData/plainkit-youtarr/downloads
+    entrypoint:
+      - bash
+      - -c
+      - |
+        export DB_PASSWORD="$$(cat /secrets/db_password)"
+        # yt-dlp updates itself in place: run a copy from the writable tools folder.
+        # A new image brings a new yt-dlp, so the copy is refreshed when the image's version changes.
+        PK_YTDLP="$$(/opt/yt-dlp/yt-dlp --version 2>/dev/null)"
+        if [ ! -x /tools/yt-dlp ] || [ "$$(cat /tools/.image-version 2>/dev/null)" != "$$PK_YTDLP" ]; then
+          cp /opt/yt-dlp/yt-dlp /tools/yt-dlp && chmod 755 /tools/yt-dlp && echo "$$PK_YTDLP" > /tools/.image-version
+        fi
+        export PATH="/tools:$$PATH"
+        # The first start writes the account admin (bcrypt hash of the password in login/admin-password.txt)
+        # into config.json the way the app creates that file. Later starts leave the account alone, so a
+        # password changed in Settings > Account Security is kept.
+        if ! grep -q '"passwordHash": *"\$$2' /app/config/config.json 2>/dev/null; then
+          PK_PW="$$(sed -n 's/^Password: //p' /login/admin-password.txt)" node -e '
+            const fs = require("fs"), crypto = require("crypto"), bcrypt = require("/app/node_modules/bcrypt");
+            const f = "/app/config/config.json";
+            let c;
+            if (fs.existsSync(f)) {
+              c = JSON.parse(fs.readFileSync(f, "utf8"));
+            } else {
+              c = JSON.parse(fs.readFileSync("/app/server/config.example.json", "utf8"));
+              delete c["//comment"];
+              c.uuid = crypto.randomUUID();
+            }
+            c.username = "admin";
+            c.passwordHash = bcrypt.hashSync(process.env.PK_PW, 10);
+            fs.writeFileSync(f, JSON.stringify(c, null, 2), { mode: 0o640 });
+            console.log("PlainKit: account admin written to config.json");
+          ' || exit 1
+        fi
+        exec /usr/local/bin/docker-entrypoint.sh
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3011/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18120
+    protocol: http
