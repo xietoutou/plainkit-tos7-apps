@@ -1,0 +1,325 @@
+version: "3.8"
+
+services:
+  plainkit-matomo-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-matomo-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-matomo/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-matomo/login:/login
+    # Random passwords on the first start: the database passwords and the
+    # password of the super user admin, which is also written to
+    # login/admin-password.txt for File Manager.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        [ -s /secrets/db_root_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_root_password
+        [ -s /secrets/admin_password ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/admin_password
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Matomo (http://NAS-IP:18128)\nUser: admin\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /secrets/admin_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-matomo-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-matomo-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-matomo-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-matomo/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-matomo/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=matomo
+      - MARIADB_USER=matomo
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_general_ci", "--max-allowed-packet=64M"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Matomo (PHP-FPM). The program files are copied from the image into the
+  # html folder when the Matomo version changes (then the database is updated
+  # with "console core:update"); config/config.ini.php and added plugins stay.
+  # First start: Matomo's own installer is run inside the container against
+  # PHP's built-in web server on 127.0.0.1 (the web container only starts once
+  # this is done): database, tables, the super user admin with the password
+  # from the secrets folder, a first website (https://example.com, to be
+  # edited), Do Not Track respected and visitor IP addresses anonymised. The
+  # trusted host check is turned off, as the NAS is opened by IP address or
+  # any of its names, and the one-click updater is turned off, as updates come
+  # with the app. Mail addresses get a fixed domain (the default uses the host
+  # name with its port, which is not a valid address). The container has no
+  # mail server, so PHP's mail() discards messages instead of failing: e-mail
+  # is sent once an SMTP server is set in Matomo's general settings.
+  # Password reset: a file named reset-admin-password in the login folder makes
+  # the next start set the password of admin back to the one in
+  # login/admin-password.txt (bcrypt over MD5, as Matomo stores it), turn off
+  # its two-factor authentication and clear the login blocklist.
+  plainkit-matomo:
+    image: matomo:6.0.0-fpm-alpine
+    container_name: plainkit-matomo
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-matomo-db:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-matomo/html:/var/www/html
+      - /Volume1/DockerAppData/plainkit-matomo/state:/state
+      - /Volume1/DockerAppData/plainkit-matomo/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-matomo/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - PHP_MEMORY_LIMIT=512M
+      - PHP_INI_SCAN_DIR=/usr/local/etc/php/conf.d:/tmp/php-conf.d
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        mkdir -p /tmp/php-conf.d
+        cat > /tmp/php-conf.d/zz-plainkit.ini <<'INI'
+        sendmail_path = "sh -c 'cat > /dev/null' sendmail"
+        INI
+        cd /var/www/html
+        if [ "$$(cat /state/version 2>/dev/null)" != "$$MATOMO_VERSION" ]; then
+          echo "PlainKit: copying the files of Matomo $$MATOMO_VERSION"
+          tar cf - -C /usr/src/matomo . | tar xf -
+          echo "$$MATOMO_VERSION" > /state/version
+          if [ -e /state/installed ]; then
+            php console core:update --yes --no-interaction
+          fi
+        fi
+        cat > /tmp/pk-install.php <<'PHP'
+        <?php
+        $$base = 'http://127.0.0.1:8099/index.php?module=Installation&action=';
+        $$jar = [];
+        function req($$action, $$post = null) {
+            global $$base, $$jar;
+            $$h = "Host: 127.0.0.1:8099\r\n";
+            if ($$jar) {
+                $$c = [];
+                foreach ($$jar as $$k => $$v) { $$c[] = "$$k=$$v"; }
+                $$h .= 'Cookie: ' . implode('; ', $$c) . "\r\n";
+            }
+            if ($$post !== null) { $$h .= "Content-Type: application/x-www-form-urlencoded\r\n"; }
+            $$ctx = stream_context_create(['http' => [
+                'method' => $$post === null ? 'GET' : 'POST', 'header' => $$h,
+                'content' => $$post === null ? '' : http_build_query($$post),
+                'follow_location' => 0, 'ignore_errors' => true, 'timeout' => 600]]);
+            $$body = @file_get_contents($$base . $$action, false, $$ctx);
+            $$loc = '';
+            foreach ($$http_response_header ?? [] as $$l) {
+                if (preg_match('/^Set-Cookie:\s*([^=]+)=([^;]*)/i', $$l, $$m)) { $$jar[$$m[1]] = $$m[2]; }
+                if (preg_match('/^Location:\s*(.*)$$/i', $$l, $$m)) { $$loc = trim($$m[1]); }
+            }
+            return [$$http_response_header[0] ?? 'no response', (string) $$body, $$loc];
+        }
+        function hidden($$html) {
+            $$f = [];
+            preg_match_all('/<input[^>]*type="hidden"[^>]*>/i', $$html, $$m);
+            foreach ($$m[0] as $$tag) {
+                if (preg_match('/name="([^"]*)"/', $$tag, $$n)) {
+                    preg_match('/value="([^"]*)"/', $$tag, $$v);
+                    $$f[html_entity_decode($$n[1])] = html_entity_decode($$v[1] ?? '');
+                }
+            }
+            return $$f;
+        }
+        function step($$action, $$fields, $$expect) {
+            [$$st, $$html] = req($$action);
+            [$$st, $$body, $$loc] = req($$action, hidden($$html) + $$fields);
+            if (strpos($$loc, $$expect) === false) {
+                fwrite(STDERR, "PlainKit: installer step $$action failed ($$st)\n");
+                if (preg_match_all('/class="[^"]*(?:error|alert)[^"]*"[^>]*>(.*?)</is', $$body, $$e)) {
+                    fwrite(STDERR, trim(strip_tags(implode(' ', $$e[1]))) . "\n");
+                }
+                exit(1);
+            }
+        }
+        for ($$i = 0; $$i < 60; $$i++) {
+            if (@fsockopen('127.0.0.1', 8099)) { break; }
+            usleep(500000);
+        }
+        $$pw = trim(file_get_contents('/secrets/admin_password'));
+        req('welcome');
+        step('databaseSetup', ['host' => 'plainkit-matomo-db', 'username' => 'matomo',
+            'password' => trim(file_get_contents('/secrets/db_password')), 'dbname' => 'matomo',
+            'tables_prefix' => 'matomo_', 'adapter' => 'PDO\MYSQL', 'schema' => 'Mysql'], 'tablesCreation');
+        [$$st, $$html] = req('tablesCreation');
+        if (strpos($$html, 'setupSuperUser') === false) { fwrite(STDERR, "PlainKit: creating the tables failed ($$st)\n"); exit(1); }
+        step('setupSuperUser', ['login' => 'admin', 'password' => $$pw, 'password_bis' => $$pw,
+            'email' => 'admin@matomo.local'], 'firstWebsiteSetup');
+        step('firstWebsiteSetup', ['siteName' => 'My website', 'url' => 'https://example.com',
+            'timezone' => 'UTC', 'ecommerce' => '0'], 'trackingCode');
+        step('finished', ['do_not_track' => '1', 'anonymise_ip' => '1'], 'index.php');
+        echo "PlainKit: Matomo installed, super user admin created\n";
+        PHP
+        cat > /tmp/pk-reset.php <<'PHP'
+        <?php
+        try {
+            $$pdo = new PDO('mysql:host=plainkit-matomo-db;dbname=matomo;charset=utf8mb4', 'matomo',
+                trim(file_get_contents('/secrets/db_password')), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        } catch (Exception $$e) {
+            fwrite(STDERR, 'PlainKit: password reset waiting for the database: ' . $$e->getMessage() . "\n");
+            exit(1);
+        }
+        $$hash = password_hash(md5(trim(file_get_contents('/secrets/admin_password'))), PASSWORD_DEFAULT);
+        $$st = $$pdo->prepare("UPDATE matomo_user SET password = ?, twofactor_secret = '', ts_password_modified = UTC_TIMESTAMP() WHERE login = 'admin'");
+        $$st->execute([$$hash]);
+        if ($$st->rowCount() !== 1) { fwrite(STDERR, "PlainKit: password reset failed (is there still a user admin?)\n"); exit(2); }
+        $$pdo->exec("DELETE FROM matomo_twofactor_recovery_code WHERE login = 'admin'");
+        $$pdo->exec("DELETE FROM matomo_brute_force_log");
+        echo "PlainKit: the password of admin was reset to the one in login/admin-password.txt\n";
+        PHP
+        if [ ! -e /state/installed ]; then
+          php -S 127.0.0.1:8099 -t /var/www/html > /tmp/pk-php-server.log 2>&1 &
+          pid=$$!
+          if ! php /tmp/pk-install.php; then
+            kill $$pid
+            tail -5 /tmp/pk-php-server.log
+            exit 1
+          fi
+          kill $$pid
+          php console config:set --section=General --key=enable_trusted_host_check --value=0
+          php console config:set --section=General --key=enable_auto_update --value=0
+          php console config:set --section=General --key=noreply_email_address --value=noreply@matomo.local
+          php console config:set --section=General --key=login_password_recovery_replyto_email_address --value=noreply@matomo.local
+          touch /state/installed
+        fi
+        if [ -e /login/reset-admin-password ]; then
+          i=0
+          while :; do
+            rc=0
+            php -d display_errors=stderr /tmp/pk-reset.php || rc=$$?
+            if [ $$rc -eq 0 ]; then rm -f /login/reset-admin-password; break; fi
+            i=$$((i + 1))
+            if [ $$rc -eq 2 ] || [ $$i -ge 60 ]; then break; fi
+            sleep 5
+          done
+        fi
+        exec php-fpm
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(is_file('/state/installed') && @fsockopen('127.0.0.1', 9000) ? 0 : 1);"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
+  # Web server: serves the static files read-only from the same folder and
+  # passes the PHP entry points of Matomo to PHP-FPM, following the nginx
+  # configuration published by Matomo (config, tmp, core, lang, libs, vendor,
+  # plugins and other PHP files are not served).
+  plainkit-matomo-web:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+    container_name: plainkit-matomo-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-matomo:
+        condition: service_healthy
+    ports:
+      - "18128:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-matomo/html:/var/www/html:ro
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr error;
+        events {}
+        http {
+          include /etc/nginx/mime.types;
+          default_type application/octet-stream;
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          access_log off;
+          server_tokens off;
+          client_max_body_size 100m;
+          server {
+            listen 8080;
+            root /var/www/html;
+            index index.php;
+            add_header Referrer-Policy origin always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header X-Frame-Options SAMEORIGIN always;
+            location ~ ^/(index|matomo|piwik|js/index|plugins/HeatmapSessionRecording/configs)\.php$$ {
+              include /etc/nginx/fastcgi_params;
+              fastcgi_param SCRIPT_FILENAME $$document_root$$fastcgi_script_name;
+              fastcgi_param HTTP_PROXY "";
+              fastcgi_read_timeout 300s;
+              fastcgi_pass plainkit-matomo:9000;
+            }
+            location ~* ^.+\.php$$ { return 403; }
+            location / { try_files $$uri $$uri/ =404; }
+            location ~ ^/(config|tmp|core|lang) { return 403; }
+            location ~ /\. { return 403; }
+            location ~ js/container_.*_preview\.js$$ {
+              expires off;
+              add_header Cache-Control 'private, no-cache, no-store, must-revalidate';
+            }
+            location ~ \.(gif|ico|jpg|png|svg|js|css|htm|html|mp3|mp4|wav|ogg|avi|ttf|eot|woff|woff2)$$ {
+              expires 1h;
+              add_header Cache-Control public;
+            }
+            location ~ ^/(libs|vendor|plugins|misc|node_modules) { return 403; }
+            location ~ /(.*\.md|LEGALNOTICE|LICENSE) { default_type text/plain; }
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/matomo.php || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18128
+    protocol: http

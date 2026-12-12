@@ -62,6 +62,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Seatsurfing](apps/plainkit-seatsurfing) | [seatsurfing/seatsurfing](https://github.com/seatsurfing/seatsurfing) | GPL-3.0 | 18125 |
 | [Rustrak](apps/plainkit-rustrak) | [rustrak/rustrak](https://github.com/rustrak/rustrak) | AGPL-3.0-only | 18126 |
 | [Traccar](apps/plainkit-traccar) | [traccar/traccar](https://github.com/traccar/traccar) | Apache-2.0 | 18127 |
+| [Matomo](apps/plainkit-matomo) | [matomo-org/matomo](https://github.com/matomo-org/matomo) | GPL-3.0-or-later | 18128 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
