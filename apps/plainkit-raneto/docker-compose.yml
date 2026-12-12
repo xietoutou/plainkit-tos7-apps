@@ -1,0 +1,131 @@
+version: "3.8"
+
+services:
+  plainkit-raneto:
+    image: raneto/raneto:0.18.1
+    container_name: plainkit-raneto
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18143:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-raneto/content:/content
+      - /Volume1/DockerAppData/plainkit-raneto/config:/config
+      - /Volume1/DockerAppData/plainkit-raneto/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - NODE_ENV=production
+      - HOST=0.0.0.0
+      - PORT=8080
+    # The image ships a config file with the editor accounts admin and admin2
+    # and the password "password", and keeps pages and sessions in the
+    # program folder. Here the program folder is read-only and a small start
+    # file builds the configuration from the image's config file: pages in
+    # the content volume (the image's example documentation is copied there
+    # on the first start), sessions in /tmp, one editor account with the user
+    # name and password from login/admin-password.txt (a random password on
+    # the first start), a random session secret kept in config/secret, and
+    # the settings in config/settings.json (site title, language, whether
+    # reading needs a login and more), created on the first start and
+    # editable by the user. With NODE_ENV=production upstream marks the
+    # session cookie as HTTPS only, so a login over plain HTTP on the LAN is
+    # impossible: the start file builds the app with that flag off, then runs
+    # it in production mode. The header upgrade-insecure-requests is removed
+    # from the content security policy for the same reason, it would make the
+    # browser load the styles and scripts over HTTPS. To change the password,
+    # edit the Password line in the file and restart the app.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        umask 077
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          printf 'Raneto (http://NAS-IP:18143/login)\nUser: admin\nPassword: %s\n' "$$(node -e 'process.stdout.write(require("crypto").randomBytes(10).toString("hex"))')" > "$$F"
+          chmod 644 "$$F"
+        fi
+        [ -s /config/secret ] || node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))' > /config/secret
+        if [ ! -e /config/settings.json ]; then
+          printf '%s\n' '{' '  "site_title": "Raneto Docs",' '  "copyright": "",' '  "locale": "en",' '  "authentication_for_read": false,' '  "allow_editing": true,' '  "table_of_contents": false,' '  "datetime_format": "Do MMM YYYY"' '}' > /config/settings.json
+          chmod 644 /config/settings.json
+        fi
+        if [ ! -d /content/pages ]; then
+          umask 022
+          cp -r /opt/raneto/content/pages /content/pages
+          mkdir -p /content/pages/images
+          umask 077
+          echo "PlainKit: copied the example pages to the content folder"
+        fi
+        cat > /tmp/plainkit-server.mjs <<'JS'
+        import fs from 'node:fs';
+        import http from 'node:http';
+        import raneto from '/opt/raneto/app/index.js';
+        import base from '/opt/raneto/config/config.js';
+
+        const login = fs.readFileSync('/login/admin-password.txt', 'utf8');
+        const field = (name) => ((login.match(new RegExp('^' + name + ': *(.*)$$', 'm')) || [])[1] || '').trim();
+        const username = field('User');
+        const password = field('Password');
+        if (!username || password.length < 8) {
+          console.error('PlainKit: login/admin-password.txt needs a User line and a Password line (at least 8 characters)');
+          process.exit(1);
+        }
+        let settings = {};
+        try {
+          settings = JSON.parse(fs.readFileSync('/config/settings.json', 'utf8'));
+        } catch (e) {
+          console.error('PlainKit: config/settings.json could not be read: ' + e.message);
+          process.exit(1);
+        }
+        const config = {
+          ...base,
+          ...settings,
+          content_dir: '/content/pages',
+          authentication: true,
+          authentication_for_edit: true,
+          googleoauth: false,
+          secret: fs.readFileSync('/config/secret', 'utf8').trim(),
+          credentials: [{ username, password }],
+        };
+        process.chdir('/tmp');
+        process.env.NODE_ENV = 'lan';
+        const app = raneto(config);
+        process.env.NODE_ENV = 'production';
+        app.set('env', 'production');
+        const server = http.createServer((req, res) => {
+          const setHeader = res.setHeader.bind(res);
+          res.setHeader = (name, value) => {
+            const key = String(name).toLowerCase();
+            if (key === 'strict-transport-security') return res;
+            if (key === 'content-security-policy' && typeof value === 'string') {
+              value = value.split(';').map((s) => s.trim()).filter((s) => s && s !== 'upgrade-insecure-requests').join(';');
+            }
+            return setHeader(name, value);
+          };
+          app(req, res);
+        });
+        server.listen(app.get('port'), app.get('host'), () => {
+          console.log('PlainKit: Raneto listening on port ' + server.address().port + ', editor account ' + username);
+        });
+        JS
+        cd /tmp
+        umask 022
+        exec node /tmp/plainkit-server.mjs
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:8080/login', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18143
+    protocol: http
