@@ -1,0 +1,312 @@
+version: "3.8"
+
+services:
+  plainkit-easyappointments-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-easyappointments-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-easyappointments/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-easyappointments/login:/login
+    # Random passwords on the first start: the database passwords and the
+    # password of the administrator, written to login/admin-password.txt for
+    # File Manager.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        [ -s /secrets/db_root_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_root_password
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Easy!Appointments (http://NAS-IP:18139)\nUser: admin\nPassword: %s\n' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-easyappointments-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-easyappointments-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-easyappointments-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-easyappointments/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-easyappointments/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=easyappointments
+      - MARIADB_USER=easyappointments
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Easy!Appointments (PHP with Apache). The image's entrypoint writes
+  # config.php and the mail settings into the program folder and appends a
+  # fixed base URL (http://localhost by default) to the CodeIgniter config,
+  # which breaks every link when the app is opened by the NAS address. Here
+  # the root filesystem is read-only and the image's entrypoint is not used:
+  # every start builds the web root in /tmp/ea from the image (index.php and
+  # the application folder are copied, system, vendor and assets are linked)
+  # and writes config.php there, so the base URL is taken from each request
+  # as upstream does without the appended line. storage (sessions, uploads,
+  # logs, backups) is a volume. Apache runs from a copy of its configuration
+  # on port 8080 as uid 1000.
+  # First start, instead of the web installer that any first visitor could
+  # complete: a small console command (in the copied application folder)
+  # does what the installer does (tables, the administrator, company
+  # settings, the sample service, provider and customer), with the user
+  # admin and the password from login/admin-password.txt. Later starts run
+  # the database migrations. Mail settings: config/email.php, created on the
+  # first start and copied in on every start (PHP mail by default, which the
+  # container cannot deliver: set an SMTP server there).
+  # Password reset: a file named reset-admin-password in the login folder
+  # makes the next start set the password of that administrator (or of the
+  # oldest administrator if the user name is gone) back to the one in the
+  # file and sign everyone out.
+  plainkit-easyappointments:
+    image: alextselegidis/easyappointments:1.5.2
+    container_name: plainkit-easyappointments
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-easyappointments-db:
+        condition: service_healthy
+    ports:
+      - "18139:8080"
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/run/apache2:mode=1777
+      - /var/lock/apache2:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-easyappointments/storage:/var/www/html/storage
+      - /Volume1/DockerAppData/plainkit-easyappointments/config:/config
+      - /Volume1/DockerAppData/plainkit-easyappointments/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-easyappointments/login:/login
+    environment:
+      - PLAINKIT_DB_HOST=plainkit-easyappointments-db
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        F=/login/admin-password.txt
+        export PLAINKIT_USER="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        export PLAINKIT_PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if [ -z "$$PLAINKIT_USER" ] || [ $${#PLAINKIT_PW} -lt 7 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line and a Password line (at least 7 characters)"; exit 1
+        fi
+        for d in backups cache logs sessions uploads; do
+          mkdir -p /var/www/html/storage/$$d
+          [ -e /var/www/html/storage/$$d/index.html ] || cp /dev/null /var/www/html/storage/$$d/index.html
+        done
+        R=/tmp/ea
+        rm -rf "$$R" && mkdir -p "$$R"
+        cp /var/www/html/index.php "$$R/index.php"
+        cp -r /var/www/html/application "$$R/application"
+        for d in system vendor assets storage; do ln -s /var/www/html/$$d "$$R/$$d"; done
+        umask 077
+        printf '%s\n' '<?php' 'class Config {' \
+          "    const BASE_URL = 'http://localhost';" \
+          "    const LANGUAGE = 'english';" \
+          '    const DEBUG_MODE = FALSE;' \
+          "    const DB_HOST = '$$PLAINKIT_DB_HOST';" \
+          "    const DB_NAME = 'easyappointments';" \
+          "    const DB_USERNAME = 'easyappointments';" \
+          "    const DB_PASSWORD = '$$(tr -dc 0-9a-f < /secrets/db_password)';" \
+          '    const GOOGLE_SYNC_FEATURE = FALSE;' \
+          "    const GOOGLE_CLIENT_ID = '';" \
+          "    const GOOGLE_CLIENT_SECRET = '';" \
+          '}' > "$$R/config.php"
+        umask 022
+        if [ ! -s /config/email.php ]; then
+          cat > /config/email.php.new <<'PHP'
+        <?php defined('BASEPATH') or exit('No direct script access allowed');
+
+        // Mail settings of Easy!Appointments (CodeIgniter e-mail library).
+        // Set protocol to smtp and fill in your mail server, then restart the app.
+        $$config['useragent'] = 'Easy!Appointments';
+        $$config['protocol'] = 'mail'; // or 'smtp'
+        $$config['mailtype'] = 'html';
+        $$config['smtp_debug'] = '0';
+        $$config['smtp_auth'] = TRUE;
+        $$config['smtp_host'] = '';
+        $$config['smtp_user'] = '';
+        $$config['smtp_pass'] = '';
+        $$config['smtp_crypto'] = 'tls'; // 'tls', 'ssl' or ''
+        $$config['smtp_port'] = 587;
+        $$config['from_name'] = '';
+        $$config['from_address'] = '';
+        $$config['reply_to'] = '';
+        $$config['crlf'] = "\r\n";
+        $$config['newline'] = "\r\n";
+        PHP
+          mv /config/email.php.new /config/email.php
+        fi
+        chmod 600 /config/email.php
+        cp /config/email.php "$$R/application/config/email.php"
+        cat > "$$R/application/controllers/Plainkit.php" <<'PHP'
+        <?php defined('BASEPATH') or exit('No direct script access allowed');
+
+        class Plainkit extends EA_Controller
+        {
+            public function __construct()
+            {
+                if (!is_cli()) {
+                    exit('No direct script access allowed');
+                }
+                parent::__construct();
+                $$this->load->library('instance');
+                $$this->load->model('admins_model');
+                $$this->load->model('customers_model');
+                $$this->load->model('providers_model');
+                $$this->load->model('services_model');
+                $$this->load->model('settings_model');
+            }
+
+            public function setup(): void
+            {
+                $$username = getenv('PLAINKIT_USER');
+                $$password = getenv('PLAINKIT_PW');
+                if (!is_app_installed()) {
+                    $$this->instance->migrate();
+                    $$this->admins_model->save([
+                        'first_name' => 'Admin',
+                        'last_name' => 'User',
+                        'email' => 'admin@example.com',
+                        'phone_number' => '+1 (000) 000-0000',
+                        'language' => 'english',
+                        'timezone' => 'UTC',
+                        'settings' => [
+                            'username' => $$username,
+                            'password' => $$password,
+                            'notifications' => true,
+                            'calendar_view' => CALENDAR_VIEW_DEFAULT,
+                        ],
+                    ]);
+                    setting([
+                        'company_name' => 'My Company',
+                        'company_email' => 'admin@example.com',
+                        'company_link' => 'https://example.com',
+                    ]);
+                    $$service_id = $$this->services_model->save([
+                        'name' => 'Service',
+                        'duration' => '30',
+                        'price' => '0',
+                        'currency' => '',
+                        'availabilities_type' => 'flexible',
+                        'attendants_number' => '1',
+                    ]);
+                    $$this->providers_model->save([
+                        'first_name' => 'Jane',
+                        'last_name' => 'Doe',
+                        'email' => 'jane@example.org',
+                        'phone_number' => '+1 (000) 000-0000',
+                        'services' => [$$service_id],
+                        'language' => 'english',
+                        'timezone' => 'UTC',
+                        'settings' => [
+                            'username' => 'janedoe',
+                            'password' => random_string(),
+                            'working_plan' => setting('company_working_plan'),
+                            'notifications' => true,
+                            'google_sync' => false,
+                            'sync_past_days' => 30,
+                            'sync_future_days' => 90,
+                            'calendar_view' => CALENDAR_VIEW_DEFAULT,
+                        ],
+                    ]);
+                    $$this->customers_model->save([
+                        'first_name' => 'James',
+                        'last_name' => 'Doe',
+                        'email' => 'james@example.org',
+                        'phone_number' => '+1 (000) 000-0000',
+                    ]);
+                    echo "PlainKit: installed Easy!Appointments with the administrator $$username and the password from login/admin-password.txt\n";
+                } else {
+                    $$this->instance->migrate();
+                }
+                if (file_exists('/login/reset-admin-password')) {
+                    $$admins = function () {
+                        return $$this->db->select('users.id, user_settings.username')->from('users')
+                            ->join('roles', 'roles.id = users.id_roles', 'inner')
+                            ->join('user_settings', 'user_settings.id_users = users.id', 'inner')
+                            ->where('roles.slug', DB_SLUG_ADMIN);
+                    };
+                    $$user = $$admins()->where('user_settings.username', $$username)->get()->row_array()
+                        ?: $$admins()->order_by('users.id', 'ASC')->limit(1)->get()->row_array();
+                    if (!$$user) {
+                        echo "PlainKit: no administrator account found\n";
+                        exit(1);
+                    }
+                    $$salt = generate_salt();
+                    $$this->db->update('user_settings', ['salt' => $$salt, 'password' => hash_password($$salt, $$password)], ['id_users' => $$user['id']]);
+                    foreach (glob(APPPATH . '../storage/sessions/ea_session*') ?: [] as $$file) {
+                        unlink($$file);
+                    }
+                    unlink('/login/reset-admin-password');
+                    echo "PlainKit: the password of {$$user['username']} was reset to the one in login/admin-password.txt\n";
+                }
+            }
+        }
+        PHP
+        cd "$$R"
+        php index.php plainkit setup
+        rm -f "$$R/application/controllers/Plainkit.php"
+        rm -rf /tmp/apache2 && cp -r /etc/apache2 /tmp/apache2
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i -e 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' -e "s|DocumentRoot /var/www/html$$|DocumentRoot $$R|" /tmp/apache2/sites-available/000-default.conf
+        cat >> /tmp/apache2/apache2.conf <<'CONF'
+        ServerName localhost
+        <Directory /tmp/ea>
+          Options FollowSymLinks
+          AllowOverride All
+          Require all granted
+        </Directory>
+        <DirectoryMatch "^/tmp/ea/(application|system|vendor|storage)">
+          Require all denied
+        </DirectoryMatch>
+        <DirectoryMatch "^/var/www/html/(application|system|vendor|storage)">
+          Require all denied
+        </DirectoryMatch>
+        <FilesMatch "^(config\.php|composer\.(json|lock)|.*\.md)$$">
+          Require all denied
+        </FilesMatch>
+        CONF
+        exec apache2-foreground -d /tmp/apache2
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/index.php/login"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18139
+    protocol: http
