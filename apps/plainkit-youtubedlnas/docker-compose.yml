@@ -1,0 +1,77 @@
+version: "3.8"
+
+services:
+  plainkit-youtubedlnas:
+    image: modenaf360/youtube-dl-nas:26.1105
+    container_name: plainkit-youtubedlnas
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18134:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-youtubedlnas/downloads:/downfolder
+      - /Volume1/DockerAppData/plainkit-youtubedlnas/state:/usr/src/app/metadata
+      - /Volume1/DockerAppData/plainkit-youtubedlnas/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - TZ=UTC
+      - APP_DIR=/tmp/app
+      - APP_PORT=8080
+      - AUTH_FILE=/tmp/app/Auth.json
+      - DOWNLOAD_DIR=/downfolder
+      - STATE_DIR=/usr/src/app/metadata
+      - COOKIE_SECURE=false
+      - YDLNAS_ALLOW_PRIVATE_SOURCES=false
+    # The image runs as root and writes its rendered settings (Auth.json) and
+    # the nginx runtime folder into the program folder. Here it runs as
+    # 1000:1000 with a read-only root: the program folder is copied to /tmp/app
+    # (tmpfs) on every start and runs from there. The sign-in ID and password
+    # come from login/admin-password.txt, created with a random password on the
+    # first start; edit the Password line and restart to change it. yt-dlp
+    # updates (upstream default: at start and every hour) are installed with
+    # pip into the user folder under /tmp/app, which comes first in PATH; that
+    # folder is created before the start so every Python process loads from it
+    # (Subtitle QA imports nlptutti, which the image installs at start).
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          P=$$(python -c 'import secrets; print(secrets.token_hex(12))')
+          printf 'youtube-dl-nas (http://NAS-IP:18134)\nID: admin\nPassword: %s\n\nTo change the ID or password, edit the lines above (letters and digits, no spaces) and restart the app.\n' "$$P" > "$$F"
+          chmod 644 "$$F"
+          echo "PlainKit: created login/admin-password.txt"
+        fi
+        MY_ID=$$(sed -n 's/^ID: *//p' "$$F" | head -n 1 | tr -d '\r')
+        MY_PW=$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')
+        if [ -z "$$MY_ID" ] || [ -z "$$MY_PW" ]; then
+          echo "PlainKit: login/admin-password.txt needs an 'ID: ...' line and a 'Password: ...' line"
+          exit 1
+        fi
+        export MY_ID MY_PW
+        mkdir -p /tmp/app
+        tar -C /usr/src/app --exclude=./docs --exclude=./tests --exclude=./metadata -cf - . | tar -C /tmp/app -xf -
+        mkdir -p /tmp/app/metadata
+        cd /tmp/app
+        HOME=/tmp/app/.runtime/home python -c 'import os, site; os.makedirs(site.getusersitepackages(), exist_ok=True)'
+        export PATH=/tmp/app/.runtime/home/.local/bin:$$PATH
+        exec python -u /tmp/app/runtime.py
+    healthcheck:
+      test: ["CMD", "python", "/tmp/app/runtime.py", "--healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18134
+    protocol: http
