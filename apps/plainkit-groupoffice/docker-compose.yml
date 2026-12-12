@@ -1,0 +1,279 @@
+version: "3.8"
+
+services:
+  plainkit-groupoffice-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-groupoffice-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-groupoffice/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-groupoffice/login:/login
+    # Random secrets on the first start: the database passwords, and the
+    # password of the administrator, written to login/admin-password.txt for
+    # File Manager.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Group-Office (http://NAS-IP:18150)\nUser: admin\nEmail: admin@example.com\nPassword: %s\n' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-groupoffice-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-groupoffice-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-groupoffice-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-groupoffice/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-groupoffice/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=groupoffice
+      - MARIADB_USER=groupoffice
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Group-Office (PHP with Apache). The image's start script runs as root
+  # with Apache on ports 80 and 443, and the web installer is open for the
+  # first visitor. Here everything runs as uid 1000 with a read-only root
+  # filesystem. The configuration file config/config.php is written on the
+  # first start (database from the db service, password read from the
+  # secrets folder, files in the data folder). First start: the same steps
+  # as Group-Office's web installer (install/install.php) run from the
+  # command line, with the administrator's user name, e-mail and password
+  # from login/admin-password.txt (a random password on the first start).
+  # Later starts run Group-Office's upgrade command, which does nothing when
+  # the database is up to date. Apache runs from a copy of its
+  # configuration on port 8080 (published as 18150), HTTP only. Instead of
+  # cron, a loop in the container runs Group-Office's cron.php every minute
+  # (reminders, garbage collection and the other scheduled jobs). The
+  # question about demonstration data after the first login is turned off:
+  # the demo data adds users who sign in with the password demo. A file
+  # named reset-admin-password in the login folder makes the next start set
+  # the password of the user named in the file back to the one in the file,
+  # enable the account, remove its two-factor setting and sign out its
+  # sessions (a user that does not exist yet is created as administrator).
+  plainkit-groupoffice:
+    image: intermesh/groupoffice:26.0.67
+    container_name: plainkit-groupoffice
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-groupoffice-db:
+        condition: service_healthy
+    ports:
+      - "18150:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-groupoffice/config:/etc/groupoffice
+      - /Volume1/DockerAppData/plainkit-groupoffice/data:/var/lib/groupoffice
+      - /Volume1/DockerAppData/plainkit-groupoffice/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-groupoffice/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - PLAINKIT_DB_HOST=plainkit-groupoffice-db
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 027
+        GO=/usr/local/share/groupoffice
+        F=/login/admin-password.txt
+        U="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        E="$$(sed -n 's/^Email: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        P="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if [ -z "$$U" ] || [ -z "$$E" ] || [ $${#P} -lt 8 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line, an Email line and a Password line (at least 8 characters)"; exit 1
+        fi
+        mkdir -p /tmp/groupoffice /var/lib/groupoffice/multi_instance /etc/groupoffice/multi_instance
+        if [ ! -f /etc/groupoffice/config.php ]; then
+          cat > /etc/groupoffice/config.php <<'PHP'
+        <?php
+        // Written by PlainKit on the first start. The database password is read from the secrets folder.
+        $$config['db_host'] = 'plainkit-groupoffice-db';
+        $$config['db_port'] = 3306;
+        $$config['db_name'] = 'groupoffice';
+        $$config['db_user'] = 'groupoffice';
+        $$config['db_pass'] = trim(file_get_contents('/secrets/db_password'));
+        $$config['file_storage_path'] = '/var/lib/groupoffice';
+        $$config['tmpdir'] = '/tmp/groupoffice';
+        $$config['debug'] = false;
+        PHP
+          echo "PlainKit: wrote config/config.php"
+        fi
+        for i in $$(seq 1 30); do
+          if php -r 'try { new PDO("mysql:host=" . getenv("PLAINKIT_DB_HOST") . ";dbname=groupoffice", "groupoffice", trim(file_get_contents("/secrets/db_password"))); exit(0); } catch (Throwable $$e) { exit(1); }'; then break; fi
+          sleep 2
+        done
+        TABLES="$$(php -r '$$p = new PDO("mysql:host=" . getenv("PLAINKIT_DB_HOST") . ";dbname=groupoffice", "groupoffice", trim(file_get_contents("/secrets/db_password"))); echo $$p->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = \"groupoffice\"")->fetchColumn();')"
+        export PLAINKIT_USER="$$U" PLAINKIT_EMAIL="$$E" PLAINKIT_PW="$$P"
+        if [ "$$TABLES" = "0" ]; then
+          cat > /tmp/plainkit-install.php <<'PHP'
+        <?php
+        // The steps of Group-Office's install/install.php, from the command line.
+        use GO\Base\Cron\CronJob;
+        use GO\Base\Model\Module;
+        use GO\Base\Observable;
+        use go\core\App;
+        use go\core\ErrorHandler;
+        use go\core\auth\TemporaryState;
+        use go\core\model\User;
+        require '/usr/local/share/groupoffice/vendor/autoload.php';
+        App::get();
+        go()->disableEvents();
+        App::get()->setAuthState(new TemporaryState());
+        App::get()->getInstaller()->install([
+          'displayName' => 'System Administrator',
+          'username' => getenv('PLAINKIT_USER'),
+          'password' => getenv('PLAINKIT_PW'),
+          'email' => getenv('PLAINKIT_EMAIL'),
+          'language' => 'en',
+        ]);
+        GO::$$ignoreAclPermissions = true;
+        foreach (GO::modules()->getAvailableModules() as $$moduleClass) {
+          $$m = $$moduleClass::get();
+          if ($$m instanceof go\core\Module) { continue; }
+          if ($$m->autoInstall() && $$m->isInstallable()) {
+            try { Module::install($$m->name(), false, $$m::getDefaultSortOrder()); }
+            catch (Exception $$e) { ErrorHandler::logException($$e); }
+          }
+        }
+        foreach ([['Email Reminders', '*/5', '*', 'GO\Base\Cron\EmailReminders'], ['Calculate disk usage', '1', '1', 'GO\Base\Cron\CalculateDiskUsage']] as $$c) {
+          $$cron = new CronJob();
+          $$cron->name = $$c[0];
+          $$cron->active = true;
+          $$cron->runonce = false;
+          $$cron->minutes = $$c[1];
+          $$cron->hours = $$c[2];
+          $$cron->monthdays = '*';
+          $$cron->months = '*';
+          $$cron->weekdays = '*';
+          $$cron->job = $$c[3];
+          if (!$$cron->save()) { throw new Exception('Could not save the cron job ' . $$c[0]); }
+        }
+        Observable::cacheListeners();
+        User::findById(1)->legacyOnSave();
+        // The administrator is created before the calendar module is installed, so it has no calendar
+        // yet (users added later get one when they are created). Its personal calendar is made here.
+        try { go\modules\community\calendar\model\Calendar::fetchPersonal(1); }
+        catch (Throwable $$e) { ErrorHandler::logException($$e); }
+        // The web client offers demonstration data to the administrator after the first login. It adds
+        // users with the password demo, so the question is marked as answered.
+        go()->getSettings()->demoDataAsked = true;
+        go()->getSettings()->save();
+        PHP
+          php /tmp/plainkit-install.php > /tmp/install.log 2>&1 || { cat /tmp/install.log; rm -f /tmp/plainkit-install.php; exit 1; }
+          rm -f /tmp/plainkit-install.php /tmp/install.log
+          echo "PlainKit: installed Group-Office with the administrator $$U and the password from login/admin-password.txt"
+        else
+          php $$GO/cli.php core/System/upgrade > /tmp/upgrade.log 2>&1 || { cat /tmp/upgrade.log; exit 1; }
+          rm -f /tmp/upgrade.log
+        fi
+        if [ -e /login/reset-admin-password ]; then
+          cat > /tmp/plainkit-reset.php <<'PHP'
+        <?php
+        // Sets the password from the file for that user, enables the account, removes its two-factor
+        // setting and signs out its sessions. A user that does not exist is created as administrator.
+        use go\core\App;
+        use go\core\cli\State;
+        use go\core\model\Group;
+        use go\core\model\User;
+        require '/usr/local/share/groupoffice/vendor/autoload.php';
+        App::get()->setAuthState(new State(1));
+        $$u = User::find()->where('username', '=', getenv('PLAINKIT_USER'))->single();
+        $$new = !$$u;
+        if ($$new) {
+          $$u = new User();
+          $$u->username = getenv('PLAINKIT_USER');
+          $$u->displayName = getenv('PLAINKIT_USER');
+          $$u->email = getenv('PLAINKIT_EMAIL');
+          $$u->recoveryEmail = getenv('PLAINKIT_EMAIL');
+          $$u->groups[] = Group::ID_ADMINS;
+        }
+        $$u->setPassword(getenv('PLAINKIT_PW'));
+        $$u->enabled = true;
+        if (!$$u->save()) { echo var_export($$u->getValidationErrors(), true), "\n"; exit(1); }
+        $$db = go()->getDbConnection();
+        $$db->delete('core_auth_token', ['userId' => $$u->id])->execute();
+        foreach (['googleauth_secret', 'otp_secret'] as $$t) {
+          if ($$db->query("SHOW TABLES LIKE '" . $$t . "'")->fetch()) { $$db->delete($$t, ['userId' => $$u->id])->execute(); }
+        }
+        echo $$new ? "created\n" : "reset\n";
+        PHP
+          R="$$(php /tmp/plainkit-reset.php 2>&1)" || { echo "$$R"; echo "PlainKit: the password reset failed"; rm -f /tmp/plainkit-reset.php; exit 1; }
+          rm -f /tmp/plainkit-reset.php /login/reset-admin-password
+          if [ "$$R" = "created" ]; then
+            echo "PlainKit: created the administrator $$U with the password from login/admin-password.txt"
+          else
+            echo "PlainKit: the password of $$U was reset to the one in login/admin-password.txt, its sessions were signed out"
+          fi
+        fi
+        unset PLAINKIT_USER PLAINKIT_EMAIL PLAINKIT_PW
+        rm -rf /tmp/apache2 && cp -rL /etc/apache2 /tmp/apache2
+        mkdir -p /tmp/apache2-run /tmp/apache2-lock /tmp/sessions
+        sed -i 's/^Listen 80$$/Listen 8080/; /Listen 443/d; /<IfModule ssl_module>/,/<\/IfModule>/d; /<IfModule mod_gnutls.c>/,/<\/IfModule>/d' /tmp/apache2/ports.conf
+        rm -f /tmp/apache2/mods-enabled/ssl.load /tmp/apache2/mods-enabled/ssl.conf
+        # The site without its HTTPS part.
+        sed -i '/<VirtualHost \*:443>/,$$d; s/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-enabled/000-default.conf
+        printf '%s\n' '<IfModule mpm_prefork_module>' '  ServerLimit 20' '  MaxRequestWorkers 20' '</IfModule>' \
+          '<IfModule php_module>' '  php_admin_value session.save_path /tmp/sessions' '</IfModule>' > /tmp/apache2/conf-enabled/plainkit.conf
+        (
+          while :; do
+            sleep 60
+            php $$GO/cron.php > /dev/null 2>&1 || true
+          done
+        ) &
+        export APACHE_RUN_USER=www-data APACHE_RUN_GROUP=www-data APACHE_RUN_DIR=/tmp/apache2-run \
+          APACHE_PID_FILE=/tmp/apache2-run/apache2.pid APACHE_LOCK_DIR=/tmp/apache2-lock APACHE_LOG_DIR=/tmp \
+          LANG=C
+        exec apache2 -d /tmp/apache2 -DFOREGROUND
+    healthcheck:
+      # A static file: a request to a PHP page would make Group-Office store
+      # http://127.0.0.1:8080/ as its address (it takes the address of the
+      # first web request, used in links in e-mails and for CalDAV/CardDAV).
+      test: ["CMD-SHELL", "php -r 'exit(@file_get_contents(\"http://127.0.0.1:8080/robots.txt\") === false ? 1 : 0);'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18150
+    protocol: http
