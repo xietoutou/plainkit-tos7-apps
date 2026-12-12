@@ -1,0 +1,238 @@
+version: "3.8"
+
+services:
+  plainkit-solidtime-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-solidtime-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-solidtime/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-solidtime/login:/login
+    # Random secrets on the first start: the database password, the Laravel
+    # application key and the password of the first account, which is also
+    # written to login/admin-password.txt for File Manager.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        [ -s /secrets/app_key ] || printf 'base64:%s' "$$(head -c 32 /dev/urandom | base64)" > /secrets/app_key
+        [ -s /secrets/admin_password ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/admin_password
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'solidtime (http://NAS-IP:18129)\nE-mail: admin@solidtime.local\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/app_key && test -s /secrets/admin_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-solidtime-db:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-solidtime-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-solidtime-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-solidtime/db:/var/lib/postgresql
+      - /Volume1/DockerAppData/plainkit-solidtime/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=solidtime
+      - POSTGRES_USER=solidtime
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U solidtime -d solidtime"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # One container runs the web server (Laravel Octane on FrankenPHP), the
+  # queue worker (exports, imports, mails) and the scheduler. On every start
+  # it applies database migrations. On the first start it creates the
+  # account admin@solidtime.local with the password from the secrets folder.
+  # Password reset without e-mail: a file named reset-admin-password in the
+  # login folder makes the next start set the password of that account back
+  # to the one in login/admin-password.txt and turn off its two-factor login.
+  # Not read-only: Laravel Octane writes its FrankenPHP worker script into
+  # the public folder of the app when it starts. The capabilities are left at
+  # Docker's default set: the FrankenPHP program file carries the capability
+  # to bind low ports, and the kernel refuses to start it when that capability
+  # is dropped. The app runs as user 1000 and only listens on 8000.
+  plainkit-solidtime:
+    image: solidtime/solidtime:0.24.0
+    container_name: plainkit-solidtime
+    restart: unless-stopped
+    user: "1000:1000"
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-solidtime-db:
+        condition: service_healthy
+    ports:
+      - "18129:8000"
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+      - /var/www/html/bootstrap/cache:uid=1000,gid=1000,mode=0755
+    volumes:
+      - /Volume1/DockerAppData/plainkit-solidtime/storage:/var/www/html/storage
+      - /Volume1/DockerAppData/plainkit-solidtime/storage/app/public:/var/www/html/public/storage:ro
+      - /Volume1/DockerAppData/plainkit-solidtime/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-solidtime/login:/login
+    environment:
+      - APP_ENV=production
+      - APP_DEBUG=false
+      # Empty on purpose: links are built from the address in the browser, so
+      # the app works on any NAS address or host name.
+      - APP_URL=
+      - APP_FORCE_HTTPS=false
+      - SESSION_SECURE_COOKIE=false
+      - APP_ENABLE_REGISTRATION=false
+      - SUPER_ADMINS=admin@solidtime.local
+      - LOG_CHANNEL=stderr
+      - LOG_LEVEL=warning
+      - DB_CONNECTION=pgsql
+      - DB_HOST=plainkit-solidtime-db
+      - DB_PORT=5432
+      - DB_DATABASE=solidtime
+      - DB_USERNAME=solidtime
+      - QUEUE_CONNECTION=database
+      - FILESYSTEM_DISK=local
+      - PUBLIC_FILESYSTEM_DISK=public
+      - MAIL_MAILER=log
+      - MAIL_FROM_ADDRESS=no-reply@solidtime.local
+      - MAIL_FROM_NAME=solidtime
+      - OCTANE_SERVER=frankenphp
+      - XDG_CONFIG_HOME=/tmp/xdg-config
+      - XDG_DATA_HOME=/tmp/xdg-data
+      - SCHEDULING_TASK_SELF_HOSTING_TELEMETRY=false
+      - SCHEDULING_TASK_SELF_HOSTING_CHECK_FOR_UPDATE=false
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        cd /var/www/html
+        APP_KEY="$$(cat /secrets/app_key)"
+        DB_PASSWORD="$$(cat /secrets/db_password)"
+        export APP_KEY DB_PASSWORD
+        mkdir -p /tmp/xdg-config /tmp/xdg-data storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/framework/testing storage/logs
+        if [ ! -s storage/oauth-private.key ] || [ ! -s storage/oauth-public.key ]; then
+          php artisan passport:keys --force --no-interaction
+        fi
+        php artisan migrate --isolated --force --no-interaction
+        php artisan optimize:clear --no-interaction > /dev/null
+        php artisan optimize --no-interaction > /dev/null
+        cat > /tmp/pk-admin.php <<'PHPEOF'
+        <?php
+        chdir('/var/www/html');
+        require 'vendor/autoload.php';
+        $$app = require 'bootstrap/app.php';
+        $$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        $$email = 'admin@solidtime.local';
+        $$pw = trim((string) file_get_contents('/secrets/admin_password'));
+        $$user = App\Models\User::query()->where('email', $$email)->where('is_placeholder', false)->first();
+        if ($$user === null) {
+            if (($$argv[1] ?? '') !== 'create') { fwrite(STDERR, "no account $$email\n"); exit(2); }
+            $$rc = Illuminate\Support\Facades\Artisan::call('admin:user:create', ['name' => 'Admin', 'email' => $$email, '--verify-email' => true]);
+            if ($$rc !== 0) { fwrite(STDERR, Illuminate\Support\Facades\Artisan::output()); exit(1); }
+            $$user = App\Models\User::query()->where('email', $$email)->where('is_placeholder', false)->firstOrFail();
+        }
+        $$user->forceFill([
+            'password' => Illuminate\Support\Facades\Hash::make($$pw),
+            'two_factor_secret' => null,
+            'two_factor_recovery_codes' => null,
+            'two_factor_confirmed_at' => null,
+        ])->save();
+        Illuminate\Support\Facades\DB::table('sessions')->where('user_id', $$user->getKey())->delete();
+        echo "password set for $$email\n";
+        exit(0);
+        PHPEOF
+        if [ ! -f storage/.plainkit-admin-created ]; then
+          php -d display_errors=stderr /tmp/pk-admin.php create
+          touch storage/.plainkit-admin-created
+          rm -f /login/reset-admin-password
+        fi
+        if [ -f /login/reset-admin-password ]; then
+          if php -d display_errors=stderr /tmp/pk-admin.php reset; then
+            rm -f /login/reset-admin-password
+          else
+            echo "Password reset failed, the file reset-admin-password is kept." >&2
+          fi
+        fi
+        cat > /tmp/supervisord.conf <<'SVEOF'
+        [supervisord]
+        nodaemon = true
+        pidfile = /tmp/supervisord.pid
+        logfile = /dev/null
+        logfile_maxbytes = 0
+
+        [unix_http_server]
+        file = /tmp/supervisor.sock
+        chmod = 0700
+
+        [supervisorctl]
+        serverurl = unix:///tmp/supervisor.sock
+
+        [rpcinterface:supervisor]
+        supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+        [program:octane]
+        command = php /var/www/html/artisan octane:frankenphp --host=0.0.0.0 --port=8000 --admin-host=127.0.0.1 --admin-port=2019 --workers=4 --max-requests=500 --log-level=WARN --caddyfile=/var/www/html/docker/prod/deployment/octane/FrankenPHP/Caddyfile
+        environment = LARAVEL_OCTANE="1"
+        priority = 1
+        autorestart = true
+        stopwaitsecs = 30
+        stopasgroup = true
+        killasgroup = true
+        stdout_logfile = /dev/stdout
+        stdout_logfile_maxbytes = 0
+        stderr_logfile = /dev/stderr
+        stderr_logfile_maxbytes = 0
+
+        [program:worker]
+        command = php /var/www/html/artisan queue:work --sleep=3 --tries=3 --max-time=3600
+        autorestart = true
+        stopwaitsecs = 60
+        stopasgroup = true
+        killasgroup = true
+        stdout_logfile = /dev/stdout
+        stdout_logfile_maxbytes = 0
+        stderr_logfile = /dev/stderr
+        stderr_logfile_maxbytes = 0
+
+        [program:scheduler]
+        command = supercronic -quiet -overlapping /etc/supercronic/laravel
+        autorestart = true
+        stopasgroup = true
+        killasgroup = true
+        stdout_logfile = /dev/stdout
+        stdout_logfile_maxbytes = 0
+        stderr_logfile = /dev/stderr
+        stderr_logfile_maxbytes = 0
+        SVEOF
+        exec /usr/bin/supervisord -c /tmp/supervisord.conf
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health-check/up > /dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18129
+    protocol: http
