@@ -1,0 +1,185 @@
+version: "3.8"
+
+services:
+  plainkit-seatsurfing-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-seatsurfing-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-seatsurfing/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-seatsurfing/login:/login
+      - /Volume1/DockerAppData/plainkit-seatsurfing/launcher:/launcher
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        [ -s /secrets/crypt_key ] || head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/crypt_key
+        if [ ! -s /secrets/admin_password ]; then
+          printf 'Ss9-%s' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /secrets/admin_password
+        fi
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Seatsurfing (http://NAS-IP:18125/ui/admin/)\nE-mail: admin@seatsurfing.local\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        umask 022
+        cp /bin/busybox /launcher/busybox.new && mv -f /launcher/busybox.new /launcher/busybox
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/crypt_key && test -s /secrets/admin_password && test -s /login/admin-password.txt && test -x /launcher/busybox"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-seatsurfing-db:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-seatsurfing-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-seatsurfing-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-seatsurfing/db:/var/lib/postgresql
+      - /Volume1/DockerAppData/plainkit-seatsurfing/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=seatsurfing
+      - POSTGRES_USER=seatsurfing
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U seatsurfing -d seatsurfing"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-seatsurfing:
+    image: seatsurfing/backend:1.147.2
+    container_name: plainkit-seatsurfing
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-seatsurfing-db:
+        condition: service_healthy
+    ports:
+      - "18125:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-seatsurfing/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-seatsurfing/launcher:/launcher:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - PUBLIC_SCHEME=http
+      - PUBLIC_PORT=18125
+      - DISABLE_VERSION_CHECK=1
+      - DISABLE_ANONYMOUS_USAGE_STATS=1
+    # The Seatsurfing image has no shell and reads its secrets only from
+    # environment variables. A static busybox copied by the secrets service
+    # reads the database password, the encryption key and the first
+    # administrator password from the secrets folder, then the image's own
+    # server is executed unchanged. On the first start the server creates the
+    # organization with the account admin@seatsurfing.local and that password.
+    # The server stops if the database cannot be reached, so it waits (up to
+    # 2 minutes) until the database port answers.
+    entrypoint:
+      - /launcher/busybox
+      - sh
+      - -c
+      - |
+        i=0
+        until /launcher/busybox nc -z -w 2 plainkit-seatsurfing-db 5432 || [ $$i -ge 60 ]; do
+          i=$$((i + 1))
+          /launcher/busybox sleep 2
+        done
+        POSTGRES_URL="postgres://seatsurfing:$$(/launcher/busybox cat /secrets/db_password)@plainkit-seatsurfing-db/seatsurfing?sslmode=disable"
+        CRYPT_KEY="$$(/launcher/busybox cat /secrets/crypt_key)"
+        INIT_ORG_PASS="$$(/launcher/busybox cat /secrets/admin_password)"
+        export POSTGRES_URL CRYPT_KEY INIT_ORG_PASS
+        cd /app
+        exec ./main
+    command: []
+    healthcheck:
+      test: ["CMD", "/app/healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  plainkit-seatsurfing-reset:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-seatsurfing-reset
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-seatsurfing:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-seatsurfing/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-seatsurfing/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    # Password reset without e-mail: a file named reset-admin-password in the
+    # login folder makes the next start set the password of
+    # admin@seatsurfing.local back to the one in login/admin-password.txt
+    # (bcrypt, as Seatsurfing stores it, with PostgreSQL's pgcrypto), turn
+    # off its two-factor code and lift a login ban, then the file is removed.
+    # The database may still be starting, so it is tried for up to 5 minutes.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        if [ -e /login/reset-admin-password ]; then
+          export PGPASSWORD="$$(cat /secrets/db_password)"
+          i=0
+          while :; do
+            out="$$(psql -h plainkit-seatsurfing-db -U seatsurfing -d seatsurfing -X -v ON_ERROR_STOP=1 -v pw="$$(cat /secrets/admin_password)" 2>&1 <<'SQL'
+        CREATE EXTENSION IF NOT EXISTS pgcrypto;
+        UPDATE users SET password = crypt(:'pw', gen_salt('bf', 10)), totp_secret = NULL, disabled = FALSE, ban_expiry = NULL, password_update_required = FALSE WHERE email = 'admin@seatsurfing.local';
+        SQL
+            )"
+            if echo "$$out" | grep -q '^UPDATE 1$$'; then
+              rm -f /login/reset-admin-password
+              echo "PlainKit: the password of admin@seatsurfing.local was reset to the one in login/admin-password.txt"
+              break
+            fi
+            i=$$((i + 1))
+            if echo "$$out" | grep -q '^UPDATE 0$$' || [ $$i -ge 60 ]; then
+              echo "PlainKit: password reset failed (is there still a user admin@seatsurfing.local?)"
+              echo "$$out"
+              break
+            fi
+            sleep 5
+          done
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test ! -e /login/reset-admin-password"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18125
+    protocol: http
