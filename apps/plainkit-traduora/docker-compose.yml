@@ -1,0 +1,59 @@
+version: "3.8"
+
+services:
+  plainkit-traduora:
+    image: traduora/traduora:v0.23.0
+    container_name: plainkit-traduora
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18118:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-traduora/data:/data
+      - /Volume1/DockerAppData/plainkit-traduora/login:/login
+    environment:
+      - NODE_ENV=production
+      - NODE_OPTIONS=--max-old-space-size=1024
+      - HOME=/tmp
+      - TR_DB_TYPE=better-sqlite3
+      - TR_DB_DATABASE=/data/traduora.sqlite3
+      - TR_SIGNUPS_ENABLED=false
+      - TR_ADMIN_EMAIL=admin@example.com
+      - TR_ADMIN_NAME=Admin
+      - TR_VIRTUAL_HOST=http://localhost:18118
+      # v0.23.0 defaults the global rate limit to ttl 0 / limit 0, which answers
+      # every request with 429. Allow 1200 requests per minute per address.
+      - TR_THROTTLE_TTL=60000
+      - TR_THROTTLE_LIMIT=1200
+    # On the first start the wrapper writes a random token-signing secret to
+    # data/.tr_secret (mode 600) and the first admin password to
+    # login/admin-password.txt. Upstream creates the admin account from
+    # TR_ADMIN_EMAIL and TR_ADMIN_PASSWORD when it does not exist yet.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        [ -s /data/.tr_secret ] || (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /data/.tr_secret)
+        [ -s /login/admin-password.txt ] || { printf 'Tr-'; head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n'; echo; } > /login/admin-password.txt
+        export TR_SECRET="$$(cat /data/.tr_secret)"
+        export TR_ADMIN_PASSWORD="$$(cat /login/admin-password.txt)"
+        exec node src/main.js
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18118
+    protocol: http
