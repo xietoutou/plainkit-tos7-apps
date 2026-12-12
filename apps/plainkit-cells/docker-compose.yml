@@ -1,0 +1,161 @@
+version: "3.8"
+
+services:
+  plainkit-cells-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-cells-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-cells/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-cells/login:/login
+    # Random secrets on the first start: the database passwords and the
+    # password of the administrator, written to login/admin-password.txt for
+    # File Manager.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Pydio Cells (http://NAS-IP:18145)\nUser: admin\nPassword: %s\n' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-cells-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-cells-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-cells-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-cells/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-cells/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=cells
+      - MARIADB_USER=pydio
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--max-connections=300"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Pydio Cells. The image's entrypoint starts the interactive installer when
+  # Cells is not configured yet: a web wizard on port 8080 that any first
+  # visitor could complete, or a terminal prompt. Here the first start runs
+  # the documented unattended install instead (cells configure with a YAML
+  # file): the MariaDB database from the db service, the administrator with
+  # the user name and password from login/admin-password.txt, and the site on
+  # port 8080 over plain HTTP (CELLS_SITE_NO_TLS, published as 18145). The
+  # YAML file is written to /tmp and removed afterwards. Files, the search
+  # index, keys and logs are kept in the data volume. A file named
+  # reset-admin-password in the login folder makes the next start set the
+  # password of the user named in the file back to the one in the file, with
+  # cells admin user set-pwd once Cells is running, then the marker is
+  # removed.
+  plainkit-cells:
+    image: pydio/cells:4.4.19
+    container_name: plainkit-cells
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-cells-db:
+        condition: service_healthy
+    ports:
+      - "18145:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-cells/data:/var/cells
+      - /Volume1/DockerAppData/plainkit-cells/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-cells/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - CELLS_WORKING_DIR=/var/cells
+      - CADDYPATH=/var/cells/certs
+      - CELLS_SITE_BIND=0.0.0.0:8080
+      - CELLS_SITE_NO_TLS=true
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        umask 077
+        F=/login/admin-password.txt
+        U=$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')
+        P=$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')
+        if [ -z "$$U" ] || [ $${#P} -lt 8 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line and a Password line with at least 8 characters" >&2
+          exit 1
+        fi
+        if ! cells admin config check > /dev/null 2>&1; then
+          Y=/tmp/plainkit-install.yml
+          {
+            printf '%s\n' 'dbconnectiontype: tcp' 'dbtcphostname: plainkit-cells-db' 'dbtcpport: 3306' 'dbtcpname: cells' 'dbtcpuser: pydio'
+            printf 'dbtcppassword: "%s"\n' "$$(cat /secrets/db_password)"
+            printf 'frontendlogin: "%s"\n' "$$U"
+            printf 'frontendpassword: "%s"\n' "$$P"
+            printf 'frontendrepeatpassword: "%s"\n' "$$P"
+            printf '%s\n' 'customconfigs:' '  frontend/plugin/core.pydio/APPLICATION_TITLE: Pydio Cells'
+          } > "$$Y"
+          echo "PlainKit: installing Pydio Cells with the administrator $$U"
+          CELLS_INSTALL_YAML="$$Y" cells configure --exit_after_install
+          rm -f "$$Y"
+          echo "PlainKit: installed Pydio Cells with the administrator $$U and the password from login/admin-password.txt"
+        fi
+        if [ -e /login/reset-admin-password ]; then
+          (
+            i=0
+            while [ $$i -lt 60 ]; do
+              i=$$((i + 1))
+              sleep 10
+              if cells admin user set-pwd -u "$$U" -p "$$P" > /tmp/plainkit-reset.log 2>&1; then
+                rm -f /login/reset-admin-password
+                echo "PlainKit: the password of $$U was reset to the one in login/admin-password.txt"
+                exit 0
+              fi
+            done
+            echo "PlainKit: the password reset failed, see the output below" >&2
+            cat /tmp/plainkit-reset.log >&2
+          ) &
+        fi
+        exec cells start
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18145
+    protocol: http
