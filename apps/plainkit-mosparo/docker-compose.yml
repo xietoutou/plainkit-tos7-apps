@@ -1,0 +1,161 @@
+version: "3.8"
+
+services:
+  plainkit-mosparo:
+    image: mosparo/mosparo:v1.5.16-alpine
+    container_name: plainkit-mosparo
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18141:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mosparo/config:/config
+      - /Volume1/DockerAppData/plainkit-mosparo/var:/mosparo/var
+      - /Volume1/DockerAppData/plainkit-mosparo/resources:/mosparo/public/resources
+      - /Volume1/DockerAppData/plainkit-mosparo/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /run:mode=1777
+    environment:
+      - MOSPARO_CONFIG_FILE_PATH=/config/env.mosparo.php
+      - MOSPARO_HEALTH_ALLOW_LIST=127.0.0.1
+      - MOSPARO_UPDATES_ENABLED=0
+      - TRUSTED_PROXIES=127.0.0.1
+    # The image's start script runs as root: it changes owners in the data
+    # folder, makes symlinks in the program folder, starts cron as a system
+    # service and nginx on port 80. Here all of it runs as uid 1000 with a
+    # read-only root filesystem: the settings file (env.mosparo.php, with the
+    # encryption key) is kept in the config folder, the SQLite database, rule
+    # packages, cache and logs in the var folder, the generated form styles
+    # in the resources folder, nginx runs from a copy of its configuration
+    # with port 8080 and its temp paths on tmpfs, and a loop in the container
+    # does the daily jobs of the image's cron (database cleanup and rule
+    # package refresh). Proxy headers are only trusted from the container
+    # itself, so a client cannot fake its IP address for the login limits.
+    # The first start does what the web setup wizard does (database, name,
+    # encryption key, secret, migrations, administrator) with the
+    # administrator admin@example.com and a random password, written to
+    # login/admin-password.txt, so the setup wizard is never shown. Password
+    # reset: a file named reset-admin-password in the login folder makes the
+    # next start set the password of that administrator (or, if that email is
+    # gone, of the oldest administrator) back to the one in the file, turn off
+    # its two-factor login and sign out all sessions.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        umask 077
+        cd /mosparo
+        CFG=/config/env.mosparo.php
+        mkdir -p var/data/geoip2 var/data/import var/data/rule-packages var/log
+        rm -rf var/cache/prod
+        [ ! -e var/data/data.sqlite ] || chmod 600 var/data/data.sqlite
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          printf 'mosparo (http://NAS-IP:18141)\nEmail: admin@example.com\nPassword: %s\n' "$$(php -r 'echo bin2hex(random_bytes(10));')" > "$$F"
+          chmod 644 "$$F"
+        fi
+        export PLAINKIT_EMAIL="$$(sed -n 's/^Email: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        export PLAINKIT_PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if [ -z "$$PLAINKIT_EMAIL" ] || [ $${#PLAINKIT_PW} -lt 10 ]; then
+          echo "PlainKit: login/admin-password.txt needs an Email line and a Password line (at least 10 characters)"; exit 1
+        fi
+        cat > /tmp/plainkit-config.php <<'PHP'
+        <?php
+        // Usage: php plainkit-config.php base|installed|check
+        $$file = getenv('MOSPARO_CONFIG_FILE_PATH');
+        $$config = is_file($$file) ? (include $$file) : [];
+        if (!is_array($$config)) { $$config = []; }
+        $$mode = $$argv[1] ?? 'check';
+        if ($$mode === 'check') { exit(!empty($$config['mosparo_installed']) ? 0 : 1); }
+        if ($$mode === 'base') {
+            $$config += [
+                'database_system' => 'sqlite',
+                'database_driver' => 'pdo_sqlite',
+                'database_host' => null,
+                'database_port' => null,
+                'database_name' => null,
+                'database_user' => null,
+                'database_password' => null,
+                'database_version' => \SQLite3::version()['versionString'],
+                'mosparo_name' => 'mosparo',
+                'encryption_key' => sodium_bin2hex(random_bytes(SODIUM_CRYPTO_SECRETBOX_KEYBYTES)),
+                'secret' => sodium_bin2hex(random_bytes(SODIUM_CRYPTO_SECRETBOX_KEYBYTES)),
+            ];
+        } else {
+            $$config['mosparo_installed'] = true;
+            preg_match("/const VERSION = '([^']+)'/", file_get_contents('/mosparo/src/Kernel.php'), $$m);
+            $$config['mosparo_installed_version'] = $$m[1];
+            $$config['mosparo_initial_version'] = $$m[1];
+            $$config['mosparo_assets_version'] = bin2hex(random_bytes(6));
+        }
+        file_put_contents($$file . '.new', '<?php' . PHP_EOL . PHP_EOL . 'return ' . var_export($$config, true) . ';' . PHP_EOL);
+        chmod($$file . '.new', 0600);
+        rename($$file . '.new', $$file);
+        PHP
+        if php /tmp/plainkit-config.php check; then
+          php bin/console doctrine:migrations:migrate -n --allow-no-migration > /dev/null
+        else
+          php /tmp/plainkit-config.php base
+          php bin/console doctrine:migrations:migrate -n --allow-no-migration > /dev/null
+          printf '%s' "$$PLAINKIT_PW" | php bin/console mosparo:user:create "$$PLAINKIT_EMAIL" --password-from-stdin --role ROLE_ADMIN > /dev/null \
+            || printf '%s' "$$PLAINKIT_PW" | php bin/console mosparo:user:create "$$PLAINKIT_EMAIL" --update --password-from-stdin --role ROLE_ADMIN > /dev/null
+          php /tmp/plainkit-config.php installed
+          rm -rf var/cache/prod
+          echo "PlainKit: installed mosparo with the administrator $$PLAINKIT_EMAIL and the password from login/admin-password.txt"
+        fi
+        if [ -e /login/reset-admin-password ]; then
+          cat > /tmp/plainkit-reset.php <<'PHP'
+        <?php
+        // Finds the administrator from the file, or the oldest administrator if that email is gone.
+        $$db = new PDO('sqlite:/mosparo/var/data/data.sqlite');
+        $$db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $$q = $$db->prepare('SELECT email FROM "user" WHERE email = ?');
+        $$q->execute([getenv('PLAINKIT_EMAIL')]);
+        $$email = $$q->fetchColumn();
+        if ($$email === false) {
+            $$email = $$db->query('SELECT email FROM "user" WHERE roles LIKE \'%ROLE_ADMIN%\' ORDER BY id LIMIT 1')->fetchColumn();
+        }
+        if ($$email === false) { fwrite(STDERR, "PlainKit: no administrator account found\n"); exit(1); }
+        $$db->prepare('UPDATE "user" SET googleAuthenticatorSecret = NULL WHERE email = ?')->execute([$$email]);
+        $$db->exec('DELETE FROM sessions');
+        echo $$email;
+        PHP
+          RESET_EMAIL="$$(php /tmp/plainkit-reset.php)"
+          printf '%s' "$$PLAINKIT_PW" | php bin/console mosparo:user:create "$$RESET_EMAIL" --update --password-from-stdin > /dev/null
+          rm -f /tmp/plainkit-reset.php /login/reset-admin-password
+          echo "PlainKit: the password of $$RESET_EMAIL was reset to the one in login/admin-password.txt"
+        fi
+        rm -f /tmp/plainkit-config.php
+        (
+          while sleep 3600; do
+            if [ "$$(date +%H)" = "03" ]; then
+              php bin/console mosparo:cleanup-database > /dev/null 2>&1 || true
+              php bin/console mosparo:rule-package:refresh > /dev/null 2>&1 || true
+            fi
+          done
+        ) &
+        rm -rf /tmp/nginx && cp -r /etc/nginx /tmp/nginx
+        sed -i -e 's#/etc/nginx/#/tmp/nginx/#g' -e '/^user /d' -e 's#^error_log .*#error_log stderr warn;#' -e 's#access_log /var/log/nginx/access.log main;#access_log off;#' -e 's#^http {#http {\n client_body_temp_path /tmp/nginx-tmp/body;\n proxy_temp_path /tmp/nginx-tmp/proxy;\n fastcgi_temp_path /tmp/nginx-tmp/fastcgi;\n uwsgi_temp_path /tmp/nginx-tmp/uwsgi;\n scgi_temp_path /tmp/nginx-tmp/scgi;#' /tmp/nginx/nginx.conf
+        mkdir -p /tmp/nginx-tmp
+        echo 'pid /run/nginx.pid;' > /tmp/nginx/conf.d/pid.conf
+        sed -i -e 's/listen 80 default_server;/listen 8080 default_server;/' -e 's/listen \[::\]:80 default_server;/listen [::]:8080 default_server;/' -e 's#^\(\s*\)error_log .*#\1error_log stderr warn;#' -e 's#^\(\s*\)access_log .*#\1access_log off;#' /tmp/nginx/http.d/default.conf
+        php-fpm -D
+        exec nginx -e stderr -c /tmp/nginx/nginx.conf -g "daemon off;"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/v1/health/check || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+x-app-meta:
+  web:
+    port: 18141
+    protocol: http
