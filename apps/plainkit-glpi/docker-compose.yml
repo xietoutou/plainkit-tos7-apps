@@ -1,0 +1,229 @@
+version: "3.8"
+
+services:
+  # Runs first, with the GLPI image: random secrets on the first start (the
+  # database passwords and the password of GLPI's super-administrator glpi,
+  # written to login/admin-password.txt for File Manager).
+  plainkit-glpi-secrets:
+    image: glpi/glpi:12.0.3
+    container_name: plainkit-glpi-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-glpi/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-glpi/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      # The image declares /var/glpi as a volume: without this every new
+      # container of this service would leave an empty anonymous volume.
+      - /var/glpi
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'GLPI (http://NAS-IP:18152)\nUser: glpi\nPassword: Gl-%s\n' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        touch /tmp/ready
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready && test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-glpi-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-glpi-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-glpi-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-glpi/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-glpi/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=glpi
+      - MARIADB_USER=glpi
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # GLPI (PHP with Apache), the official image of the GLPI project. The
+  # program stays in the image, everything GLPI writes is in the glpi folder
+  # on the NAS (config: database settings and the encryption key, files:
+  # documents, pictures, sessions, cache, marketplace: plugins, logs). It
+  # runs as uid 1000 with a read-only root filesystem and no capabilities.
+  # Instead of the image's start script (supervisord, Apache on port 80 with
+  # a file capability to bind it, the four accounts of a new install keep
+  # their default passwords), this one:
+  # - on the first start runs GLPI's command line installer (telemetry off),
+  #   sets the password of the super-administrator glpi to the one in
+  #   login/admin-password.txt and disables the other default accounts tech,
+  #   normal and post-only (they can be enabled again under Administration,
+  #   Users, after setting a password),
+  # - on later starts runs GLPI's database update command, as the image does,
+  # - runs GLPI's scheduled tasks (front/cron.php) every minute,
+  # - with a file named reset-admin-password in the login folder, sets the
+  #   password of the user named in the file back to the one in the file,
+  #   enables the user, turns off its two-factor authentication and ends its
+  #   sessions. A user that does not exist yet is created with the profile
+  #   Super-Admin.
+  # Apache runs from a copy of its configuration and of its program in
+  # /tmp (the copy has no file capability, port 8080 needs none), published
+  # as 18152.
+  plainkit-glpi:
+    image: glpi/glpi:12.0.3
+    container_name: plainkit-glpi
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-glpi-db:
+        condition: service_healthy
+    ports:
+      - "18152:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-glpi/glpi:/var/glpi
+      - /Volume1/DockerAppData/plainkit-glpi/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-glpi/login:/login
+    tmpfs:
+      - /tmp:mode=1777,exec
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 027
+        cd /var/www/glpi
+        F=/login/admin-password.txt
+        U="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        P="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if [ -z "$$U" ] || [ $${#P} -lt 8 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line and a Password line (at least 8 characters)"; exit 1
+        fi
+        /opt/glpi/entrypoint/init-volumes-directories.sh
+        DBPW="$$(tr -d '\r\n' < /secrets/db_password)"
+        for i in $$(seq 1 60); do
+          if php -r 'exit(@(new mysqli())->real_connect("plainkit-glpi-db", "glpi", $$argv[1], "glpi", 3306) ? 0 : 1);' "$$DBPW"; then break; fi
+          sleep 2
+        done
+        c() { php bin/console --no-interaction "$$@"; }
+        # Sets the password of a local GLPI account to the one in the login
+        # file (bcrypt, as GLPI stores it), directly in the database: GLPI's
+        # own command refuses a password that was used before or that does
+        # not match a password policy set later, which would make a reset
+        # impossible. Also removes the account's "remember me" tokens.
+        setpw() {
+          PLAINKIT_USER="$$1" PLAINKIT_PW="$$P" PLAINKIT_DBPW="$$DBPW" php -r '
+            $$m = new mysqli("plainkit-glpi-db", "glpi", getenv("PLAINKIT_DBPW"), "glpi", 3306);
+            $$u = getenv("PLAINKIT_USER");
+            $$h = password_hash(getenv("PLAINKIT_PW"), PASSWORD_DEFAULT);
+            $$s = $$m->prepare("UPDATE glpi_users SET password = ?, password_last_update = NOW(), password_forget_token = NULL, password_forget_token_date = NULL, is_deleted = 0 WHERE name = ? AND authtype = 1");
+            $$s->bind_param("ss", $$h, $$u);
+            $$s->execute();
+            if ($$s->affected_rows < 1) { echo "$$u is not a local GLPI account\n"; exit(1); }
+            $$t = "rememberme";
+            $$s = $$m->prepare("DELETE t FROM glpi_usertokens t JOIN glpi_users u ON u.id = t.users_id WHERE t.type = ? AND u.name = ?");
+            $$s->bind_param("ss", $$t, $$u);
+            $$s->execute();
+          '
+        }
+        if [ ! -f "$$GLPI_CONFIG_DIR/config_db.php" ]; then
+          c database:install --db-host=plainkit-glpi-db --db-port=3306 --db-name=glpi --db-user=glpi --db-password="$$DBPW" \
+            --default-language=en_GB --no-telemetry > /tmp/install.log 2>&1 || { cat /tmp/install.log; rm -f /tmp/install.log; exit 1; }
+          rm -f /tmp/install.log
+          setpw glpi
+          for d in tech normal post-only; do c user:disable "$$d" > /dev/null; done
+          # The dashboards of a new install show invented demonstration
+          # figures until this is turned off, also above the ticket list
+          # where they are not marked as such.
+          c config:set is_demo_dashboards 0 > /dev/null
+          if [ "$$U" != "glpi" ]; then touch /login/reset-admin-password; fi
+          echo "PlainKit: installed GLPI, the password of glpi is the one in login/admin-password.txt, the default accounts tech, normal and post-only are disabled"
+        else
+          c database:update > /tmp/update.log 2>&1 || { cat /tmp/update.log; rm -f /tmp/update.log; exit 1; }
+          rm -f /tmp/update.log
+        fi
+        # A failed reset is logged and GLPI starts anyway.
+        if [ -e /login/reset-admin-password ]; then
+          if c user:enable "$$U" > /tmp/reset.log 2>&1; then
+            if setpw "$$U" >> /tmp/reset.log 2>&1; then
+              c security:disable_2fa "$$U" >> /tmp/reset.log 2>&1 || true
+              # GLPI's security:session:revoke stops with an error on the
+              # command line in 12.0.3: the user's session files are removed.
+              grep -l -F "glpiname|s:$${#U}:\"$$U\"" /var/glpi/files/_sessions/sess_* 2>/dev/null | xargs -r rm -f
+              echo "PlainKit: the password of $$U was reset to the one in login/admin-password.txt, the account is enabled, two-factor authentication is off and its sessions were ended"
+            else
+              cat /tmp/reset.log; echo "PlainKit: the password reset failed"
+            fi
+          elif c user:create "$$U" --password="$$P" >> /tmp/reset.log 2>&1 \
+            && SA="$$(PLAINKIT_USER="$$U" PLAINKIT_DBPW="$$DBPW" php -r '
+                 $$m = new mysqli("plainkit-glpi-db", "glpi", getenv("PLAINKIT_DBPW"), "glpi", 3306);
+                 $$n = "Super-Admin";
+                 $$s = $$m->prepare("SELECT id FROM glpi_profiles WHERE name = ? ORDER BY id LIMIT 1");
+                 $$s->bind_param("s", $$n);
+                 $$s->execute();
+                 $$r = $$s->get_result()->fetch_row();
+                 if (!$$r) { exit(1); }
+                 $$id = (int) $$r[0];
+                 $$u = getenv("PLAINKIT_USER");
+                 $$s = $$m->prepare("UPDATE glpi_users SET profiles_id = ? WHERE name = ?");
+                 $$s->bind_param("is", $$id, $$u);
+                 $$s->execute();
+                 echo $$id;
+               ')" \
+            && c user:grant "$$U" --profile="$$SA" --entity=0 --recursive >> /tmp/reset.log 2>&1; then
+            echo "PlainKit: created the user $$U with the profile Super-Admin and the password from login/admin-password.txt"
+          else
+            cat /tmp/reset.log; echo "PlainKit: the password reset failed"
+          fi
+          rm -f /tmp/reset.log /login/reset-admin-password
+        fi
+        unset U P DBPW
+        (while :; do php front/cron.php > /dev/null 2>&1 || true; sleep 60; done) &
+        rm -rf /tmp/apache2 /tmp/bin && cp -rL /etc/apache2 /tmp/apache2 && mkdir -p /tmp/bin /tmp/apache2-run /tmp/apache2-lock
+        cp /usr/sbin/apache2 /tmp/bin/apache2
+        sed -i 's/^Listen 80$$/Listen 8080/; /Listen 443/d; /<IfModule ssl_module>/,/<\/IfModule>/d; /<IfModule mod_gnutls.c>/,/<\/IfModule>/d' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-enabled/000-default.conf
+        printf '%s\n' '<IfModule mpm_prefork_module>' '  ServerLimit 20' '  MaxRequestWorkers 20' '</IfModule>' > /tmp/apache2/conf-enabled/plainkit.conf
+        export APACHE_RUN_USER=www-data APACHE_RUN_GROUP=www-data APACHE_RUN_DIR=/tmp/apache2-run \
+          APACHE_PID_FILE=/tmp/apache2-run/apache2.pid APACHE_LOCK_DIR=/tmp/apache2-lock APACHE_LOG_DIR=/tmp \
+          LANG=C
+        exec /tmp/bin/apache2 -d /tmp/apache2 -DFOREGROUND
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit(@file_get_contents(\"http://127.0.0.1:8080/\") === false ? 1 : 0);'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 180s
+
+x-app-meta:
+  web:
+    port: 18152
+    protocol: http

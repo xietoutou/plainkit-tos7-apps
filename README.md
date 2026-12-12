@@ -85,6 +85,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [ejabberd](apps/plainkit-ejabberd) | [processone/ejabberd](https://github.com/processone/ejabberd) | GPL-2.0-or-later | 18148 |
 | [Group-Office](apps/plainkit-groupoffice) | [Intermesh/groupoffice](https://github.com/Intermesh/groupoffice) | AGPL-3.0 | 18150 |
 | [LimeSurvey](apps/plainkit-limesurvey) | [LimeSurvey/LimeSurvey](https://github.com/LimeSurvey/LimeSurvey) | GPL-2.0-or-later | 18151 |
+| [GLPI](apps/plainkit-glpi) | [glpi-project/glpi](https://github.com/glpi-project/glpi) | GPL-3.0-or-later | 18152 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
