@@ -1,0 +1,81 @@
+version: "3.8"
+
+services:
+  plainkit-solidinvoice:
+    image: solidinvoice/solidinvoice:3.1.4
+    container_name: plainkit-solidinvoice
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18137:8765"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-solidinvoice/data:/etc/solidinvoice
+      - /Volume1/DockerAppData/plainkit-solidinvoice/login:/login
+      - /Volume1/DockerAppData/plainkit-solidinvoice/cache:/cache
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/cache
+      - XDG_DATA_HOME=/etc/solidinvoice/.data
+      - XDG_CONFIG_HOME=/tmp/.config
+    # The image is one binary (FrankenPHP with SolidInvoice built in) that
+    # unpacks the program (about 320 MB) into the temp folder, here the cache
+    # folder on disk instead of memory, and keeps its settings, encrypted as
+    # Symfony secrets, in /etc/solidinvoice. Without settings it shows a web
+    # installer to the first visitor. Here the first start installs it from
+    # the command line instead: SQLite database in data/db, an admin with a
+    # random password (written to login/admin-password.txt), telemetry off.
+    # The application URL is then set to empty, so the app answers on any
+    # host name or IP (with a URL set it returns 404 for every other host).
+    # Password reset: a file named reset-admin-password in the login folder
+    # makes the next start set the password of the user with the e-mail in
+    # that file (or of the first user, if no user has that e-mail any more)
+    # back to the one in the file, and turn off two-factor login for it.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        S=/usr/local/bin/solidinvoice
+        C=/etc/solidinvoice
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          printf 'SolidInvoice (http://NAS-IP:18137)\nEmail: admin@example.com\nPassword: %s\n' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$$F"
+          chmod 644 "$$F"
+        fi
+        EMAIL="$$(sed -n 's/^Email: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if ! printf '%s' "$$EMAIL" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$$' || [ $${#PW} -lt 8 ]; then
+          echo "PlainKit: login/admin-password.txt needs an Email line and a Password line (at least 8 characters)"; exit 1
+        fi
+        if ! ls "$$C"/solidinvoice.SOLIDINVOICE_INSTALLED.*.php > /dev/null 2>&1; then
+          mkdir -p "$$C/db"
+          "$$S" console solidinvoice:install -n --no-ansi --database-driver=pdo_sqlite --database-name="$$C/db/solidinvoice.sqlite" --admin-email="$$EMAIL" --admin-password="$$PW" --locale=en --application-url=http://localhost --disable-telemetry
+          printf '' | "$$S" console secrets:set SOLIDINVOICE_APPLICATION_URL - --no-ansi > /dev/null
+          echo "PlainKit: installed SolidInvoice with the admin $$EMAIL and the password from login/admin-password.txt"
+        fi
+        chmod 600 "$$C/solidinvoice.decrypt.private.php" 2> /dev/null || true
+        if [ -e /login/reset-admin-password ]; then
+          H="$$("$$S" console security:hash-password -n --no-ansi "$$PW" 'SolidInvoice\UserBundle\Entity\User' | sed -n 's/^ *Password hash *\([^ ]*\).*/\1/p')"
+          case "$$H" in '$$2y$$'*) ;; *) echo "PlainKit: could not hash the password"; exit 1 ;; esac
+          "$$S" console dbal:run-sql -n --no-ansi "UPDATE users SET password = '$$H', enabled = 1, totp_secret = NULL, email_auth_enabled = 0, backup_codes = NULL, trusted_version = trusted_version + 1 WHERE email = '$$EMAIL' OR (NOT EXISTS (SELECT 1 FROM users WHERE email = '$$EMAIL') AND id = (SELECT id FROM users ORDER BY created LIMIT 1))" > /dev/null
+          rm -f /login/reset-admin-password
+          echo "PlainKit: the password was reset to the one in login/admin-password.txt"
+        fi
+        exec "$$S" run --disable-https --skip-intro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8765/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+x-app-meta:
+  web:
+    port: 18137
+    protocol: http
