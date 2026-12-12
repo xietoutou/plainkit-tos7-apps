@@ -1,0 +1,245 @@
+version: "3.8"
+
+services:
+  plainkit-traccar-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-traccar-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-traccar/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-traccar/login:/login
+    # Random passwords on the first start: the database password and the
+    # password of the first account admin, which is also written to
+    # login/admin-password.txt for File Manager.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        [ -s /secrets/admin_password ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/admin_password
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Traccar (http://NAS-IP:18127)\nUser: admin\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/admin_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-traccar-db:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-traccar-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-traccar-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-traccar/db:/var/lib/postgresql
+      - /Volume1/DockerAppData/plainkit-traccar/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=traccar
+      - POSTGRES_USER=traccar
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U traccar -d traccar"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Password reset without e-mail: a file named reset-admin-password in the
+  # login folder makes the next start set the password of admin back to the
+  # one in login/admin-password.txt (PBKDF2, the format Traccar reads), turn
+  # off its one-time-password login and enable the account, before Traccar
+  # starts. Then the file is removed. The database may still be starting, so
+  # it is tried for up to 5 minutes.
+  plainkit-traccar-reset:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-traccar-reset
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-traccar-db:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-traccar/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-traccar/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - sh
+      - -c
+      - |
+        if [ -e /login/reset-admin-password ]; then
+          export PGPASSWORD="$$(cat /secrets/db_password)"
+          i=0
+          while :; do
+            out="$$(psql -h plainkit-traccar-db -U traccar -d traccar -X -v ON_ERROR_STOP=1 -v pw="$$(cat /secrets/admin_password)" 2>&1 <<'SQL'
+        CREATE EXTENSION IF NOT EXISTS pgcrypto;
+        CREATE FUNCTION pg_temp.pbkdf2_sha1(pw bytea, salt bytea, iter int, len int) RETURNS bytea AS $$f$$
+        DECLARE
+          res bytea := '';
+          blk int := 1;
+          u bytea;
+          t bytea;
+        BEGIN
+          WHILE length(res) < len LOOP
+            u := hmac(salt || int4send(blk), pw, 'sha1');
+            t := u;
+            FOR i IN 2..iter LOOP
+              u := hmac(u, pw, 'sha1');
+              FOR j IN 0..19 LOOP
+                t := set_byte(t, j, get_byte(t, j) # get_byte(u, j));
+              END LOOP;
+            END LOOP;
+            res := res || t;
+            blk := blk + 1;
+          END LOOP;
+          RETURN substring(res FROM 1 FOR len);
+        END
+        $$f$$ LANGUAGE plpgsql;
+        CREATE TEMP TABLE s AS SELECT gen_random_bytes(24) AS salt;
+        UPDATE tc_users SET
+          hashedpassword = encode(pg_temp.pbkdf2_sha1(convert_to(:'pw', 'UTF8'), (SELECT salt FROM s), 1000, 24), 'hex'),
+          salt = encode((SELECT salt FROM s), 'hex'),
+          totpkey = NULL,
+          disabled = FALSE
+        WHERE email = 'admin';
+        SQL
+            )"
+            if echo "$$out" | grep -q '^UPDATE 1$$'; then
+              rm -f /login/reset-admin-password
+              echo "PlainKit: the password of admin was reset to the one in login/admin-password.txt"
+              break
+            fi
+            i=$$((i + 1))
+            if echo "$$out" | grep -q '^UPDATE 0$$' || [ $$i -ge 60 ]; then
+              echo "PlainKit: password reset failed (is there still a user admin?)"
+              echo "$$out"
+              break
+            fi
+            sleep 5
+          done
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test ! -e /login/reset-admin-password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  plainkit-traccar:
+    image: traccar/traccar:6.18.1-debian
+    container_name: plainkit-traccar
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-traccar-reset:
+        condition: service_healthy
+    ports:
+      - "18127:8082"
+      - "15055:5055"
+      - "15023:5023"
+      - "15027:5027"
+      - "15013:5013"
+      - "15093:5093"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-traccar/data:/opt/traccar/data
+      - /Volume1/DockerAppData/plainkit-traccar/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+      - /opt/traccar/logs:mode=1777
+    environment:
+      - TZ=UTC
+      - TRACCAR_MAX_HEAP=512m
+    # Settings come from environment variables (CONFIG_USE_ENVIRONMENT_VARIABLES):
+    # PostgreSQL, log to the console, media files in the data folder, and no
+    # daily usage statistics to traccar.org (server.statistics is set empty in
+    # a small configuration file written to /tmp, as an empty variable is ignored).
+    # Traccar makes the first account that registers an administrator, so on
+    # the first start the web server listens on 127.0.0.1 only, the account
+    # admin is created through the API with the password from the secrets
+    # folder and self-registration is turned off, then Traccar starts normally.
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        export CONFIG_USE_ENVIRONMENT_VARIABLES=true
+        export DATABASE_DRIVER=org.postgresql.Driver
+        export DATABASE_URL=jdbc:postgresql://plainkit-traccar-db:5432/traccar
+        export DATABASE_USER=traccar
+        export DATABASE_PASSWORD="$$(cat /secrets/db_password)"
+        export LOGGER_CONSOLE=true
+        printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+          "<!DOCTYPE properties SYSTEM 'http://java.sun.com/dtd/properties.dtd'>" \
+          '<properties>' "<entry key='server.statistics'></entry>" '</properties>' > /tmp/traccar.xml
+        export MEDIA_PATH=/opt/traccar/data/media
+        export WEB_OVERRIDE=/opt/traccar/data/override
+        J=(/opt/traccar/jre/bin/java -XX:+ExitOnOutOfMemoryError -Xms64m -Xmx$${TRACCAR_MAX_HEAP:-512m} -jar tracker-server.jar /tmp/traccar.xml)
+        cd /opt/traccar
+        if [ ! -e data/.plainkit-admin-created ]; then
+          req() {
+            local method=$$1 path=$$2 type=$$3 body=$$4 cookie=$$5 hdr=
+            [ -n "$$cookie" ] && hdr="Cookie: $$cookie"$$'\r\n'
+            exec 3<>/dev/tcp/127.0.0.1/8082 || return 1
+            printf '%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: %s\r\nContent-Length: %s\r\n%s\r\n%s' \
+              "$$method" "$$path" "$$type" "$${#body}" "$$hdr" "$$body" >&3
+            cat <&3
+            exec 3>&-
+          }
+          WEB_ADDRESS=127.0.0.1 "$${J[@]}" &
+          pid=$$!
+          for i in $$(seq 1 120); do
+            req GET /api/server application/json "" 2>/dev/null | head -1 | grep -q ' 200' && break
+            sleep 2
+          done
+          pw="$$(cat /secrets/admin_password)"
+          out="$$(req POST /api/users application/json "{\"name\":\"admin\",\"email\":\"admin\",\"password\":\"$$pw\"}")"
+          if ! echo "$$out" | grep -q '"administrator":true'; then
+            echo "PlainKit: could not create the account admin"; echo "$$out" | tail -3
+            kill $$pid; wait $$pid; exit 1
+          fi
+          cookie="$$(req POST /api/session application/x-www-form-urlencoded "email=admin&password=$$pw" | grep -io 'JSESSIONID=[^;]*' | head -1)"
+          server="$$(req GET /api/server application/json "" "$$cookie" | sed -n '/^{/,$$p')"
+          server="$$(echo "$$server" | sed 's/"registration":true/"registration":false/')"
+          req PUT /api/server application/json "$$server" "$$cookie" | head -1 | grep -q ' 200' || { echo "PlainKit: could not turn off registration"; kill $$pid; wait $$pid; exit 1; }
+          kill $$pid; wait $$pid
+          touch data/.plainkit-admin-created
+          echo "PlainKit: account admin created, self-registration turned off"
+        fi
+        exec "$${J[@]}"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "test -e /opt/traccar/data/.plainkit-admin-created && exec 3<>/dev/tcp/127.0.0.1/8082 && printf 'GET /api/server HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18127
+    protocol: http
