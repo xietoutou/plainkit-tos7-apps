@@ -1,0 +1,139 @@
+version: "3.8"
+
+services:
+  plainkit-joomla-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-joomla-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-joomla/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-joomla/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /secrets/admin_password ]; then
+          printf 'Jm-%s' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /secrets/admin_password
+        fi
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Joomla administrator (http://NAS-IP:18121/administrator)\nUsername: admin\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /secrets/admin_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-joomla-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-joomla-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-joomla-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-joomla/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-joomla/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=joomla
+      - MARIADB_USER=joomla
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-joomla:
+    image: joomla:6.2.2-php8.4-apache
+    container_name: plainkit-joomla
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-joomla-db:
+        condition: service_healthy
+    ports:
+      - "18121:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-joomla/html:/var/www/html
+      - /Volume1/DockerAppData/plainkit-joomla/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-joomla/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/run/apache2:mode=1777
+      - /var/lock/apache2:mode=1777
+    environment:
+      - JOOMLA_DB_HOST=plainkit-joomla-db
+      - JOOMLA_DB_USER=joomla
+      - JOOMLA_DB_PASSWORD_FILE=/secrets/db_password
+      - JOOMLA_DB_NAME=joomla
+      - JOOMLA_DB_TYPE=mysqli
+      - JOOMLA_SITE_NAME=My Joomla site
+      - JOOMLA_ADMIN_USER=Administrator
+      - JOOMLA_ADMIN_USERNAME=admin
+      - JOOMLA_ADMIN_PASSWORD_FILE=/secrets/admin_password
+      - JOOMLA_ADMIN_EMAIL=admin@example.com
+      - PHP_INI_SCAN_DIR=:/tmp/php-conf.d
+    # A non-root Apache cannot listen on port 80, so a copy of the Apache
+    # configuration is made in /tmp with port 8080, and PHP gets larger upload
+    # limits. Then the image's own entrypoint runs: on the first start it copies
+    # Joomla into html and installs it with the account admin and the password
+    # from the secrets folder, before Apache starts.
+    # Password reset without e-mail: a file named reset-admin-password in the
+    # login folder makes the next start set the password of admin back to the
+    # one in login/admin-password.txt (Joomla CLI), then the file is removed.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        rm -rf /tmp/apache2 && cp -a /etc/apache2 /tmp/apache2
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-available/000-default.conf
+        echo 'ServerName localhost' >> /tmp/apache2/apache2.conf
+        mkdir -p /tmp/php-conf.d
+        printf 'upload_max_filesize = 128M\npost_max_size = 128M\nmemory_limit = 512M\nmax_execution_time = 300\n' > /tmp/php-conf.d/zz-plainkit.ini
+        if [ -e /login/reset-admin-password ] && [ -s /var/www/html/configuration.php ]; then
+          if php /var/www/html/cli/joomla.php user:reset-password --no-interaction --username=admin --password="$$(cat /secrets/admin_password)" >/dev/null; then
+            rm -f /login/reset-admin-password
+            echo "PlainKit: the password of admin was reset to the one in login/admin-password.txt"
+          else
+            echo "PlainKit: password reset failed (is there still a user named admin?)"
+          fi
+        fi
+        exec /entrypoint.sh apache2-foreground -d /tmp/apache2
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18121
+    protocol: http
