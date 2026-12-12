@@ -1,0 +1,205 @@
+version: "3.8"
+
+services:
+  plainkit-backdrop-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-backdrop-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-backdrop/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-backdrop/login:/login
+    # Random secrets on the first start: the database passwords, the hash
+    # salt, and the password of the administrator, written to
+    # login/admin-password.txt for File Manager.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password hash_salt; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Backdrop CMS (http://NAS-IP:18142/user/login)\nUser: admin\nEmail: admin@example.com\nPassword: %s\n' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /secrets/hash_salt && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-backdrop-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-backdrop-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-backdrop-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-backdrop/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-backdrop/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=backdrop
+      - MARIADB_USER=backdrop
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Backdrop CMS (PHP with Apache). The image's entrypoint writes an Apache
+  # config file and starts Apache as root on port 80, and its Apache config
+  # ignores the .htaccess files of Backdrop (AllowOverride None), so clean
+  # URLs and the protection of the files and config folders are missing.
+  # Here the root filesystem is read-only and everything runs as uid 1000:
+  # the database settings and the hash salt are passed in BACKDROP_SETTINGS
+  # (the upstream way, settings.php stays unchanged), uploaded files are kept
+  # in the files volume and the site configuration in the config volume,
+  # outside the web root (upstream puts it in files/config_<hash>, and that
+  # hash is the same for every install of this image), the folders for
+  # added modules, themes and layouts are volumes (the rest of the program
+  # stays read-only), and Apache runs from a copy of its configuration on
+  # port 8080 with .htaccess files allowed and directory listings off.
+  # First start, instead of the web installer that any first visitor could
+  # complete: Backdrop's own command line installer (core/scripts/install.sh)
+  # with the standard profile and the administrator admin with a random
+  # password, written to login/admin-password.txt. The update status,
+  # project installer and telemetry modules are turned off after the install
+  # (they contact backdropcms.org), they can be turned on under Functionality. Password reset: a file named reset-admin-password in the
+  # login folder makes the next start set the password of that user (or of
+  # user 1 if that name is gone) back to the one in the file, unblock it and
+  # sign out its sessions.
+  plainkit-backdrop:
+    image: backdrop:1.34.2-apache
+    container_name: plainkit-backdrop
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-backdrop-db:
+        condition: service_healthy
+    ports:
+      - "18142:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-backdrop/files:/var/www/html/files
+      - /Volume1/DockerAppData/plainkit-backdrop/config:/config
+      - /Volume1/DockerAppData/plainkit-backdrop/modules:/var/www/html/modules
+      - /Volume1/DockerAppData/plainkit-backdrop/themes:/var/www/html/themes
+      - /Volume1/DockerAppData/plainkit-backdrop/layouts:/var/www/html/layouts
+      - /Volume1/DockerAppData/plainkit-backdrop/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-backdrop/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - PLAINKIT_DB_HOST=plainkit-backdrop-db
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 027
+        cd /var/www/html
+        F=/login/admin-password.txt
+        export PLAINKIT_USER="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        export PLAINKIT_EMAIL="$$(sed -n 's/^Email: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        export PLAINKIT_PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if [ -z "$$PLAINKIT_USER" ] || [ -z "$$PLAINKIT_EMAIL" ] || [ $${#PLAINKIT_PW} -lt 8 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line, an Email line and a Password line (at least 8 characters)"; exit 1
+        fi
+        DBPW="$$(tr -d '\r\n' < /secrets/db_password)"
+        SALT="$$(tr -d '\r\n' < /secrets/hash_salt)"
+        export BACKDROP_SETTINGS="{\"databases\":{\"default\":{\"default\":{\"host\":\"$$PLAINKIT_DB_HOST\",\"port\":3306,\"username\":\"backdrop\",\"password\":\"$$DBPW\",\"database\":\"backdrop\",\"driver\":\"mysql\",\"charset\":\"utf8mb4\",\"collation\":\"utf8mb4_general_ci\"}}},\"settings\":{\"hash_salt\":\"$$SALT\"},\"config_directories\":{\"active\":\"/config/active\",\"staging\":\"/config/staging\"}}"
+        for i in $$(seq 1 30); do
+          if php -r 'try { new PDO("mysql:host=" . getenv("PLAINKIT_DB_HOST") . ";dbname=backdrop", "backdrop", trim(file_get_contents("/secrets/db_password"))); exit(0); } catch (Throwable $$e) { exit(1); }'; then break; fi
+          sleep 2
+        done
+        INSTALLED="$$(php -r '$$p = new PDO("mysql:host=" . getenv("PLAINKIT_DB_HOST") . ";dbname=backdrop", "backdrop", trim(file_get_contents("/secrets/db_password"))); try { echo $$p->query("SELECT COUNT(*) FROM users WHERE uid = 1")->fetchColumn(); } catch (Throwable $$e) { echo 0; }')"
+        if [ "$$INSTALLED" = "0" ]; then
+          php core/scripts/install.sh --db-url="mysql://backdrop:$$DBPW@$$PLAINKIT_DB_HOST/backdrop" \
+            --account-name="$$PLAINKIT_USER" --account-mail="$$PLAINKIT_EMAIL" --account-pass="$$PLAINKIT_PW" \
+            --site-name="Backdrop CMS" --site-mail="$$PLAINKIT_EMAIL" \
+            standard > /tmp/install.log 2>&1 || true
+          if ! grep -q 'Backdrop installed successfully' /tmp/install.log; then cat /tmp/install.log; exit 1; fi
+          cat > /tmp/plainkit-update-off.php <<'PHP'
+        <?php
+        // The update status, project installer and telemetry modules contact backdropcms.org, they stay off until the user turns them on.
+        define('BACKDROP_ROOT', '/var/www/html');
+        chdir(BACKDROP_ROOT);
+        $$_SERVER['HTTP_HOST'] = 'localhost';
+        $$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+        $$_SERVER['SCRIPT_NAME'] = '/index.php';
+        $$_SERVER['REQUEST_METHOD'] = 'GET';
+        require_once BACKDROP_ROOT . '/core/includes/bootstrap.inc';
+        backdrop_bootstrap(BACKDROP_BOOTSTRAP_FULL);
+        module_disable(array('installer', 'update', 'telemetry'));
+        backdrop_flush_all_caches();
+        PHP
+          php /tmp/plainkit-update-off.php
+          rm -f /tmp/plainkit-update-off.php /tmp/install.log
+          echo "PlainKit: installed Backdrop CMS with the administrator $$PLAINKIT_USER and the password from login/admin-password.txt"
+        fi
+        if [ -e /login/reset-admin-password ]; then
+          cat > /tmp/plainkit-reset.php <<'PHP'
+        <?php
+        // Sets the password from the file for that user, or for user 1 if that name is gone.
+        define('BACKDROP_ROOT', '/var/www/html');
+        chdir(BACKDROP_ROOT);
+        $$_SERVER['HTTP_HOST'] = 'localhost';
+        $$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+        $$_SERVER['SCRIPT_NAME'] = '/index.php';
+        $$_SERVER['REQUEST_METHOD'] = 'GET';
+        require_once BACKDROP_ROOT . '/core/includes/bootstrap.inc';
+        backdrop_bootstrap(BACKDROP_BOOTSTRAP_FULL);
+        $$account = user_load_by_name(getenv('PLAINKIT_USER')) ?: user_load(1);
+        if (!$$account) { fwrite(STDERR, "PlainKit: no administrator account found\n"); exit(1); }
+        $$account->pass = getenv('PLAINKIT_PW');
+        $$account->status = 1;
+        $$account->save();
+        db_delete('sessions')->condition('uid', $$account->uid)->execute();
+        db_delete('flood')->execute();
+        echo "PlainKit: the password of {$$account->name} was reset to the one in login/admin-password.txt\n";
+        PHP
+          php /tmp/plainkit-reset.php
+          rm -f /tmp/plainkit-reset.php /login/reset-admin-password
+        fi
+        rm -rf /tmp/apache2 && cp -r /etc/apache2 /tmp/apache2
+        mkdir -p /tmp/apache2-run /tmp/apache2-lock
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-enabled/000-default.conf
+        sed -i '/<Directory \/var\/www\/>/,/<\/Directory>/{s/Options Indexes FollowSymLinks/Options FollowSymLinks/;s/AllowOverride None/AllowOverride All/}' /tmp/apache2/apache2.conf
+        printf '%s\n' 'PassEnv BACKDROP_SETTINGS' '<DirectoryMatch "^/var/www/html/files/config_">' '  Require all denied' '</DirectoryMatch>' > /tmp/apache2/conf-enabled/backdrop.conf
+        export APACHE_RUN_USER=www-data APACHE_RUN_GROUP=www-data APACHE_RUN_DIR=/tmp/apache2-run \
+          APACHE_PID_FILE=/tmp/apache2-run/apache2.pid APACHE_LOCK_DIR=/tmp/apache2-lock APACHE_LOG_DIR=/tmp \
+          LANG=C
+        exec apache2 -d /tmp/apache2 -DFOREGROUND
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit(@file_get_contents(\"http://127.0.0.1:8080/core/misc/backdrop.js\") === false ? 1 : 0);'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18142
+    protocol: http
