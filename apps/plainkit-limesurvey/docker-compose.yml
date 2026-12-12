@@ -1,0 +1,241 @@
+version: "3.8"
+
+services:
+  # Runs first, with the LimeSurvey image: random secrets on the first start
+  # (the database passwords and the password of the administrator, written
+  # to login/admin-password.txt for File Manager), and on every start the
+  # files of LimeSurvey's application/config folder from the image are
+  # copied to the config folder (config.php and security.php, which belong
+  # to this install, are kept). The app mounts that folder over
+  # application/config, so the image's own files stay current after an
+  # update. The upload folder gets the image's default content once.
+  plainkit-limesurvey-secrets:
+    image: martialblog/limesurvey:7.13.0-261130-apache
+    container_name: plainkit-limesurvey-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-limesurvey/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-limesurvey/login:/login
+      - /Volume1/DockerAppData/plainkit-limesurvey/config:/plainkit/config
+      - /Volume1/DockerAppData/plainkit-limesurvey/upload:/plainkit/upload
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'LimeSurvey (http://NAS-IP:18151/admin)\nUser: admin\nEmail: admin@example.com\nPassword: %s\n' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        umask 027
+        cd /var/www/html/application/config
+        for f in * .[!.]*; do
+          [ -e "$$f" ] || continue
+          case "$$f" in config.php|security.php) continue ;; esac
+          rm -rf "/plainkit/config/$$f"
+          cp -r "$$f" "/plainkit/config/$$f"
+        done
+        cp -rn /var/www/html/upload/. /plainkit/upload/
+        touch /tmp/ready
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready && test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-limesurvey-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-limesurvey-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-limesurvey-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-limesurvey/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-limesurvey/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=limesurvey
+      - MARIADB_USER=limesurvey
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # LimeSurvey (PHP with Apache), the image maintained by Markus Opolka
+  # (martialblog) and listed in LimeSurvey's manual. It runs as uid 1000 with
+  # a read-only root filesystem: application/config and upload are folders
+  # on the NAS, LimeSurvey's tmp folder (published assets, runtime files)
+  # and the PHP sessions are in memory. Instead of the image's start script
+  # (which writes into the image), this one writes config/config.php on the
+  # first start (MariaDB from the db service, the password is read from the
+  # secrets folder when PHP loads the file, InnoDB tables, path URLs) and
+  # runs LimeSurvey's own command line installer with the administrator from
+  # login/admin-password.txt (a random password on the first start). Later
+  # starts run LimeSurvey's database update command. LimeSurvey writes
+  # config/security.php with its encryption keys on the first request.
+  # Apache runs from a copy of its configuration on port 8080 (published as
+  # 18151). A file named reset-admin-password in the login folder makes the
+  # next start set the password of the user named in the file back to the
+  # one in the file (LimeSurvey's resetpassword command, which also ends the
+  # user's sessions) and clear the failed login lockouts. A user that does
+  # not exist yet is created as superadministrator.
+  plainkit-limesurvey:
+    image: martialblog/limesurvey:7.13.0-261130-apache
+    container_name: plainkit-limesurvey
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-limesurvey-db:
+        condition: service_healthy
+    ports:
+      - "18151:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-limesurvey/config:/var/www/html/application/config
+      - /Volume1/DockerAppData/plainkit-limesurvey/upload:/var/www/html/upload
+      - /Volume1/DockerAppData/plainkit-limesurvey/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-limesurvey/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/www/html/tmp:mode=1777
+    environment:
+      - PLAINKIT_DB_HOST=plainkit-limesurvey-db
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 027
+        cd /var/www/html
+        F=/login/admin-password.txt
+        U="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        E="$$(sed -n 's/^Email: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        P="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if [ -z "$$U" ] || [ -z "$$E" ] || [ $${#P} -lt 8 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line, an Email line and a Password line (at least 8 characters)"; exit 1
+        fi
+        mkdir -p tmp/assets tmp/runtime tmp/upload
+        if [ ! -f application/config/config.php ]; then
+          cat > application/config/config.php <<'PHP'
+        <?php if (!defined('BASEPATH')) exit('No direct script access allowed');
+        // Written by PlainKit on the first start. The database password is read from the secrets folder.
+        return array(
+          'components' => array(
+            'db' => array(
+              'connectionString' => 'mysql:host=plainkit-limesurvey-db;port=3306;dbname=limesurvey;',
+              'emulatePrepare' => true,
+              'username' => 'limesurvey',
+              'password' => trim(file_get_contents('/secrets/db_password')),
+              'charset' => 'utf8mb4',
+              'tablePrefix' => 'lime_',
+            ),
+            'urlManager' => array(
+              'urlFormat' => 'path',
+              'rules' => array(),
+              'showScriptName' => true,
+            ),
+          ),
+          'config' => array(
+            'publicurl' => '',
+            'debug' => 0,
+            'debugsql' => 0,
+            'mysqlEngine' => 'InnoDB',
+          ),
+        );
+        PHP
+          echo "PlainKit: wrote config/config.php"
+        fi
+        export DBPW="$$(tr -d '\r\n' < /secrets/db_password)"
+        for i in $$(seq 1 30); do
+          if php -r 'try { new PDO("mysql:host=" . getenv("PLAINKIT_DB_HOST") . ";dbname=limesurvey", "limesurvey", getenv("DBPW")); exit(0); } catch (Throwable $$e) { exit(1); }'; then break; fi
+          sleep 2
+        done
+        TABLES="$$(php -r '$$p = new PDO("mysql:host=" . getenv("PLAINKIT_DB_HOST") . ";dbname=limesurvey", "limesurvey", getenv("DBPW")); echo $$p->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = \"limesurvey\"")->fetchColumn();')"
+        if [ "$$TABLES" = "0" ]; then
+          php application/commands/console.php install "$$U" "$$P" Administrator "$$E" > /tmp/install.log 2>&1 || { cat /tmp/install.log; rm -f /tmp/install.log; exit 1; }
+          rm -f /tmp/install.log
+          echo "PlainKit: installed LimeSurvey with the administrator $$U and the password from login/admin-password.txt"
+        else
+          php application/commands/console.php updatedb > /tmp/updatedb.log 2>&1 || { cat /tmp/updatedb.log; rm -f /tmp/updatedb.log; exit 1; }
+          rm -f /tmp/updatedb.log
+        fi
+        if [ -e /login/reset-admin-password ]; then
+          # A user that does not exist yet is created as superadministrator,
+          # the same rows LimeSurvey's installer writes for its administrator.
+          export PLAINKIT_USER="$$U" PLAINKIT_EMAIL="$$E" PLAINKIT_PW="$$P"
+          php -r '
+            $$p = new PDO("mysql:host=" . getenv("PLAINKIT_DB_HOST") . ";dbname=limesurvey;charset=utf8mb4", "limesurvey", getenv("DBPW"));
+            $$p->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            $$s = $$p->prepare("SELECT uid FROM lime_users WHERE users_name = ?");
+            $$s->execute([getenv("PLAINKIT_USER")]);
+            if ($$s->fetchColumn() === false) {
+              $$now = date("Y-m-d H:i:s");
+              $$p->prepare("INSERT INTO lime_users (users_name, password, full_name, parent_id, lang, email, created, modified) VALUES (?, ?, ?, 1, ?, ?, ?, ?)")
+                ->execute([getenv("PLAINKIT_USER"), password_hash("x" . bin2hex(random_bytes(16)), PASSWORD_DEFAULT), getenv("PLAINKIT_USER"), "auto", getenv("PLAINKIT_EMAIL"), $$now, $$now]);
+              $$uid = $$p->lastInsertId();
+              $$p->prepare("INSERT INTO lime_permissions (entity, entity_id, uid, permission, create_p, read_p, update_p, delete_p, import_p, export_p) VALUES (\"global\", 0, ?, \"superadmin\", 0, 1, 0, 0, 0, 0)")
+                ->execute([$$uid]);
+              echo "created\n";
+            }
+            $$p->exec("DELETE FROM lime_failed_login_attempts");
+          ' > /tmp/reset.log 2>&1 || { cat /tmp/reset.log; echo "PlainKit: the password reset failed"; exit 1; }
+          php application/commands/console.php resetpassword "$$U" "$$P" > /tmp/resetpw.log 2>&1 || { cat /tmp/resetpw.log; echo "PlainKit: the password reset failed"; exit 1; }
+          if grep -q created /tmp/reset.log; then
+            echo "PlainKit: created the superadministrator $$U with the password from login/admin-password.txt"
+          else
+            echo "PlainKit: the password of $$U was reset to the one in login/admin-password.txt"
+          fi
+          rm -f /tmp/reset.log /tmp/resetpw.log /login/reset-admin-password
+          unset PLAINKIT_USER PLAINKIT_EMAIL PLAINKIT_PW
+        fi
+        unset DBPW
+        rm -rf /tmp/apache2 && cp -rL /etc/apache2 /tmp/apache2
+        mkdir -p /tmp/apache2-run /tmp/apache2-lock /tmp/sessions
+        sed -i 's/^Listen 80$$/Listen 8080/; /Listen 443/d; /<IfModule ssl_module>/,/<\/IfModule>/d; /<IfModule mod_gnutls.c>/,/<\/IfModule>/d' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-enabled/000-default.conf
+        printf '%s\n' 'ServerName localhost' '<IfModule mpm_prefork_module>' '  ServerLimit 20' '  MaxRequestWorkers 20' '</IfModule>' \
+          '<IfModule php_module>' '  php_admin_value session.save_path /tmp/sessions' '</IfModule>' > /tmp/apache2/conf-enabled/plainkit.conf
+        export APACHE_RUN_USER=www-data APACHE_RUN_GROUP=www-data APACHE_RUN_DIR=/tmp/apache2-run \
+          APACHE_PID_FILE=/tmp/apache2-run/apache2.pid APACHE_LOCK_DIR=/tmp/apache2-lock APACHE_LOG_DIR=/tmp \
+          LANG=C
+        exec apache2 -d /tmp/apache2 -DFOREGROUND
+    healthcheck:
+      # The public survey list: admin pages answer 400 for 127.0.0.1 once
+      # LimeSurvey has written config/allowed_hosts.php at the first admin
+      # sign-in (only the host used then is trusted for the admin pages).
+      test: ["CMD-SHELL", "php -r 'exit(@file_get_contents(\"http://127.0.0.1:8080/index.php\") === false ? 1 : 0);'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18151
+    protocol: http
