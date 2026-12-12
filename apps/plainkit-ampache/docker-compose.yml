@@ -1,0 +1,213 @@
+version: "3.8"
+
+services:
+  plainkit-ampache-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-ampache-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ampache/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-ampache/login:/login
+    # Random secrets on the first start: the database passwords, and the
+    # password of the administrator, written to login/admin-password.txt for
+    # File Manager.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Ampache (http://NAS-IP:18146)\nUser: admin\nEmail: admin@example.com\nPassword: %s\n' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-ampache-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-ampache-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-ampache-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ampache/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-ampache/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=ampache
+      - MARIADB_USER=ampache
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Ampache (PHP with Apache). The image's start script runs as root:
+  # supervisord with cron, Apache on port 80 and an inotify watcher, and
+  # without install variables it leaves the web installer open for the first
+  # visitor. Here everything runs as uid 1000 with a read-only root
+  # filesystem. First start: Ampache's own command line installer
+  # (bin/installer install) with the MariaDB database from the db service,
+  # then bin/cli admin:addUser creates the administrator with the user name,
+  # e-mail and password from login/admin-password.txt (a random password on
+  # the first start), and a local catalog named music is added for the music
+  # folder (mounted at /media). Apache runs from a copy of its configuration
+  # on port 8080 (published as 18146) without directory listings, PHP
+  # sessions are kept in /tmp. Instead of cron, a loop in the container runs
+  # Ampache's cron process every hour and a catalog update (add new files,
+  # remove missing ones, gather art) every night at 22:00 UTC, the same jobs as
+  # the image's cron file. A file named reset-admin-password in the login
+  # folder makes the next start set the password of the user named in the
+  # file back to the one in the file (a user that does not exist yet is
+  # created).
+  plainkit-ampache:
+    image: ampache/ampache:nosql8.5.0
+    container_name: plainkit-ampache
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-ampache-db:
+        condition: service_healthy
+    ports:
+      - "18146:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ampache/config:/var/www/config
+      - /Volume1/DockerAppData/plainkit-ampache/music:/media
+      - /Volume1/DockerAppData/plainkit-ampache/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-ampache/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - PLAINKIT_DB_HOST=plainkit-ampache-db
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 027
+        cd /var/www
+        F=/login/admin-password.txt
+        U="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        E="$$(sed -n 's/^Email: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        P="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if [ -z "$$U" ] || [ -z "$$E" ] || [ $${#P} -lt 8 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line, an Email line and a Password line (at least 8 characters)"; exit 1
+        fi
+        DBPW="$$(tr -d '\r\n' < /secrets/db_password)"
+        export DBPW
+        for i in $$(seq 1 30); do
+          if php -r 'try { new PDO("mysql:host=" . getenv("PLAINKIT_DB_HOST") . ";dbname=ampache", "ampache", getenv("DBPW")); exit(0); } catch (Throwable $$e) { exit(1); }'; then break; fi
+          sleep 2
+        done
+        for f in /var/tmp/*.dist; do
+          [ -e "/var/www/config/$$(basename "$$f")" ] || cp "$$f" /var/www/config/
+        done
+        cat > /tmp/plainkit-setpw.php <<'PHP'
+        <?php
+        // Sets the password from the file for that user (Ampache's own User model, which also ends its sessions) and makes it an administrator. Exit code 3: no such user.
+        declare(strict_types=1);
+        use Ampache\Repository\Model\User;
+        define('NO_SESSION', '1');
+        define('CLI', 1);
+        define('OUTDATED_DATABASE_OK', 1);
+        $$dic = require '/var/www/src/Config/Init.php';
+        $$GLOBALS['user'] = new User(-1);
+        $$u = User::get_from_username(getenv('PLAINKIT_USER'));
+        if ($$u === null) { exit(3); }
+        $$u->update_password(getenv('PLAINKIT_PW'));
+        $$u->update_access(100);
+        PHP
+        export PLAINKIT_USER="$$U" PLAINKIT_PW="$$P"
+        if [ ! -f /var/www/config/ampache.cfg.php ]; then
+          TABLES="$$(php -r '$$p = new PDO("mysql:host=" . getenv("PLAINKIT_DB_HOST") . ";dbname=ampache", "ampache", getenv("DBPW")); echo $$p->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = \"ampache\"")->fetchColumn();')"
+          if [ "$$TABLES" != "0" ]; then
+            echo "PlainKit: config/ampache.cfg.php is missing but the database already has tables. Restore the config folder from your backup. The database is not touched."; exit 1
+          fi
+          # The database and its user are created by the db service, the
+          # installer only refuses an existing database without --force. It is
+          # empty here (checked above).
+          php bin/installer install --dbname ampache --dbhost "$$PLAINKIT_DB_HOST" --dbuser ampache --dbpassword "$$DBPW" \
+            --force > /tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; }
+          if [ ! -f /var/www/config/ampache.cfg.php ]; then cat /tmp/install.log; exit 1; fi
+          # The command prints the password, so its output stays out of the log.
+          # It also exits 0 when it fails, so the helper checks that the user exists.
+          php bin/cli admin:addUser "$$U" -p "$$P" -e "$$E" -l 100 > /dev/null 2>&1 || true
+          php /tmp/plainkit-setpw.php || { echo "PlainKit: creating the administrator failed"; exit 1; }
+          php bin/cli run:addCatalog music /media/ music > /tmp/catalog.log 2>&1 || cat /tmp/catalog.log
+          rm -f /tmp/install.log /tmp/catalog.log
+          echo "PlainKit: installed Ampache with the administrator $$U and the password from login/admin-password.txt"
+        fi
+        if [ -e /login/reset-admin-password ]; then
+          RC=0; php /tmp/plainkit-setpw.php || RC=$$?
+          if [ "$$RC" = "3" ]; then
+            # A new user. Ampache refuses an email that another user has, then
+            # the user name is tried as the email name.
+            php bin/cli admin:addUser "$$U" -p "$$P" -e "$$E" -l 100 > /dev/null 2>&1 || true
+            RC=0; php /tmp/plainkit-setpw.php || RC=$$?
+            if [ "$$RC" = "3" ]; then
+              php bin/cli admin:addUser "$$U" -p "$$P" -e "$$U@example.com" -l 100 > /dev/null 2>&1 || true
+              RC=0; php /tmp/plainkit-setpw.php || RC=$$?
+            fi
+          fi
+          if [ "$$RC" != "0" ]; then
+            echo "PlainKit: the password reset failed"; exit 1
+          fi
+          php bin/cli admin:enableUser "$$U" > /dev/null 2>&1 || true
+          rm -f /login/reset-admin-password
+          echo "PlainKit: the password of $$U was reset to the one in login/admin-password.txt"
+        fi
+        unset PLAINKIT_USER PLAINKIT_PW
+        rm -f /tmp/plainkit-setpw.php
+        rm -rf /tmp/apache2 && cp -r /etc/apache2 /tmp/apache2
+        mkdir -p /tmp/apache2-run /tmp/apache2-lock /tmp/sessions
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i 's/Options Indexes FollowSymLinks MultiViews/Options FollowSymLinks MultiViews/' /tmp/apache2/sites-enabled/001-ampache.conf
+        printf '%s\n' '<IfModule php_module>' '  php_admin_value session.save_path /tmp/sessions' '</IfModule>' > /tmp/apache2/conf-enabled/plainkit.conf
+        (
+          while :; do
+            sleep 3600
+            if [ "$$(date +%H)" = "22" ]; then php /var/www/bin/cli run:updateCatalog -cag > /dev/null 2>&1 || true; fi
+            php /var/www/bin/cli run:cronProcess > /dev/null 2>&1 || true
+          done
+        ) &
+        export APACHE_RUN_USER=www-data APACHE_RUN_GROUP=www-data APACHE_RUN_DIR=/tmp/apache2-run \
+          APACHE_PID_FILE=/tmp/apache2-run/apache2.pid APACHE_LOCK_DIR=/tmp/apache2-lock APACHE_LOG_DIR=/tmp \
+          LANG=C
+        exec apache2 -d /tmp/apache2 -DFOREGROUND
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit(@file_get_contents(\"http://127.0.0.1:8080/login.php\") === false ? 1 : 0);'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18146
+    protocol: http
