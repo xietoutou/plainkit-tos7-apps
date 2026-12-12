@@ -70,6 +70,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Tamari](apps/plainkit-tamari) | [alexbates/Tamari](https://github.com/alexbates/Tamari) | GPL-3.0 | 18133 |
 | [youtube-dl-nas](apps/plainkit-youtubedlnas) | [hyeonsangjeon/youtube-dl-nas](https://github.com/hyeonsangjeon/youtube-dl-nas) | MIT | 18134 |
 | [myTinyTodo](apps/plainkit-mytinytodo) | [maxpozdeev/mytinytodo](https://github.com/maxpozdeev/mytinytodo) | GPL-2.0-or-later | 18135 |
+| [Plainpad](apps/plainkit-plainpad) | [alextselegidis/plainpad](https://github.com/alextselegidis/plainpad) | GPL-3.0 | 18136 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

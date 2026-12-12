@@ -1,0 +1,121 @@
+version: "3.8"
+
+services:
+  plainkit-plainpad:
+    image: alextselegidis/plainpad:1.2.0
+    container_name: plainkit-plainpad
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18136:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-plainpad/data:/data
+      - /Volume1/DockerAppData/plainkit-plainpad/storage:/var/www/html/storage
+      - /Volume1/DockerAppData/plainkit-plainpad/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/run/apache2:mode=1777
+      - /var/lock/apache2:mode=1777
+    environment:
+      - DB_CONNECTION=sqlite
+      - DB_DATABASE=/data/plainpad.sqlite
+      - APP_URL=http://localhost
+      - APP_DEBUG=false
+      - APP_REPOSITORY=http://127.0.0.1:9
+    # The image writes a .env file into the program folder, waits for MySQL,
+    # creates the admin admin@example.org with the password 12345678 and runs
+    # Apache on port 80 as root. Here the program folder stays read-only: the
+    # settings come from environment variables (no .env file, so the web
+    # installer setup.php is closed in Apache instead), the database is SQLite
+    # in the data folder (the image includes pdo_sqlite), Laravel's storage
+    # folder (logs, cache) is a volume of its own, and Apache listens on 8080
+    # with a copy of its configuration in /tmp. The encryption key APP_KEY is
+    # created once and kept in data/app-key: encrypted notes need it. On the
+    # first start the admin gets a random password, written to
+    # login/admin-password.txt. Password reset: a file named
+    # reset-admin-password in the login folder makes the next start set that
+    # user's password back to the one in the file and sign out its sessions.
+    # The online update check is pointed at 127.0.0.1 (updates come with a new
+    # package, the program folder is read-only).
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        cd /var/www/html
+        mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/framework/testing storage/logs storage/updates
+        if [ ! -s /data/app-key ]; then
+          php -r 'echo "base64:" . base64_encode(random_bytes(32)), "\n";' > /data/app-key
+          chmod 600 /data/app-key
+        fi
+        export APP_KEY="$$(head -n 1 /data/app-key | tr -d '\r\n')"
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          printf 'Plainpad (http://NAS-IP:18136)\nEmail: admin@example.org\nPassword: %s\n' "$$(php -r 'echo bin2hex(random_bytes(10));')" > "$$F"
+          chmod 644 "$$F"
+        fi
+        export PLAINKIT_EMAIL="$$(sed -n 's/^Email: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        export PLAINKIT_PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if [ -z "$$PLAINKIT_EMAIL" ] || [ -z "$$PLAINKIT_PW" ]; then
+          echo "PlainKit: login/admin-password.txt needs an Email and a Password line"; exit 1
+        fi
+        [ -e /data/plainpad.sqlite ] || : > /data/plainpad.sqlite
+        if php artisan migrate:status > /dev/null 2>&1; then
+          php artisan migrate --force
+        else
+          php artisan migrate --seed --force
+        fi
+        cat > /tmp/plainkit-init.php <<'PHP'
+        <?php
+        require '/var/www/html/vendor/autoload.php';
+        $$app = require '/var/www/html/bootstrap/app.php';
+        $$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        use Illuminate\Support\Facades\DB;
+        use Illuminate\Support\Facades\Hash;
+        $$email = getenv('PLAINKIT_EMAIL'); $$pw = getenv('PLAINKIT_PW');
+        $$marker = '/login/reset-admin-password';
+        $$user = DB::table('users')->where('email', $$email)->first();
+        if (file_exists($$marker)) {
+            if (!$$user) { $$user = DB::table('users')->where('admin', true)->orderBy('created_at')->first(); }
+            if (!$$user) { echo "PlainKit: no admin user found\n"; exit(1); }
+            DB::table('users')->where('id', $$user->id)->update(['password' => Hash::make($$pw), 'admin' => true, 'updated_at' => date('Y-m-d H:i:s')]);
+            DB::table('sessions')->where('user_id', $$user->id)->delete();
+            unlink($$marker);
+            echo "PlainKit: the password of {$$user->email} was reset to the one in login/admin-password.txt\n";
+        } elseif ($$user && Hash::check('12345678', $$user->password)) {
+            DB::table('users')->where('id', $$user->id)->update(['password' => Hash::make($$pw), 'updated_at' => date('Y-m-d H:i:s')]);
+            echo "PlainKit: the admin {$$user->email} got the password from login/admin-password.txt\n";
+        }
+        PHP
+        php /tmp/plainkit-init.php
+        rm -rf /tmp/apache2 && cp -a /etc/apache2 /tmp/apache2
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i -e 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' -e 's|DocumentRoot /var/www/html$$|DocumentRoot /var/www/html/public|' /tmp/apache2/sites-available/000-default.conf
+        cat >> /tmp/apache2/apache2.conf <<'CONF'
+        ServerName localhost
+        <Directory /var/www/html/public>
+          Options FollowSymLinks
+          AllowOverride All
+          Require all granted
+        </Directory>
+        <Files "setup.php">
+          Require all denied
+        </Files>
+        CONF
+        exec apache2-foreground -d /tmp/apache2
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18136
+    protocol: http
