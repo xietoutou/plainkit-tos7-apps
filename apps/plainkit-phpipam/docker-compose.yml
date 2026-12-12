@@ -1,0 +1,238 @@
+version: "3.8"
+
+services:
+  plainkit-phpipam-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-phpipam-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-phpipam/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-phpipam/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /secrets/admin_password ]; then
+          printf 'Ip%s' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /secrets/admin_password
+        fi
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'phpIPAM (http://NAS-IP:18124)\nUsername: Admin\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /secrets/admin_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-phpipam-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-phpipam-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-phpipam-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-phpipam/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-phpipam/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=phpipam
+      - MARIADB_USER=phpipam
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-phpipam:
+    image: phpipam/phpipam-www:v1.9.3
+    container_name: plainkit-phpipam
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-phpipam-db:
+        condition: service_healthy
+    ports:
+      - "18124:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-phpipam/logo:/phpipam/public/css/images/logo
+      - /Volume1/DockerAppData/plainkit-phpipam/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-phpipam/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /run/apache2:mode=1777
+      - /phpipam/public/app/admin/import-export/upload:mode=1777
+      - /phpipam/public/app/subnets/import-subnet/upload:mode=1777
+    environment:
+      - TZ=UTC
+      - IPAM_DATABASE_HOST=plainkit-phpipam-db
+      - IPAM_DATABASE_NAME=phpipam
+      - IPAM_DATABASE_USER=phpipam
+      - IPAM_DATABASE_PASS_FILE=/secrets/db_password
+      - IPAM_DISABLE_INSTALLER=true
+      - PHP_INI_SCAN_DIR=:/tmp/php-conf.d
+    # The image starts Apache as root on port 80 and leaves the database to
+    # the web installer. Here Apache runs as 1000 from a copy of its
+    # configuration in /tmp, on port 8080 and without the HTTPS and UserDir
+    # parts, and the web installer stays disabled: on the first start the
+    # phpIPAM database schema is loaded with the database account, and the
+    # password of Admin is set to the one in login/admin-password.txt
+    # (stored with phpIPAM's own password hashing, no forced change).
+    # Password reset without e-mail: a file named reset-admin-password in the
+    # login folder makes the next start set the password of Admin back to the
+    # one in login/admin-password.txt (and turns off its 2FA and passkey-only
+    # login), then the file is removed.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        rm -rf /tmp/apache2 && cp -r /etc/apache2 /tmp/apache2
+        rm -f /tmp/apache2/conf.d/ssl.conf /tmp/apache2/conf.d/userdir.conf /tmp/apache2/conf.d/info.conf
+        sed -i -e 's/^Listen 80$$/Listen 8080/' -e 's#^IncludeOptional /etc/apache2/conf.d/#IncludeOptional /tmp/apache2/conf.d/#' /tmp/apache2/httpd.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/conf.d/phpipam.conf
+        echo 'ServerName localhost' >> /tmp/apache2/httpd.conf
+        mkdir -p /tmp/php-conf.d
+        if [ -n "$$TZ" ] && [ -f "/usr/share/zoneinfo/$$TZ" ]; then
+          printf '[Date]\ndate.timezone = %s\n' "$$TZ" > /tmp/php-conf.d/99_tz.ini
+        fi
+        printf 'Options -ExecCGI -Indexes\nRequire all denied\n<FilesMatch "\\.(png)$$">\n    Require all granted\n</FilesMatch>\n' > /phpipam/public/css/images/logo/.htaccess
+        for d in /phpipam/public/app/admin/import-export/upload /phpipam/public/app/subnets/import-subnet/upload; do
+          printf 'Options -ExecCGI -Indexes\nRequire all denied\n' > $$d/.htaccess
+        done
+        cat > /tmp/pk-install.php <<'PHP'
+        <?php
+        require '/phpipam/config.php';
+        require '/phpipam/functions/version.php';
+        $$dsn = 'mysql:host='.$$db['host'].';port='.$$db['port'].';dbname='.$$db['name'].';charset=utf8mb4';
+        for ($$i = 0; ; $$i++) {
+            try {
+                $$pdo = new PDO($$dsn, $$db['user'], $$db['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+                break;
+            } catch (PDOException $$e) {
+                if ($$i >= 30) { fwrite(STDERR, "PlainKit: cannot reach the database\n"); exit(1); }
+                sleep(2);
+            }
+        }
+        if ($$pdo->query("SHOW TABLES LIKE 'settings'")->fetch()) { exit(0); }
+        foreach (explode(";\n", file_get_contents('/phpipam/db/SCHEMA.sql')) as $$q) {
+            if (trim($$q) !== '') { $$pdo->exec($$q); }
+        }
+        $$st = $$pdo->prepare("UPDATE `settings` SET `version` = ?, `dbversion` = ?, `dbverified` = 0, `siteTitle` = 'phpIPAM', `siteURL` = 'http://localhost:18124/' WHERE `id` = 1");
+        $$st->execute([VERSION, DBVERSION]);
+        echo "PlainKit: phpIPAM database installed\n";
+        exit(10);
+        PHP
+        cat > /tmp/pk-setpass.php <<'PHP'
+        <?php
+        require '/phpipam/functions/functions.php';
+        $$Database = new Database_PDO;
+        $$User = new User($$Database, true);
+        $$Admin = new Admin($$Database, false);
+        $$password = trim(file_get_contents('/secrets/admin_password'));
+        if (strlen($$password) < 8) { fwrite(STDERR, "PlainKit: admin password too short\n"); exit(1); }
+        $$values = ['id' => 1, 'password' => $$User->crypt_user_pass($$password), 'passChange' => 'No', '2fa' => 0, 'passkey_only' => 0];
+        if (!$$Admin->object_modify('users', 'edit', 'id', $$values)) { fwrite(STDERR, "PlainKit: cannot set the Admin password\n"); exit(1); }
+        echo "PlainKit: the password of Admin was set to the one in login/admin-password.txt\n";
+        PHP
+        rc=0
+        php /tmp/pk-install.php || rc=$$?
+        if [ "$$rc" = 10 ]; then
+          php /tmp/pk-setpass.php
+        elif [ "$$rc" != 0 ]; then
+          exit 1
+        fi
+        if [ -e /login/reset-admin-password ]; then
+          if php /tmp/pk-setpass.php; then
+            rm -f /login/reset-admin-password
+          fi
+        fi
+        exec httpd -DFOREGROUND -f /tmp/apache2/httpd.conf
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  plainkit-phpipam-scan:
+    image: phpipam/phpipam-www:v1.9.3
+    container_name: plainkit-phpipam-scan
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-phpipam:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-phpipam/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - TZ=UTC
+      - SCAN_INTERVAL_SECONDS=900
+      - IPAM_DATABASE_HOST=plainkit-phpipam-db
+      - IPAM_DATABASE_NAME=phpipam
+      - IPAM_DATABASE_USER=phpipam
+      - IPAM_DATABASE_PASS_FILE=/secrets/db_password
+      - PHP_INI_SCAN_DIR=:/tmp/php-conf.d
+    # Runs phpIPAM's own scan scripts every SCAN_INTERVAL_SECONDS (the same
+    # three the upstream phpipam-cron image runs): status check of the
+    # addresses, discovery of new hosts and DNS names, for the subnets where
+    # these options are turned on. Ping works without extra privileges
+    # through unprivileged ICMP sockets.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        mkdir -p /tmp/php-conf.d
+        if [ -n "$$TZ" ] && [ -f "/usr/share/zoneinfo/$$TZ" ]; then
+          printf '[Date]\ndate.timezone = %s\n' "$$TZ" > /tmp/php-conf.d/99_tz.ini
+        fi
+        trap 'exit 0' TERM INT
+        while :; do
+          for s in discoveryCheck pingCheck resolveIPaddresses; do
+            php /phpipam/functions/scripts/$$s.php
+          done
+          touch /tmp/pk-scan-done
+          sleep "$${SCAN_INTERVAL_SECONDS:-900}" & wait $$!
+        done
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /tmp/pk-scan-done"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18124
+    protocol: http
