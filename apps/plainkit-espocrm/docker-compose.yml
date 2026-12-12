@@ -1,0 +1,166 @@
+version: "3.8"
+
+services:
+  plainkit-espocrm-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-espocrm-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-espocrm/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-espocrm/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /secrets/admin_password ]; then
+          printf 'Es-%s' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /secrets/admin_password
+        fi
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'EspoCRM (http://NAS-IP:18123)\nUsername: admin\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /secrets/admin_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-espocrm-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-espocrm-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-espocrm-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-espocrm/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-espocrm/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=espocrm
+      - MARIADB_USER=espocrm
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-espocrm:
+    image: espocrm/espocrm:9.3.12-apache
+    container_name: plainkit-espocrm
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-espocrm-db:
+        condition: service_healthy
+    ports:
+      - "18123:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-espocrm/html:/var/www/html
+      - /Volume1/DockerAppData/plainkit-espocrm/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-espocrm/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/run/apache2:mode=1777
+      - /var/lock/apache2:mode=1777
+    environment:
+      - ESPOCRM_DATABASE_PLATFORM=Mysql
+      - ESPOCRM_DATABASE_HOST=plainkit-espocrm-db
+      - ESPOCRM_DATABASE_NAME=espocrm
+      - ESPOCRM_DATABASE_USER=espocrm
+      - ESPOCRM_DATABASE_PASSWORD_FILE=/secrets/db_password
+      - ESPOCRM_ADMIN_USERNAME=admin
+      - ESPOCRM_ADMIN_PASSWORD_FILE=/secrets/admin_password
+      - ESPOCRM_SITE_URL=http://localhost:18123
+    # A non-root Apache cannot listen on port 80, so a copy of the Apache
+    # configuration is made in /tmp with port 8080. Then the image's own
+    # entrypoint runs: on the first start it copies EspoCRM into html and
+    # installs it with the account admin and the password from the secrets
+    # folder, on later starts it upgrades when the image is newer. Its last
+    # step gives some folders to www-data with chown, which only root may do:
+    # here everything belongs to 1000, so chown is replaced by a no-op shell
+    # function.
+    # Password reset without e-mail: a file named reset-admin-password in the
+    # login folder makes the next start set the password of admin back to the
+    # one in login/admin-password.txt, then the file is removed.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        rm -rf /tmp/apache2 && cp -a /etc/apache2 /tmp/apache2
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-available/000-default.conf
+        echo 'ServerName localhost' >> /tmp/apache2/apache2.conf
+        chown() { :; }
+        export -f chown
+        if [ -e /login/reset-admin-password ] && [ -f /var/www/html/data/config.php ]; then
+          if (cd /var/www/html && printf '%s\n' "$$(cat /secrets/admin_password)" | php command.php set-password admin 2>&1) | grep -q 'has been changed'; then
+            rm -f /login/reset-admin-password
+            echo "PlainKit: the password of admin was reset to the one in login/admin-password.txt"
+          else
+            echo "PlainKit: password reset failed (is there still a user named admin?)"
+          fi
+        fi
+        exec docker-entrypoint.sh apache2-foreground -d /tmp/apache2
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+  plainkit-espocrm-daemon:
+    image: espocrm/espocrm:9.3.12-apache
+    container_name: plainkit-espocrm-daemon
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-espocrm:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-espocrm/html:/var/www/html
+    tmpfs:
+      - /tmp:mode=1777
+    # Runs the scheduled jobs of EspoCRM (e-mail fetching, reminders,
+    # notifications, clean-up) with the image's own daemon script.
+    entrypoint: ["docker-daemon.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /var/www/html/data/config.php"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18123
+    protocol: http
