@@ -1,0 +1,38 @@
+# ProjectSend for TerraMaster TOS 7
+
+Docker app package of [ProjectSend](https://github.com/projectsend/projectsend) for the TOS 7 App Center.
+Upstream project: https://github.com/projectsend/projectsend (GPL-2.0-or-later license). Images: `projectsend/projectsend:2.10.0` (Docker Hub).
+This package only adds the TOS 7 packaging files (config.ini, language file, icon, docker-compose.yml);
+the application itself is the unmodified upstream image. The icon was drawn for this package (a folder with an arrow). It is not the ProjectSend logo.
+
+Packaged by PlainKit. Support and feedback: https://github.com/xietoutou/plainkit-tos7-apps/issues
+
+## License and source
+
+- Application: ProjectSend, GPL-2.0-or-later license, source code at https://github.com/projectsend/projectsend.
+  The upstream copyright and license notices are kept unchanged inside the upstream images.
+- Packaging files in this folder: MIT license (see the repository root), build script `build.py` in this repository.
+
+## Permissions
+
+| Permission | Justification |
+|---|---|
+| Network: Port `18138` | Web UI access (container port mapped to host port 18138) |
+| File System: `DockerAppData/plainkit-projectsend/` | Runtime data storage |
+| User: `1000:1000` (non-root) | Isolated service execution |
+| Shared Folder: None | No user data access required |
+
+## Runtime files
+
+All runtime data is written under `/Volume<N>/DockerAppData/plainkit-projectsend/`:
+
+- `storage -> /var/www/html/storage (SQLite database, uploaded files, the app key in app-key, logs and caches)`
+- `login -> /login (first password, generated on the first start, and the place for the reset-admin-password file)`
+
+No files are written outside the application data root.
+
+## Screenshots
+
+![01-files](screenshots/01-files.png)
+![02-sharing](screenshots/02-sharing.png)
+![03-client](screenshots/03-client.png)

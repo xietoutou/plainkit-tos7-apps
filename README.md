@@ -72,6 +72,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [myTinyTodo](apps/plainkit-mytinytodo) | [maxpozdeev/mytinytodo](https://github.com/maxpozdeev/mytinytodo) | GPL-2.0-or-later | 18135 |
 | [Plainpad](apps/plainkit-plainpad) | [alextselegidis/plainpad](https://github.com/alextselegidis/plainpad) | GPL-3.0 | 18136 |
 | [SolidInvoice](apps/plainkit-solidinvoice) | [SolidInvoice/SolidInvoice](https://github.com/SolidInvoice/SolidInvoice) | MIT | 18137 |
+| [ProjectSend](apps/plainkit-projectsend) | [projectsend/projectsend](https://github.com/projectsend/projectsend) | GPL-2.0-or-later | 18138 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
