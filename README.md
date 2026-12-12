@@ -56,6 +56,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [ThingsBoard](apps/plainkit-thingsboard) | [thingsboard/thingsboard](https://github.com/thingsboard/thingsboard) | Apache-2.0 | 18119 |
 | [Youtarr](apps/plainkit-youtarr) | [DialmasterOrg/Youtarr](https://github.com/DialmasterOrg/Youtarr) | ISC | 18120 |
 | [Joomla](apps/plainkit-joomla) | [joomla/joomla-cms](https://github.com/joomla/joomla-cms) | GPL-2.0-or-later | 18121 |
+| [Dolibarr](apps/plainkit-dolibarr) | [Dolibarr/dolibarr](https://github.com/Dolibarr/dolibarr) | GPL-3.0-or-later | 18122 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

@@ -1,0 +1,219 @@
+version: "3.8"
+
+services:
+  plainkit-dolibarr-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-dolibarr-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-dolibarr/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-dolibarr/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password instance_id; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /secrets/admin_password ]; then
+          printf 'Db-%s' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /secrets/admin_password
+        fi
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Dolibarr (http://NAS-IP:18122)\nLogin: admin\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /secrets/instance_id && test -s /secrets/admin_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-dolibarr-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-dolibarr-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-dolibarr-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-dolibarr/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-dolibarr/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=dolibarr
+      - MARIADB_USER=dolibarr
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-dolibarr:
+    image: dolibarr/dolibarr:23.0.4-php8.4
+    container_name: plainkit-dolibarr
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-dolibarr-db:
+        condition: service_healthy
+    ports:
+      - "18122:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-dolibarr/documents:/var/www/documents
+      - /Volume1/DockerAppData/plainkit-dolibarr/custom:/var/www/html/custom
+      - /Volume1/DockerAppData/plainkit-dolibarr/conf:/var/www/html/conf
+      - /Volume1/DockerAppData/plainkit-dolibarr/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-dolibarr/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/run/apache2:mode=1777
+      - /var/lock/apache2:mode=1777
+    environment:
+      - DOLI_DB_HOST=plainkit-dolibarr-db
+      - DOLI_DB_NAME=dolibarr
+      - DOLI_DB_USER=dolibarr
+      - DOLI_DB_PASSWORD_FILE=/secrets/db_password
+      - DOLI_ADMIN_LOGIN=admin
+      - DOLI_ADMIN_PASSWORD_FILE=/secrets/admin_password
+      - DOLI_INSTANCE_UNIQUE_ID_FILE=/secrets/instance_id
+      - DOLI_URL_ROOT=http://localhost:18122
+      - DOLI_INSTALL_AUTO=1
+      - DOLI_CRON=0
+      - PHP_INI_DATE_TIMEZONE=UTC
+      - PHP_INI_MEMORY_LIMIT=512M
+      - PHP_INI_UPLOAD_MAX_FILESIZE=128M
+      - PHP_INI_POST_MAX_SIZE=130M
+      - PHP_INI_SCAN_DIR=:/tmp/php-conf.d
+    # The image's start script (docker-run.sh) expects root: it writes its PHP
+    # settings into /usr/local/etc/php, changes the uid of www-data and runs
+    # chown. Here everything runs as 1000 with a read-only image, so a copy of
+    # the script is made in /tmp that writes the PHP settings to /tmp/php-conf.d,
+    # and usermod, groupmod and chown are replaced by no-op shell functions (the
+    # data folders already belong to 1000). The script edits the SQL files of
+    # the installer before loading them, so on the first start these are copied
+    # to /tmp/pk-mysql and the script reads them there. The copy then runs
+    # unchanged otherwise: on the
+    # first start it creates the tables, the account admin with the password from
+    # the secrets folder and conf/conf.php, then locks the installer
+    # (documents/install.lock); on later starts it upgrades the database when the
+    # image is newer. Apache listens on 8080 with a configuration copy in /tmp.
+    # The image's database setup skips the installer step that turns on
+    # password encryption (DATABASE_PWD_ENCRYPTED, MAIN_SECURITY_HASH_ALGO),
+    # so passwords changed later would be kept in clear text. Once, after the
+    # first setup, the same settings are written and the password of admin is
+    # stored again through Dolibarr's own User::setPassword
+    # (marker documents/.plainkit-security-set). The upload limit of Dolibarr
+    # (MAIN_UPLOAD_DOC, 2 MB by default) is raised to the PHP limit of 128 MB
+    # at the same time, and the anonymous first-use ping to ping.dolibarr.org is
+    # turned off, as the installer does when its ping checkbox is unchecked.
+    # Pages use relative links. Absolute links (shared file links, links in
+    # e-mails, public pages) use dolibarr_main_url_root from conf.php: if the
+    # optional file conf/site-url.txt holds an address such as
+    # http://192.168.1.10:18122, it is written there on the next start.
+    # Password reset without e-mail: a file named reset-admin-password in the
+    # login folder makes the next start set the password of admin back to the
+    # one in login/admin-password.txt, then the file is removed.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        rm -rf /tmp/apache2 && cp -a /etc/apache2 /tmp/apache2
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-available/000-default.conf
+        echo 'ServerName localhost' >> /tmp/apache2/apache2.conf
+        mkdir -p /tmp/php-conf.d /tmp/pk-mysql
+        if [ ! -e /var/www/documents/install.lock ]; then
+          cp -r /var/www/html/install/mysql/tables /var/www/html/install/mysql/functions /var/www/html/install/mysql/data /tmp/pk-mysql/
+          chmod -R u+w /tmp/pk-mysql
+        fi
+        usermod() { :; }; groupmod() { :; }; chown() { :; }
+        export -f usermod groupmod chown
+        sed -e 's#$${PHP_INI_DIR}/conf.d/dolibarr-php.ini#/tmp/php-conf.d/dolibarr-php.ini#' \
+            -e 's#mkdir /var/www/html/conf$$#mkdir -p /var/www/html/conf#' \
+            -e 's#^  runScripts "before-starting.d"$$#  bash /tmp/pk-before.sh#' \
+            -e 's#/var/www/html/install/mysql/#/tmp/pk-mysql/#g' \
+            /usr/local/bin/docker-run.sh > /tmp/docker-run.sh
+        grep -q '^  bash /tmp/pk-before.sh$$' /tmp/docker-run.sh
+        cat > /tmp/pk-setpass.php <<'PHP'
+        <?php
+        if (php_sapi_name() !== 'cli') { exit(1); }
+        require_once '/var/www/html/master.inc.php';
+        require_once DOL_DOCUMENT_ROOT.'/user/class/user.class.php';
+        require_once DOL_DOCUMENT_ROOT.'/core/lib/admin.lib.php';
+        if (($$argv[1] ?? '') === 'init' && !getDolGlobalString('DATABASE_PWD_ENCRYPTED')) {
+          dolibarr_set_const($$db, 'DATABASE_PWD_ENCRYPTED', '1', 'chaine', 0, '', 0);
+          dolibarr_set_const($$db, 'MAIN_SECURITY_SALT', dol_print_date(dol_now(), 'dayhourlog'), 'chaine', 0, '', 0);
+          dolibarr_set_const($$db, 'MAIN_SECURITY_HASH_ALGO', 'password_hash', 'chaine', 0, '', 0);
+          dolibarr_set_const($$db, 'MAIN_UPLOAD_DOC', '131072', 'chaine', 0, '', 1);
+          dolibarr_set_const($$db, 'MAIN_FIRST_PING_OK_DATE', dol_print_date(dol_now(), 'dayhourlog', 'gmt'), 'chaine', 0, '', 1);
+          dolibarr_set_const($$db, 'MAIN_FIRST_PING_OK_ID', 'disabled', 'chaine', 0, '', 1);
+          $$conf->global->DATABASE_PWD_ENCRYPTED = '1';
+          $$conf->global->MAIN_SECURITY_HASH_ALGO = 'password_hash';
+        }
+        $$u = new User($$db);
+        if ($$u->fetch(0, 'admin') <= 0) { fwrite(STDERR, "no user named admin\n"); exit(1); }
+        $$r = $$u->setPassword($$u, trim(file_get_contents('/secrets/admin_password')), 0, 1, 1);
+        if (!is_string($$r)) { fwrite(STDERR, "setPassword failed: ".$$u->error."\n"); exit(1); }
+        PHP
+        cat > /tmp/pk-before.sh <<'SH'
+        if [ -s /var/www/html/conf/site-url.txt ]; then
+          PK_URL="$$(head -n 1 /var/www/html/conf/site-url.txt | tr -d ' \r\n' | sed 's#/*$$##')"
+          if printf '%s' "$$PK_URL" | grep -Eq '^https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9._/-]*)?$$'; then
+            chmod 600 /var/www/html/conf/conf.php
+            sed -i "s#^\$$dolibarr_main_url_root=.*#\$$dolibarr_main_url_root='$$PK_URL';#" /var/www/html/conf/conf.php
+            chmod 400 /var/www/html/conf/conf.php
+            echo "PlainKit: web address for links set to $$PK_URL (conf/site-url.txt)"
+          else
+            echo "PlainKit: conf/site-url.txt ignored, expected an address like http://192.168.1.10:18122"
+          fi
+        fi
+        if [ ! -e /var/www/documents/.plainkit-security-set ]; then
+          if php /tmp/pk-setpass.php init; then
+            touch /var/www/documents/.plainkit-security-set
+            echo "PlainKit: password encryption turned on and the password of admin stored with password_hash"
+          else
+            echo "PlainKit: could not set up password encryption"
+          fi
+        fi
+        if [ -e /login/reset-admin-password ]; then
+          if php /tmp/pk-setpass.php; then
+            rm -f /login/reset-admin-password
+            echo "PlainKit: the password of admin was reset to the one in login/admin-password.txt"
+          else
+            echo "PlainKit: password reset failed (is there still a user named admin?)"
+          fi
+        fi
+        SH
+        exec bash /tmp/docker-run.sh apache2-foreground -d /tmp/apache2
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:8080/index.php || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+x-app-meta:
+  web:
+    port: 18122
+    protocol: http
