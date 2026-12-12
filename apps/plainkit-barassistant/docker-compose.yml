@@ -1,0 +1,337 @@
+version: "3.8"
+
+services:
+  plainkit-barassistant-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-barassistant-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-barassistant/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-barassistant/login:/login
+    # Random secrets on the first start: the Meilisearch master key, the
+    # Laravel application key and the password of the first account, which is
+    # also written to login/admin-password.txt for File Manager.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/meili_master_key ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/meili_master_key
+        [ -s /secrets/app_key ] || printf 'base64:%s' "$$(head -c 32 /dev/urandom | base64)" > /secrets/app_key
+        [ -s /secrets/admin_password ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/admin_password
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Bar Assistant (http://NAS-IP:18130)\nE-mail: admin@barassistant.local\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/meili_master_key && test -s /secrets/app_key && test -s /secrets/admin_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # Search engine (Meilisearch Community Edition) for cocktails and
+  # ingredients. Reached by the web app through /search on the app's port.
+  plainkit-barassistant-search:
+    image: getmeili/meilisearch:v1.60.1
+    container_name: plainkit-barassistant-search
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-barassistant-secrets:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+    volumes:
+      - /Volume1/DockerAppData/plainkit-barassistant/meili:/meili_data
+      - /Volume1/DockerAppData/plainkit-barassistant/secrets:/secrets:ro
+    environment:
+      - MEILI_ENV=production
+      - MEILI_NO_ANALYTICS=true
+      - MEILI_LOG_LEVEL=WARN
+      - MEILI_DB_PATH=/meili_data/data.ms
+      - MEILI_DUMP_DIR=/meili_data/dumps
+      - MEILI_SNAPSHOT_DIR=/meili_data/snapshots
+    entrypoint:
+      - sh
+      - -c
+      - |
+        MEILI_MASTER_KEY="$$(cat /secrets/meili_master_key)"
+        export MEILI_MASTER_KEY
+        exec /bin/meilisearch
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:7700/health > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # Bar Assistant API: PHP-FPM only, the web container in front of it serves
+  # the pages and passes /bar to it. Data is a SQLite database and the images
+  # in storage/bar-assistant. On every start it applies the database
+  # migrations and syncs the search index settings. On the first start it
+  # creates the account admin@barassistant.local with the password from the
+  # secrets folder. Password reset without e-mail: a file named
+  # reset-admin-password in the login folder makes the next start set the
+  # password of that account back to the one in login/admin-password.txt and
+  # sign it out everywhere.
+  plainkit-barassistant-api:
+    image: barassistant/server:6.16.0
+    container_name: plainkit-barassistant-api
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-barassistant-search:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+      - /var/www/cocktails/bootstrap/cache:uid=1000,gid=1000,mode=0755
+    volumes:
+      - /Volume1/DockerAppData/plainkit-barassistant/storage:/var/www/cocktails/storage
+      # The image declares this folder as a volume: bound explicitly so the
+      # data stays in the app folder instead of an anonymous Docker volume.
+      - /Volume1/DockerAppData/plainkit-barassistant/storage/bar-assistant:/var/www/cocktails/storage/bar-assistant
+      - /Volume1/DockerAppData/plainkit-barassistant/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-barassistant/login:/login
+    environment:
+      - APP_ENV=production
+      - APP_DEBUG=false
+      # Root-relative on purpose: image links become /bar/uploads/..., which
+      # work on any NAS address.
+      - APP_URL=/bar
+      - LOG_CHANNEL=stderr
+      - LOG_LEVEL=warning
+      - DB_CONNECTION=sqlite
+      - CACHE_DRIVER=file
+      - SESSION_DRIVER=file
+      - QUEUE_CONNECTION=sync
+      - SCOUT_DRIVER=meilisearch
+      - MEILISEARCH_HOST=http://plainkit-barassistant-search:7700
+      - MAIL_MAILER=log
+      - MAIL_REQUIRE_CONFIRMATION=false
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        cd /var/www/cocktails
+        APP_KEY="$$(cat /secrets/app_key)"
+        MEILISEARCH_KEY="$$(cat /secrets/meili_master_key)"
+        export APP_KEY MEILISEARCH_KEY
+        if [ -f /login/allow-registration ]; then ALLOW_REGISTRATION=true; else ALLOW_REGISTRATION=false; fi
+        export ALLOW_REGISTRATION
+        mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs \
+          storage/bar-assistant/uploads/cocktails storage/bar-assistant/uploads/ingredients storage/bar-assistant/uploads/temp \
+          storage/bar-assistant/backups storage/bar-assistant/catalog
+        [ -f storage/bar-assistant/database.ba3.sqlite ] || touch storage/bar-assistant/database.ba3.sqlite
+        php artisan config:clear > /dev/null
+        php artisan migrate --force
+        php artisan starter-media:publish
+        # Meilisearch may still be starting: try for up to 5 minutes.
+        i=0
+        until php artisan bar:setup-meilisearch; do
+          i=$$((i + 1))
+          if [ "$$i" -ge 60 ]; then echo "Meilisearch is not reachable." >&2; exit 1; fi
+          sleep 5
+        done
+        php artisan scout:sync-index-settings
+        php artisan config:cache > /dev/null
+        php artisan route:cache > /dev/null
+        php artisan event:cache > /dev/null
+        php artisan sanctum:prune-expired --hours=24 > /dev/null
+        cat > /tmp/pk-admin.php <<'PHPEOF'
+        <?php
+        chdir('/var/www/cocktails');
+        require 'vendor/autoload.php';
+        $$app = require 'bootstrap/app.php';
+        $$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        $$email = 'admin@barassistant.local';
+        $$pw = trim((string) file_get_contents('/secrets/admin_password'));
+        $$hash = Illuminate\Support\Facades\Hash::make($$pw);
+        $$user = Kami\Cocktail\Models\User::query()->where('email', $$email)->first();
+        if ($$user === null) {
+            if (($$argv[1] ?? '') !== 'create') { fwrite(STDERR, "no account $$email\n"); exit(2); }
+            $$res = app(BarAssistant\Application\User\UserService::class)->register(new BarAssistant\Application\User\DTO\RegisterUserRequest(
+                name: 'Admin', email: $$email, passwordHash: $$hash, confirmAccount: true,
+            ));
+            echo "account $$email created\n";
+            exit(0);
+        }
+        $$user->forceFill(['password' => $$hash, 'email_verified_at' => $$user->email_verified_at ?? now()])->save();
+        $$user->tokens()->delete();
+        echo "password set for $$email\n";
+        exit(0);
+        PHPEOF
+        if [ ! -f storage/bar-assistant/.plainkit-admin-created ]; then
+          php -d display_errors=stderr /tmp/pk-admin.php create
+          touch storage/bar-assistant/.plainkit-admin-created
+          rm -f /login/reset-admin-password
+        fi
+        if [ -f /login/reset-admin-password ]; then
+          if php -d display_errors=stderr /tmp/pk-admin.php reset; then
+            rm -f /login/reset-admin-password
+          else
+            echo "Password reset failed, the file reset-admin-password is kept." >&2
+          fi
+        fi
+        echo "Bar Assistant API ready"
+        exec php-fpm
+    healthcheck:
+      test: ["CMD-SHELL", "php-fpm-healthcheck"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  # Web app (Salt Rim) and the only published port: serves the pages, the
+  # images, and passes /bar to the API and /search to Meilisearch.
+  plainkit-barassistant:
+    image: barassistant/salt-rim:5.14.0
+    container_name: plainkit-barassistant
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-barassistant-api:
+        condition: service_healthy
+    ports:
+      - "18130:8080"
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+    volumes:
+      - /Volume1/DockerAppData/plainkit-barassistant/storage/bar-assistant/uploads:/srv/uploads:ro
+      - /Volume1/DockerAppData/plainkit-barassistant/storage/bar-assistant/catalog:/srv/catalog:ro
+      - /Volume1/DockerAppData/plainkit-barassistant/login:/login:ro
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        REG=false
+        [ -f /login/allow-registration ] && REG=true
+        cat > /tmp/nginx.conf <<'NGEOF'
+        worker_processes 2;
+        error_log stderr warn;
+        pid /tmp/nginx.pid;
+        events { worker_connections 1024; }
+        http {
+            proxy_temp_path /tmp/proxy_temp;
+            client_body_temp_path /tmp/client_temp;
+            fastcgi_temp_path /tmp/fastcgi_temp;
+            uwsgi_temp_path /tmp/uwsgi_temp;
+            scgi_temp_path /tmp/scgi_temp;
+            include /etc/nginx/mime.types;
+            default_type application/octet-stream;
+            access_log off;
+            sendfile on;
+            server_tokens off;
+            client_max_body_size 100M;
+            gzip on;
+            gzip_types text/plain text/css application/json application/javascript image/svg+xml;
+            resolver 127.0.0.11 valid=30s ipv6=off;
+            map $$http_x_forwarded_proto $$pk_scheme { default $$scheme; https https; }
+            server {
+                listen 8080 default_server;
+                server_name _;
+                root /var/www/html;
+
+                # Runtime config of the web app, built from the address in the browser.
+                location = /config.js {
+                    default_type application/javascript;
+                    add_header Cache-Control "no-store";
+                    return 200 'window.srConfig = {}
+        window.srConfig.VERSION = "v5.14.0"
+        window.srConfig.API_URL = "$$pk_scheme://$$http_host/bar"
+        window.srConfig.MEILISEARCH_URL = "$$pk_scheme://$$http_host/search"
+        window.srConfig.DEFAULT_LOCALE = ""
+        window.srConfig.ENV = "production"
+        window.srConfig.MAILS_ENABLED = false
+        window.srConfig.BILLING_TOKEN = ""
+        window.srConfig.BILLING_ENABLED = false
+        window.srConfig.BILLING_ENV = ""
+        window.srConfig.ANALYTICS_HOST = ""
+        window.srConfig.ANALYTICS_DOMAIN = ""
+        window.srConfig.ALLOW_REGISTRATION = "__REG__"
+        window.srConfig.SENTRY_DSN = ""
+        window.srConfig.REDIRECT_TO_SSO = false
+        ';
+                }
+                location = /sw.js { add_header Cache-Control "no-cache"; }
+                location = /index.html { add_header Cache-Control "no-cache"; }
+                location /assets/ {
+                    add_header Cache-Control "public, max-age=31536000, immutable";
+                    try_files $$uri =404;
+                }
+                location / { try_files $$uri $$uri/ /index.html; }
+
+                # Images of cocktails and ingredients, straight from the data folder.
+                location /bar/uploads/ {
+                    alias /srv/uploads/;
+                    add_header Cache-Control "public, max-age=86400";
+                    try_files $$uri =404;
+                }
+                location /bar/catalog/ {
+                    alias /srv/catalog/;
+                    add_header Cache-Control "public, max-age=86400";
+                    try_files $$uri =404;
+                }
+                # Bar Assistant API (PHP-FPM in the api container).
+                location /bar/ {
+                    set $$pk_api plainkit-barassistant-api:9000;
+                    include /etc/nginx/fastcgi_params;
+                    fastcgi_param SCRIPT_FILENAME /var/www/cocktails/public/index.php;
+                    fastcgi_param SCRIPT_NAME /bar/index.php;
+                    fastcgi_param DOCUMENT_ROOT /var/www/cocktails/public;
+                    fastcgi_param HTTPS $$https if_not_empty;
+                    fastcgi_read_timeout 120s;
+                    fastcgi_buffers 16 16k;
+                    fastcgi_buffer_size 32k;
+                    fastcgi_pass $$pk_api;
+                }
+                location = /bar { return 301 /bar/; }
+                # Meilisearch, used by the web app for search with a per-bar key.
+                location /search/ {
+                    set $$pk_search plainkit-barassistant-search:7700;
+                    rewrite ^/search/(.*)$$ /$$1 break;
+                    proxy_pass http://$$pk_search;
+                    proxy_set_header Host $$host;
+                    proxy_http_version 1.1;
+                }
+            }
+        }
+        NGEOF
+        sed -i "s/__REG__/$$REG/" /tmp/nginx.conf
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/config.js > /dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18130
+    protocol: http
