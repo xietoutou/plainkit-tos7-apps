@@ -1,0 +1,191 @@
+version: "3.8"
+
+services:
+  plainkit-glitchtip-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-glitchtip-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-glitchtip/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-glitchtip/login:/login
+      - /Volume1/DockerAppData/plainkit-glitchtip/config:/config
+    # Random secrets on the first start: the database password, the key that
+    # signs sessions and tokens, and the password of the first account
+    # admin@glitchtip.example, which is also written to login/admin-password.txt
+    # for File Manager. config/public-url.txt holds the address put into the
+    # DSN of each project and into links; config/email.txt the SMTP server,
+    # if any.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        [ -s /secrets/secret_key ] || head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/secret_key
+        [ -s /secrets/admin_password ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/admin_password
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'GlitchTip (http://NAS-IP:18132)\nE-mail: admin@glitchtip.example\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        if [ ! -e /config/public-url.txt ]; then
+          printf 'http://NAS-IP:18132\n' > /config/public-url.txt
+          chmod 644 /config/public-url.txt
+        fi
+        if [ ! -e /config/email.txt ]; then
+          printf '%s\n' \
+            '# Outgoing e-mail: invitations, alerts and password reset links.' \
+            '# With EMAIL_URL empty, every e-mail is saved as a file in the mail folder instead.' \
+            '# To send real e-mail, fill in your SMTP server and restart the app, for example' \
+            '# EMAIL_URL=smtp+tls://user%40example.com:app-password@smtp.example.com:587' \
+            '# (write @ inside the user name as %40).' \
+            'EMAIL_URL=' \
+            'DEFAULT_FROM_EMAIL=glitchtip@example.com' > /config/email.txt
+          chmod 644 /config/email.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/secret_key && test -s /secrets/admin_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-glitchtip-db:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-glitchtip-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-glitchtip-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-glitchtip/db:/var/lib/postgresql
+      - /Volume1/DockerAppData/plainkit-glitchtip/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=glitchtip
+      - POSTGRES_USER=glitchtip
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    # GlitchTip partitions its event tables; the install guide asks for more
+    # locks per transaction than the default 64.
+    command:
+      - postgres
+      - -c
+      - max_locks_per_transaction=512
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U glitchtip -d glitchtip"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-glitchtip:
+    image: glitchtip/glitchtip:7.0.1
+    container_name: plainkit-glitchtip
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-glitchtip-db:
+        condition: service_healthy
+    ports:
+      - "18132:8000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-glitchtip/uploads:/code/uploads
+      - /Volume1/DockerAppData/plainkit-glitchtip/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-glitchtip/config:/config:ro
+      - /Volume1/DockerAppData/plainkit-glitchtip/login:/login
+      - /Volume1/DockerAppData/plainkit-glitchtip/mail:/mail
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - LOG_LEVEL=WARNING
+      - VALKEY_URL=
+      - ENABLE_USER_REGISTRATION=false
+      - ENABLE_ORGANIZATION_CREATION=false
+      - GLITCHTIP_UPTIME_ALLOW_PRIVATE_IPS=true
+      - PLAINKIT_ADMIN_EMAIL=admin@glitchtip.example
+    # Secrets are read from the secrets folder. The address in
+    # config/public-url.txt becomes GLITCHTIP_DOMAIN when it is an http(s)
+    # address. Outgoing e-mail goes to the SMTP server in config/email.txt,
+    # or else is saved as files in the mail folder, where the link of an
+    # invitation can be opened. The database may still be starting after a reboot, so it is
+    # waited for. On the first start the account admin@glitchtip.example is
+    # created as superuser. Password reset without e-mail: a file named
+    # reset-admin-password in the login folder makes the next start set the
+    # password back to the one in login/admin-password.txt and remove its
+    # two-factor sign-in, then the file is removed.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        export DATABASE_URL="postgres://glitchtip:$$(cat /secrets/db_password)@plainkit-glitchtip-db:5432/glitchtip"
+        export SECRET_KEY="$$(cat /secrets/secret_key)"
+        url="$$(head -n 1 /config/public-url.txt 2>/dev/null | tr -d ' \r\t')"
+        if echo "$$url" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?/?$$'; then
+          export GLITCHTIP_DOMAIN="$${url%/}"
+        else
+          export GLITCHTIP_DOMAIN="http://localhost:18132"
+        fi
+        ef="$$(sed -n 's/^DEFAULT_FROM_EMAIL=//p' /config/email.txt 2>/dev/null | head -n 1 | tr -d ' \r\t')"
+        export DEFAULT_FROM_EMAIL="$${ef:-glitchtip@example.com}"
+        eu="$$(sed -n 's/^EMAIL_URL=//p' /config/email.txt 2>/dev/null | head -n 1 | tr -d ' \r\t')"
+        if [ -n "$$eu" ]; then
+          export EMAIL_URL="$$eu"
+        else
+          export EMAIL_BACKEND=django.core.mail.backends.filebased.EmailBackend
+          export EMAIL_FILE_PATH=/mail
+        fi
+        i=0
+        until python -c 'import os, psycopg; psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=3).close()' 2>/dev/null; do
+          i=$$((i+1))
+          [ $$i -ge 90 ] && { echo "PlainKit: database not reachable"; exit 1; }
+          sleep 2
+        done
+        python manage.py init_database
+        python manage.py shell -c '
+        import os
+        from django.contrib.auth import get_user_model
+        User = get_user_model()
+        email = os.environ["PLAINKIT_ADMIN_EMAIL"]
+        pw = open("/secrets/admin_password").read().strip()
+        if not User.objects.exists():
+            User.objects.create_superuser(email=email, password=pw)
+            print("PlainKit: created the superuser " + email)
+        if os.path.exists("/login/reset-admin-password"):
+            u = User.objects.filter(email=email).first()
+            if u is None:
+                print("PlainKit: password reset failed (is there still a user " + email + "?)")
+            else:
+                u.set_password(pw)
+                u.save()
+                from allauth.mfa.models import Authenticator
+                Authenticator.objects.filter(user=u).delete()
+                os.remove("/login/reset-admin-password")
+                print("PlainKit: the password of " + email + " was reset to the one in login/admin-password.txt")
+        '
+        export SKIP_INIT=true
+        exec ./bin/start.sh
+    healthcheck:
+      test: ["CMD", "python", "healthcheck.py"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18132
+    protocol: http
