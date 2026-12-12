@@ -1,0 +1,149 @@
+version: "3.8"
+
+services:
+  plainkit-thingsboard-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-thingsboard-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-thingsboard/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        [ -s /secrets/jwt_key ] || head -c 64 /dev/urandom | base64 | tr -d '\n' > /secrets/jwt_key
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/jwt_key"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-thingsboard-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-thingsboard-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-thingsboard-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-thingsboard/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-thingsboard/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=thingsboard
+      - POSTGRES_USER=thingsboard
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U thingsboard -d thingsboard"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-thingsboard:
+    image: thingsboard/tb-node:4.3.1.9
+    container_name: plainkit-thingsboard
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-thingsboard-db:
+        condition: service_healthy
+    ports:
+      - "18119:8080"
+      - "11883:1883"
+    tmpfs:
+      - /tmp:exec
+      - /var/log/thingsboard:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-thingsboard/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-thingsboard/login:/login
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - JAVA_OPTS=-Xms256M -Xmx1024M -Djava.io.tmpdir=/tmp
+      - TB_SERVICE_ID=plainkit-thingsboard
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://plainkit-thingsboard-db:5432/thingsboard
+      - SPRING_DATASOURCE_USERNAME=thingsboard
+      - TB_QUEUE_TYPE=in-memory
+      # No phone-home update check; MQTT is published on host port 11883.
+      - UPDATES_ENABLED=false
+      - DEVICE_CONNECTIVITY_MQTT_PORT=11883
+      # Only HTTP and MQTT are published, so the other transports stay off.
+      - COAP_ENABLED=false
+      - COAP_SERVER_ENABLED=false
+      - DEVICE_CONNECTIVITY_COAP_ENABLED=false
+      - LWM2M_ENABLED=false
+      - LWM2M_ENABLED_BS=false
+      - EDGES_ENABLED=false
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -u
+        export SPRING_DATASOURCE_PASSWORD="$$(cat /secrets/db_password)"
+        export JWT_TOKEN_SIGNING_KEY="$$(cat /secrets/jwt_key)"
+        if [ ! -f /secrets/.tb-installed ]; then
+          echo "PlainKit: first start, creating the ThingsBoard database (takes a few minutes) ..."
+          HTTP_BIND_ADDRESS=127.0.0.1 INSTALL_TB=true LOAD_DEMO=false start-tb-node.sh || exit 1
+          touch /secrets/.tb-installed
+        fi
+        if [ ! -f /secrets/.tb-password-set ]; then
+          if [ ! -s /login/admin-password.txt ]; then
+            pw="Tb-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+            printf 'ThingsBoard system administrator\nEmail:    sysadmin@thingsboard.org\nPassword: %s\n' "$$pw" > /login/admin-password.txt
+            chmod 644 /login/admin-password.txt
+          fi
+          pw="$$(sed -n 's/^Password: //p' /login/admin-password.txt)"
+          req() {
+            local body="$$3" auth=""
+            [ -n "$${4:-}" ] && auth="X-Authorization: Bearer $$4"$$'\r\n'
+            exec 3<>/dev/tcp/127.0.0.1/8080 || return 1
+            printf '%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %s\r\n%s\r\n%s' "$$1" "$$2" "$${#body}" "$$auth" "$$body" >&3
+            cat <&3
+            exec 3<&-
+          }
+          echo "PlainKit: replacing the default sysadmin password (listening on localhost only) ..."
+          HTTP_BIND_ADDRESS=127.0.0.1 MQTT_ENABLED=false start-tb-node.sh &
+          tb=$$!
+          token=""
+          for i in $$(seq 1 120); do
+            sleep 5
+            kill -0 $$tb 2>/dev/null || exit 1
+            r="$$(req POST /api/auth/login '{"username":"sysadmin@thingsboard.org","password":"sysadmin"}' 2>/dev/null)"
+            token="$$(printf '%s' "$$r" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+            [ -n "$$token" ] && break
+          done
+          [ -n "$$token" ] || { kill $$tb; exit 1; }
+          r="$$(req POST /api/auth/changePassword "{\"currentPassword\":\"sysadmin\",\"newPassword\":\"$$pw\"}" "$$token")"
+          case "$$r" in "HTTP/1.1 200"*) touch /secrets/.tb-password-set ;; *) echo "$$r" | head -1; kill $$tb; exit 1 ;; esac
+          kill $$tb; wait $$tb
+          echo "PlainKit: sysadmin password set, see login/admin-password.txt"
+        fi
+        exec start-tb-node.sh
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /login HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '<tb-root>' <&3"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 600s
+
+x-app-meta:
+  web:
+    port: 18119
+    protocol: http
