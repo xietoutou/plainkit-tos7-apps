@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a9df4"/>
+      <stop offset="1" stop-color="#1565c0"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffb36b"/>
+      <stop offset="1" stop-color="#ffe2b8"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)"/>
+  <rect x="44" y="70" width="168" height="126" rx="14" fill="#ffffff"/>
+  <rect x="56" y="82" width="144" height="102" rx="6" fill="url(#sky)"/>
+  <circle cx="160" cy="112" r="14" fill="#fff7e6"/>
+  <path d="M56 160 L92 124 L122 150 L146 130 L200 172 L200 178 Q200 184 194 184 L62 184 Q56 184 56 178 Z" fill="#2e7d4f"/>
+  <path d="M56 170 L84 148 L112 166 L140 150 L200 184 L62 184 Q56 184 56 178 Z" fill="#1f5c39"/>
+  <circle cx="196" cy="66" r="34" fill="#ffffff"/>
+  <circle cx="196" cy="66" r="28" fill="#1e88e5"/>
+  <path d="M196 50 L212 68 L202 68 L202 82 L190 82 L190 68 L180 68 Z" fill="#ffffff"/>
+</svg>

@@ -1,0 +1,238 @@
+version: "3.8"
+
+services:
+  plainkit-chevereto-init:
+    image: chevereto/chevereto:4.5.9
+    container_name: plainkit-chevereto-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-chevereto/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-chevereto/login:/login
+      - /Volume1/DockerAppData/plainkit-chevereto/content:/seed
+    # Writes a random database password, MariaDB root password, encryption key
+    # and the first password of the account admin (owner-only), plus
+    # login/admin-password.txt (readable with File Manager). Then copies the
+    # image's content folder into the data folder, because Chevereto writes
+    # there (logo, home cover, avatars, pages) and the image's copy is owned by
+    # www-data.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        [ -s /secrets/encryption_key ] || head -c 32 /dev/urandom | base64 > /secrets/encryption_key
+        [ -s /secrets/admin_password ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/admin_password
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Chevereto (http://NAS-IP:18131)\nUsername: admin\nE-mail: admin@chevereto.local\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        umask 022
+        # Program files of the content folder follow the image version, files of the user are never overwritten.
+        cp -a /var/www/html/content/legacy /var/www/html/content/.htaccess /seed/
+        mkdir -p /seed/images /seed/pages
+        cp -an /var/www/html/content/images/. /seed/images/
+        cp -an /var/www/html/content/pages/. /seed/pages/
+        touch /seed/.plainkit-seeded
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/encryption_key && test -s /secrets/admin_password && test -s /login/admin-password.txt && test -e /seed/.plainkit-seeded"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  plainkit-chevereto-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-chevereto-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-chevereto-init:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-chevereto/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-chevereto/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=chevereto
+      - MARIADB_USER=chevereto
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-chevereto:
+    image: chevereto/chevereto:4.5.9
+    container_name: plainkit-chevereto
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-chevereto-db:
+        condition: service_healthy
+    ports:
+      - "18131:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-chevereto/images:/var/www/html/images
+      - /Volume1/DockerAppData/plainkit-chevereto/content:/var/www/html/content
+      - /Volume1/DockerAppData/plainkit-chevereto/app-content:/var/www/html/app/content
+      - /Volume1/DockerAppData/plainkit-chevereto/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-chevereto/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/run/apache2:mode=1777
+      - /var/lock/apache2:mode=1777
+    environment:
+      - CHEVERETO_DB_HOST=plainkit-chevereto-db
+      - CHEVERETO_DB_PORT=3306
+      - CHEVERETO_DB_NAME=chevereto
+      - CHEVERETO_DB_USER=chevereto
+      - CHEVERETO_HTTPS=0
+      - CHEVERETO_ENABLE_NEWS_CHECK=0
+      - CHEVERETO_ENABLE_UPDATE_CHECK=0
+      - CHEVERETO_ENABLE_UPDATE_HTTP=0
+      - CHEVERETO_ENABLE_UPDATE_CLI=0
+      - CHEVERETO_MAX_UPLOAD_FILE_SIZE=64M
+      - CHEVERETO_MAX_POST_SIZE=64M
+    # The image's Apache already listens on 8080. Links are built from the
+    # address in the browser, so no host name is set. On the first start the
+    # site is installed with the account admin (password from the secrets
+    # folder), the website is set to private (only signed-in users see it),
+    # the e-mail notices pop-up is silenced (no mail server is configured),
+    # new files get a random part in their name and
+    # the update check is turned off (environment). Later starts run the database migration
+    # for the image version. A file named reset-admin-password in the login
+    # folder sets the password of admin back to the one in the file.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        CHEVERETO_DB_PASS="$$(cat /secrets/db_password)"
+        CHEVERETO_ENCRYPTION_KEY="$$(cat /secrets/encryption_key)"
+        export CHEVERETO_DB_PASS CHEVERETO_ENCRYPTION_KEY
+        cd /var/www/html
+        # After a reboot Docker starts all containers at once, so wait until MariaDB answers (up to 2 minutes).
+        for i in $$(seq 1 60); do
+          php -r 'try { new PDO("mysql:host=" . getenv("CHEVERETO_DB_HOST") . ";port=" . getenv("CHEVERETO_DB_PORT"), getenv("CHEVERETO_DB_USER"), getenv("CHEVERETO_DB_PASS")); } catch (Throwable $$e) { exit(1); }' && break
+          sleep 2
+        done
+
+        set -e
+        legacy() { app/bin/legacy "$$@" 2>&1 | grep -v '^Note: This CLI is migrating' | grep -v '^$$' || true; }
+        PW="$$(cat /secrets/admin_password)"
+        if [ ! -e /var/www/html/app/content/.plainkit-installed ]; then
+          out="$$(legacy -C install -u admin -e admin@chevereto.local -x "$$PW")"
+          echo "$$out"
+          case "$$out" in
+            *"has been installed"*)
+              legacy -C setting-update -k website_privacy_mode -v private
+              # These two settings are not reachable with setting-update, so they are set in the database:
+              # silent notices, and file names of original + random characters (direct links cannot be guessed).
+              php -r '$$p = new PDO("mysql:host=" . getenv("CHEVERETO_DB_HOST") . ";port=" . getenv("CHEVERETO_DB_PORT") . ";dbname=" . getenv("CHEVERETO_DB_NAME"), getenv("CHEVERETO_DB_USER"), getenv("CHEVERETO_DB_PASS")); $$p->exec("UPDATE chv_settings SET setting_value = 1 WHERE setting_name = \"enable_silent_notices\""); $$p->exec("UPDATE chv_settings SET setting_value = \"mixed\" WHERE setting_name = \"upload_filenaming\"");'
+              ;;
+            *"already installed"*) ;;
+            *) echo "install failed"; exit 1 ;;
+          esac
+          touch /var/www/html/app/content/.plainkit-installed
+        else
+          legacy -C database-migrate
+        fi
+        if [ -e /login/reset-admin-password ]; then
+          # The command prints the new password, so its output is not shown.
+          case "$$(legacy -C password-reset -u admin -x "$$PW")" in
+            *rror*) echo "password reset of admin failed" ;;
+            *) echo "password of admin set back to the one in login/admin-password.txt" ;;
+          esac
+          rm -f /login/reset-admin-password
+        fi
+        exec docker-php-entrypoint apache2-foreground
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/login || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  plainkit-chevereto-cron:
+    image: chevereto/chevereto:4.5.9
+    container_name: plainkit-chevereto-cron
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-chevereto:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-chevereto/images:/var/www/html/images
+      - /Volume1/DockerAppData/plainkit-chevereto/content:/var/www/html/content
+      - /Volume1/DockerAppData/plainkit-chevereto/app-content:/var/www/html/app/content
+      - /Volume1/DockerAppData/plainkit-chevereto/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - CHEVERETO_DB_HOST=plainkit-chevereto-db
+      - CHEVERETO_DB_PORT=3306
+      - CHEVERETO_DB_NAME=chevereto
+      - CHEVERETO_DB_USER=chevereto
+      - CHEVERETO_HTTPS=0
+      - CHEVERETO_ENABLE_NEWS_CHECK=0
+      - CHEVERETO_ENABLE_UPDATE_CHECK=0
+      - CHEVERETO_ENABLE_UPDATE_HTTP=0
+      - CHEVERETO_ENABLE_UPDATE_CLI=0
+      - CHEVERETO_MAX_UPLOAD_FILE_SIZE=64M
+      - CHEVERETO_MAX_POST_SIZE=64M
+    # Chevereto's background jobs (deleting expired images, queued tasks), run
+    # every minute as upstream recommends.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        CHEVERETO_DB_PASS="$$(cat /secrets/db_password)"
+        CHEVERETO_ENCRYPTION_KEY="$$(cat /secrets/encryption_key)"
+        export CHEVERETO_DB_PASS CHEVERETO_ENCRYPTION_KEY
+        cd /var/www/html
+        # After a reboot Docker starts all containers at once, so wait until MariaDB answers (up to 2 minutes).
+        for i in $$(seq 1 60); do
+          php -r 'try { new PDO("mysql:host=" . getenv("CHEVERETO_DB_HOST") . ";port=" . getenv("CHEVERETO_DB_PORT"), getenv("CHEVERETO_DB_USER"), getenv("CHEVERETO_DB_PASS")); } catch (Throwable $$e) { exit(1); }' && break
+          sleep 2
+        done
+
+        trap 'exit 0' TERM INT
+        while :; do
+          app/bin/legacy -C cron 2>&1 | grep -v '^Note: This CLI is migrating' | grep -iv 'skipping' | grep -v '^$$' || true
+          sleep 60 & wait $$!
+        done
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /var/www/html/app/content/.plainkit-installed"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+x-app-meta:
+  web:
+    port: 18131
+    protocol: http

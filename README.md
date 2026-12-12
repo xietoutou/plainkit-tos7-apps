@@ -65,6 +65,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Matomo](apps/plainkit-matomo) | [matomo-org/matomo](https://github.com/matomo-org/matomo) | GPL-3.0-or-later | 18128 |
 | [solidtime](apps/plainkit-solidtime) | [solidtime-io/solidtime](https://github.com/solidtime-io/solidtime) | AGPL-3.0-or-later | 18129 |
 | [Bar Assistant](apps/plainkit-barassistant) | [karlomikus/bar-assistant](https://github.com/karlomikus/bar-assistant) | MIT | 18130 |
+| [Chevereto](apps/plainkit-chevereto) | [chevereto/chevereto](https://github.com/chevereto/chevereto) | AGPL-3.0 | 18131 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
