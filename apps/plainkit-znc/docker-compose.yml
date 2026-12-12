@@ -1,0 +1,105 @@
+version: "3.8"
+
+services:
+  plainkit-znc:
+    image: znc:1.10.3-slim
+    container_name: plainkit-znc
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18144:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-znc/data:/znc-data
+      - /Volume1/DockerAppData/plainkit-znc/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    # The image starts ZNC with an empty data folder and expects the
+    # configuration to be made interactively with znc --makeconf in a
+    # terminal. Here the first start writes it instead: one listener on port
+    # 8080 (published as 18144) for the web interface and for IRC clients,
+    # without TLS, the modules webadmin and fail2ban (blocks an address for a
+    # while after failed logins), and an administrator account with the user
+    # name and password from login/admin-password.txt (the user admin and a
+    # random password on the first start), stored as a salted SHA-256 hash.
+    # ZNC rewrites the file itself when settings are changed in the web
+    # interface. A file named reset-admin-password in the login folder makes
+    # the next start set the password of the account named in the file to the
+    # one in the file again (and creates the account as an administrator if it
+    # is gone), then the marker is removed.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        umask 077
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          P=$$(head -c 15 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 20)
+          printf 'ZNC (http://NAS-IP:18144)\nUser: admin\nPassword: %s\n' "$$P" > "$$F"
+          chmod 644 "$$F"
+        fi
+        U=$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')
+        P=$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')
+        if ! printf '%s' "$$U" | grep -Eq '^[A-Za-z0-9@._-]+$$'; then
+          echo "PlainKit: the User line in login/admin-password.txt may only contain letters, digits and @ . _ -" >&2
+          exit 1
+        fi
+        if [ $${#P} -lt 8 ]; then
+          echo "PlainKit: the Password line in login/admin-password.txt needs at least 8 characters" >&2
+          exit 1
+        fi
+        S=$$(head -c 15 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 20)
+        H=$$(printf '%s%s' "$$P" "$$S" | sha256sum | cut -d ' ' -f 1)
+        C=/znc-data/configs/znc.conf
+        mkdir -p /znc-data/configs
+        if [ ! -s "$$C" ]; then
+          {
+            printf '%s\n' 'Version = 1.10.3'
+            printf '%s\n' '<Listener plainkit>' '	Port = 8080' '	IPv4 = true' '	IPv6 = false' '	SSL = false' '	AllowIRC = true' '	AllowWeb = true' '</Listener>'
+            printf '%s\n' 'LoadModule = webadmin' 'LoadModule = fail2ban'
+            printf '<User %s>\n' "$$U"
+            printf '%s\n' '	Admin = true'
+            printf '	Nick = %s\n	AltNick = %s_\n	Ident = %s\n' "$$U" "$$U" "$$U"
+            printf '%s\n' '	RealName = ZNC user' '	Buffer = 500' '	AutoClearChanBuffer = true' '	ChanModes = +stn' '	LoadModule = chansaver' '	LoadModule = controlpanel'
+            printf '%s\n' '	<Pass password>' '		Method = SHA256'
+            printf '		Hash = %s\n		Salt = %s\n' "$$H" "$$S"
+            printf '%s\n' '	</Pass>' '</User>'
+          } > "$$C"
+          echo "PlainKit: created the ZNC configuration with the administrator $$U and the password from login/admin-password.txt"
+        elif [ -e /login/reset-admin-password ]; then
+          awk -v u="$$U" -v h="$$H" -v s="$$S" '
+            BEGIN { inuser = 0; inpass = 0; found = 0 }
+            /^[ \t]*<User[ \t]/ { n = $$0; sub(/^[ \t]*<User[ \t]+/, "", n); sub(/>[ \t\r]*$$/, "", n); if (n == u) { inuser = 1; found = 1 } print; next }
+            inuser && $$0 ~ "^[ \t]*</User>" { inuser = 0; print; next }
+            inuser && $$0 ~ "^[ \t]*<Pass[ \t]" { inpass = 1; print "\t<Pass password>"; print "\t\tMethod = SHA256"; print "\t\tHash = " h; print "\t\tSalt = " s; print "\t</Pass>"; next }
+            inpass { if ($$0 ~ "^[ \t]*</Pass>") inpass = 0; next }
+            inuser && $$0 ~ "^[ \t]*Admin[ \t]*=" { print "\tAdmin = true"; next }
+            { print }
+            END {
+              if (!found) {
+                print "<User " u ">"; print "\tAdmin = true"; print "\tNick = " u; print "\tAltNick = " u "_"; print "\tIdent = " u
+                print "\tRealName = ZNC user"; print "\tBuffer = 500"; print "\tLoadModule = chansaver"; print "\tLoadModule = controlpanel"
+                print "\t<Pass password>"; print "\t\tMethod = SHA256"; print "\t\tHash = " h; print "\t\tSalt = " s; print "\t</Pass>"; print "</User>"
+              }
+            }' "$$C" > /tmp/znc.conf.new
+          cat /tmp/znc.conf.new > "$$C"
+          rm -f /tmp/znc.conf.new /login/reset-admin-password
+          echo "PlainKit: the password of $$U was reset to the one in login/admin-password.txt"
+        fi
+        exec /sbin/tini -- /opt/znc/bin/znc --foreground --datadir /znc-data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18144
+    protocol: http
