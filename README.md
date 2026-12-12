@@ -67,6 +67,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Bar Assistant](apps/plainkit-barassistant) | [karlomikus/bar-assistant](https://github.com/karlomikus/bar-assistant) | MIT | 18130 |
 | [Chevereto](apps/plainkit-chevereto) | [chevereto/chevereto](https://github.com/chevereto/chevereto) | AGPL-3.0 | 18131 |
 | [GlitchTip](apps/plainkit-glitchtip) | [glitchtip/glitchtip-backend](https://gitlab.com/glitchtip/glitchtip-backend) | MIT | 18132 |
+| [Tamari](apps/plainkit-tamari) | [alexbates/Tamari](https://github.com/alexbates/Tamari) | GPL-3.0 | 18133 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

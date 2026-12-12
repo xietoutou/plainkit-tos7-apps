@@ -1,0 +1,127 @@
+version: "3.8"
+
+services:
+  plainkit-tamari-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-tamari-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tamari/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-tamari/login:/login
+    # A random password for the first account admin@tamari.example on the
+    # first start, also written to login/admin-password.txt for File Manager.
+    # (Tamari itself keeps its session and token keys in appdata/secrets.)
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/admin_password ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/admin_password
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Tamari (http://NAS-IP:18133)\nE-mail: admin@tamari.example\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/admin_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-tamari:
+    image: alexbates/tamari:1.7.4
+    container_name: plainkit-tamari
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-tamari-secrets:
+        condition: service_healthy
+    ports:
+      - "18133:4888"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tamari/appdata:/app/appdata
+      - /Volume1/DockerAppData/plainkit-tamari/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-tamari/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /logs:mode=1777
+    environment:
+      - HOME=/tmp
+      - PLAINKIT_ADMIN_EMAIL=admin@tamari.example
+    # The same steps as the image's boot.sh (database migrations, default
+    # recipe pictures, gunicorn, here with 2 workers instead of 4 to save
+    # memory). Sign-up is off unless a file named allow-sign-up exists in the
+    # login folder. On the first start the account admin@tamari.example is
+    # created. Password reset without e-mail: a file named reset-admin-password
+    # in the login folder makes the next start set the password of
+    # admin@tamari.example back to the one in login/admin-password.txt, then
+    # the file is removed.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        if [ -e /login/allow-sign-up ]; then
+          export REG_DISABLED=False
+          echo "PlainKit: sign-up is open (login/allow-sign-up exists)"
+        else
+          export REG_DISABLED=True
+        fi
+        [ -d /app/appdata/migrations ] || flask db init
+        flask db migrate
+        flask db upgrade || exit 1
+        mkdir -p /app/appdata/recipe-photos
+        cp -n /rpdocker/default{01..27}.png /app/appdata/recipe-photos/ 2>/dev/null || true
+        python - <<'PY' || exit 1
+        import os, secrets
+        from datetime import datetime
+        from app import app, db
+        from app.models import User, Category, Shoplist
+        email = os.environ["PLAINKIT_ADMIN_EMAIL"]
+        pw = open("/secrets/admin_password").read().strip()
+        with app.app_context():
+            if User.query.count() == 0:
+                u = User(email=email, reg_time=datetime.utcnow(), pref_size=0, pref_sort=0,
+                         pref_picture=0, pref_color=0, pref_theme=0, pref_scaling=0)
+                u.set_password(pw)
+                db.session.add(u)
+                db.session.commit()
+                for c in ["Miscellaneous", "Entrees", "Sides"]:
+                    db.session.add(Category(hex_id=secrets.token_hex(4), label=c, user=u))
+                db.session.add(Shoplist(hex_id=secrets.token_hex(4), label="Miscellaneous", user=u))
+                db.session.commit()
+                print("PlainKit: created the account " + email)
+            if os.path.exists("/login/reset-admin-password"):
+                u = User.query.filter_by(email=email).first()
+                if u is None:
+                    print("PlainKit: password reset failed (is there still an account " + email + "?)")
+                else:
+                    u.set_password(pw)
+                    db.session.commit()
+                    os.remove("/login/reset-admin-password")
+                    print("PlainKit: the password of " + email + " was reset to the one in login/admin-password.txt")
+        PY
+        exec gunicorn -b 0.0.0.0:4888 -w 2 app:app
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4888/login', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18133
+    protocol: http
