@@ -1,0 +1,164 @@
+version: "3.8"
+
+services:
+  plainkit-rustrak-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-rustrak-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-rustrak/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-rustrak/login:/login
+      - /Volume1/DockerAppData/plainkit-rustrak/config:/config
+      - /Volume1/DockerAppData/plainkit-rustrak/launcher:/launcher
+    # Random secrets on the first start: the key that signs the session
+    # cookies and the password of the first account admin@rustrak.local,
+    # which is also written to login/admin-password.txt for File Manager.
+    # config/public-url.txt holds the address shown in the DSN of a project.
+    # A static busybox is copied for the Rustrak image, which has no shell.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/session_secret ] || head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/session_secret
+        [ -s /secrets/admin_password ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/admin_password
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Rustrak (http://NAS-IP:18126)\nE-mail: admin@rustrak.local\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        if [ ! -e /config/public-url.txt ]; then
+          printf 'http://NAS-IP:18126\n' > /config/public-url.txt
+          chmod 644 /config/public-url.txt
+        fi
+        umask 022
+        cp /bin/busybox /launcher/busybox.new && mv -f /launcher/busybox.new /launcher/busybox
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/session_secret && test -s /secrets/admin_password && test -s /login/admin-password.txt && test -x /launcher/busybox"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # Password reset without e-mail: a file named reset-admin-password in the
+  # login folder makes the next start set the password of admin@rustrak.local
+  # back to the one in login/admin-password.txt (Argon2id, the hash Rustrak
+  # stores) and turn off its two-factor sign-in, before Rustrak starts. Then
+  # the file is removed.
+  plainkit-rustrak-reset:
+    image: php:8.4.28-cli-alpine3.25
+    container_name: plainkit-rustrak-reset
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-rustrak-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-rustrak/data:/data
+      - /Volume1/DockerAppData/plainkit-rustrak/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-rustrak/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - sh
+      - -c
+      - |
+        if [ -e /login/reset-admin-password ]; then
+          php -r '
+            $$db = new PDO("sqlite:/data/rustrak.db");
+            $$db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            $$db->exec("PRAGMA busy_timeout = 10000");
+            $$pw = trim(file_get_contents("/secrets/admin_password"));
+            $$hash = password_hash($$pw, PASSWORD_ARGON2ID);
+            $$st = $$db->prepare("UPDATE users SET password_hash = ? WHERE email = ?");
+            $$st->execute([$$hash, "admin@rustrak.local"]);
+            if ($$st->rowCount() !== 1) { fwrite(STDERR, "no user admin@rustrak.local\n"); exit(1); }
+            $$id = $$db->query("SELECT id FROM users WHERE email = '\''admin@rustrak.local'\''")->fetchColumn();
+            $$db->prepare("DELETE FROM user_totp WHERE user_id = ?")->execute([$$id]);
+          ' && rm -f /login/reset-admin-password \
+            && echo "PlainKit: the password of admin@rustrak.local was reset to the one in login/admin-password.txt" \
+            || echo "PlainKit: password reset failed (is there still a user admin@rustrak.local?)"
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test ! -e /login/reset-admin-password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  plainkit-rustrak:
+    image: rustrak/rustrak-server:v0.39.0
+    container_name: plainkit-rustrak
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-rustrak-reset:
+        condition: service_healthy
+    ports:
+      - "18126:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-rustrak/data:/data
+      - /Volume1/DockerAppData/plainkit-rustrak/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-rustrak/config:/config:ro
+      - /Volume1/DockerAppData/plainkit-rustrak/launcher:/launcher:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - RUSTRAK_TELEMETRY=off
+      - DO_NOT_TRACK=1
+      - RUSTRAK_METRICS=off
+    # The Rustrak image has no shell and reads its secrets only from
+    # environment variables. The static busybox copied by the secrets service
+    # reads them from the secrets folder, then the image's own server is
+    # executed unchanged. CREATE_SUPERUSER (the first account) is only passed
+    # before the database exists. PUBLIC_URL is taken from config/public-url.txt
+    # when it is an http(s) address.
+    entrypoint:
+      - /launcher/busybox
+      - sh
+      - -c
+      - |
+        SESSION_SECRET_KEY="$$(/launcher/busybox cat /secrets/session_secret)"
+        export SESSION_SECRET_KEY
+        if [ ! -e /data/rustrak.db ]; then
+          CREATE_SUPERUSER="admin@rustrak.local:$$(/launcher/busybox cat /secrets/admin_password)"
+          export CREATE_SUPERUSER
+        fi
+        url="$$(/launcher/busybox head -n 1 /config/public-url.txt 2>/dev/null | /launcher/busybox tr -d ' \r\t')"
+        if echo "$$url" | /launcher/busybox grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?/?$$'; then
+          PUBLIC_URL="$${url%/}"
+          export PUBLIC_URL
+        fi
+        cd /app
+        exec /app/rustrak
+    command: []
+    healthcheck:
+      test: ["CMD", "/app/rustrak", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18126
+    protocol: http
