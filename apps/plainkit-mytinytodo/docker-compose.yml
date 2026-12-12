@@ -1,0 +1,106 @@
+version: "3.8"
+
+services:
+  plainkit-mytinytodo:
+    image: maxpozdeev/mytinytodo:1.8.7-apache
+    container_name: plainkit-mytinytodo
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18135:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mytinytodo/db:/var/www/html/db
+      - /Volume1/DockerAppData/plainkit-mytinytodo/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/www/html:mode=1777
+      - /var/run/apache2:mode=1777
+      - /var/lock/apache2:mode=1777
+    environment:
+      - MTT_DB_TYPE=sqlite
+    # The image unpacks myTinyTodo into /var/www/html on start and runs Apache
+    # on port 80 as root. Here the program is unpacked into a tmpfs on every
+    # start (the database and its config with the random salt stay in the db
+    # folder), Apache listens on 8080 with a copy of its configuration in /tmp,
+    # and the db folder is closed to the web (Debian's Apache ignores the
+    # .htaccess file there). On the first start the database tables and the
+    # list "Todo" are created (the web setup of 1.8.7 stops with an error
+    # before it adds the list and saves the settings) and password protection
+    # is turned on with a random password, written to login/admin-password.txt.
+    # Password reset: a file named reset-admin-password in the login folder
+    # makes the next start set the password back to the one in that file. If
+    # password protection was switched off in Settings, the next start turns
+    # it on again with that password (the app has no other login).
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        cd /var/www/html
+        tar -xzf /usr/src/mytinytodo.tar.gz -k --strip-components 1 -C ./ 2>/dev/null || true
+        tar -xzf ./ext/extensions.tar.gz -C ./ext/ && rm -f ./ext/extensions.tar.gz
+        if [ ! -e db/docker-config.php ]; then
+          rnd="$$(head -c1m /dev/urandom | sha1sum | head -c40)"
+          sed "s/Put Random Text Here/$$rnd/g" /usr/src/docker-config.php > db/docker-config.php
+        fi
+        ln -sf db/docker-config.php config.php
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          printf 'myTinyTodo (http://NAS-IP:18135)\nPassword: %s\n' "$$(php -r 'echo bin2hex(random_bytes(10));')" > "$$F"
+          chmod 644 "$$F"
+        fi
+        export PLAINKIT_PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        cat > /tmp/plainkit-setup.php <<'PHP'
+        <?php
+        $$_SERVER['REQUEST_METHOD'] = 'POST'; $$_SERVER['HTTP_HOST'] = 'localhost'; $$_SERVER['REQUEST_URI'] = '/setup.php';
+        $$t = str_repeat('p', 36); $$_COOKIE['mtt-s-token'] = $$t; $$_POST = ['install' => 'create', 'stoken' => $$t];
+        chdir('/var/www/html');
+        include '/var/www/html/setup.php';
+        PHP
+        cat > /tmp/plainkit-init.php <<'PHP'
+        <?php
+        $$_SERVER['REQUEST_URI'] = '/'; $$_SERVER['HTTP_HOST'] = 'localhost';
+        chdir('/var/www/html');
+        require_once('/var/www/html/init.php');
+        $$db = DBConnection::instance();
+        $$pw = getenv('PLAINKIT_PW');
+        $$first = !$$db->sq("SELECT COUNT(*) FROM {$$db->prefix}settings WHERE param_key = 'config.json'");
+        if ($$first && !$$db->sq("SELECT COUNT(*) FROM {$$db->prefix}lists")) {
+            $$db->ex("INSERT INTO {$$db->prefix}lists (uuid,name,d_created,taskview,sorting) VALUES (?,?,?,?,?)", array(generateUUID(), 'Todo', time(), 1, 103));
+        }
+        $$reset = file_exists('/login/reset-admin-password');
+        $$off = !$$first && Config::get('password') == '';
+        if ($$first || $$reset || $$off) {
+            if ($$pw == '') { echo "PlainKit: login/admin-password.txt has no Password line\n"; exit(1); }
+            Config::set('password', passwordHash($$pw));
+            Config::save();
+            if ($$reset) { unlink('/login/reset-admin-password'); echo "PlainKit: the password was reset to the one in login/admin-password.txt\n"; }
+            elseif ($$off) { echo "PlainKit: password protection was off, turned it on again with the password in login/admin-password.txt\n"; }
+            else { echo "PlainKit: created the database, the list Todo and the password\n"; }
+        }
+        PHP
+        if [ ! -s db/todolist.db ] || ! php -r '$$d = new SQLite3("db/todolist.db"); exit($$d->querySingle("SELECT COUNT(*) FROM sqlite_master WHERE name = \"settings\"") ? 0 : 1);'; then
+          php /tmp/plainkit-setup.php >/dev/null 2>&1 || true
+        fi
+        php /tmp/plainkit-init.php
+        rm -rf /tmp/apache2 && cp -a /etc/apache2 /tmp/apache2
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-available/000-default.conf
+        printf 'ServerName localhost\n<Directory /var/www/html/db>\n  Require all denied\n</Directory>\n' >> /tmp/apache2/apache2.conf
+        exec apache2-foreground -d /tmp/apache2
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:8080/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18135
+    protocol: http
