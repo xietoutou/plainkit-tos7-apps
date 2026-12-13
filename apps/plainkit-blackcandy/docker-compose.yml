@@ -1,0 +1,110 @@
+version: "3.8"
+
+services:
+  plainkit-blackcandy:
+    image: blackcandy/blackcandy:3.2.2
+    container_name: plainkit-blackcandy
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18153:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-blackcandy/storage:/rails/storage
+      - /Volume1/DockerAppData/plainkit-blackcandy/music:/media:ro
+      - /Volume1/DockerAppData/plainkit-blackcandy/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /rails/tmp:uid=1000,gid=1000,mode=0755
+      - /rails/log:uid=1000,gid=1000,mode=0755
+    environment:
+      - RAILS_ENV=production
+      - MEDIA_PATH=/media
+      - FORCE_SSL=false
+      # Thruster (the web front of the app) listens on 8080 instead of 80,
+      # Puma behind it only on 127.0.0.1:3000.
+      - HTTP_PORT=8080
+      - TARGET_PORT=3000
+      - PORT=3000
+      - RAILS_MAX_THREADS=5
+      - WEB_CONCURRENCY=0
+      - BOOTSNAP_CACHE_DIR=/rails/tmp/cache
+      - HOME=/tmp
+    # Own start script instead of the image's entrypoint (which only adds a
+    # random SECRET_KEY_BASE on every start and runs db:prepare):
+    # - SECRET_KEY_BASE is created once and kept in storage, so sign-ins
+    #   survive a restart.
+    # - On the first start the administrator gets a random password, written
+    #   to login/admin-password.txt for File Manager. The database seed
+    #   creates admin@admin.com with the public password foobar: that account
+    #   is renamed to the e-mail from the file and gets the file's password.
+    # - An empty file login/reset-admin-password sets the password of the
+    #   e-mail in the file back to the file's password on the next start
+    #   (and creates that administrator if it no longer exists), and signs
+    #   that account out everywhere.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        cd /rails
+        umask 077
+        if [ ! -s storage/.secret_key_base ]; then
+          head -c 64 /dev/urandom | od -An -tx1 | tr -d ' \n' > storage/.secret_key_base
+        fi
+        export SECRET_KEY_BASE="$$(cat storage/.secret_key_base)"
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Black Candy (http://NAS-IP:18153)\nEmail: admin@example.com\nPassword: %s\n' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        PLAINKIT_EMAIL=$$(sed -n 's/^Email: *//p' /login/admin-password.txt | head -n 1 | tr -d '\r')
+        PLAINKIT_PW=$$(sed -n 's/^Password: *//p' /login/admin-password.txt | head -n 1 | tr -d '\r')
+        export PLAINKIT_EMAIL PLAINKIT_PW
+        PLAINKIT_FIRST=0
+        [ -s storage/production.sqlite3 ] || PLAINKIT_FIRST=1
+        PLAINKIT_RESET=0
+        [ -e /login/reset-admin-password ] && PLAINKIT_RESET=1
+        export PLAINKIT_FIRST PLAINKIT_RESET
+        ./bin/rails db:prepare
+        if [ "$$PLAINKIT_FIRST" = 1 ] || [ "$$PLAINKIT_RESET" = 1 ]; then
+          cat > /tmp/plainkit-admin.rb <<'RUBY'
+        email = ENV.fetch("PLAINKIT_EMAIL").strip.downcase
+        pw = ENV.fetch("PLAINKIT_PW")
+        raise "no e-mail or password in login/admin-password.txt" if email.empty? || pw.empty?
+        if ENV["PLAINKIT_FIRST"] == "1"
+          seeded = User.find_by(email: "admin@admin.com")
+          if seeded && email != "admin@admin.com" && !User.exists?(email: email)
+            seeded.update!(email: email, password: pw)
+          end
+        end
+        user = User.find_by(email: email) || User.new(email: email)
+        user.password = pw
+        user.is_admin = true
+        user.save!
+        user.sessions.destroy_all if ENV["PLAINKIT_RESET"] == "1"
+        puts "PlainKit: administrator #{email} ready"
+        RUBY
+          if ./bin/rails runner /tmp/plainkit-admin.rb; then
+            rm -f /login/reset-admin-password
+          else
+            echo "PlainKit: setting the administrator password failed, check login/admin-password.txt"
+            [ "$$PLAINKIT_FIRST" = 1 ] && exit 1
+            rm -f /login/reset-admin-password
+          fi
+        fi
+        exec ./bin/thrust ./bin/rails server -b 127.0.0.1 -p 3000
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/up || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18153
+    protocol: http
