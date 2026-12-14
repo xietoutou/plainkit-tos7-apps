@@ -88,6 +88,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [GLPI](apps/plainkit-glpi) | [glpi-project/glpi](https://github.com/glpi-project/glpi) | GPL-3.0-or-later | 18152 |
 | [Black Candy](apps/plainkit-blackcandy) | [blackcandy-org/blackcandy](https://github.com/blackcandy-org/blackcandy) | MIT | 18153 |
 | [Flarum](apps/plainkit-flarum) | [flarum/flarum](https://github.com/flarum/flarum) | MIT | 18154 |
+| [Casdoor](apps/plainkit-casdoor) | [casdoor/casdoor](https://github.com/casdoor/casdoor) | Apache-2.0 | 18155 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

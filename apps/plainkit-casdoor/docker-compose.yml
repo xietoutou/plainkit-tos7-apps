@@ -1,0 +1,129 @@
+version: "3.8"
+
+services:
+  # Casdoor, an identity and single sign-on server (OAuth 2.0, OIDC, SAML,
+  # CAS, LDAP and RADIUS) with a web interface, from the project's own image.
+  # One container, running as uid 1000 with a read-only root file system and
+  # no capabilities. Its data lives in folders on the NAS: data (the SQLite
+  # database), files (files uploaded through a Local File System storage
+  # provider), sessions (sign-in sessions, so a restart signs nobody out) and
+  # login (the first password of the administrator). Casdoor listens on 8000
+  # in the container, published as 18155. Its LDAP (389) and RADIUS (1812)
+  # servers run inside the container but are not published.
+  # The start script:
+  # - on the first start writes login/admin-password.txt with a random
+  #   password and has Casdoor create its administrator built-in/admin with
+  #   it (without it Casdoor leaves the password empty and lets the first
+  #   visitor choose one),
+  # - passes an address from data/base-url.txt to Casdoor when one is set
+  #   (otherwise Casdoor follows the address in the browser),
+  # - with a file named reset-admin-password in the login folder, recreates
+  #   built-in/admin with the password from login/admin-password.txt (an
+  #   administrator again, not blocked, without two-factor sign-in) through
+  #   Casdoor's own init data file, signs everyone out and removes the file.
+  plainkit-casdoor:
+    image: casbin/casdoor:v4.37.0
+    container_name: plainkit-casdoor
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18155:8000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-casdoor/data:/data
+      - /Volume1/DockerAppData/plainkit-casdoor/files:/files
+      - /Volume1/DockerAppData/plainkit-casdoor/sessions:/tmp
+      - /Volume1/DockerAppData/plainkit-casdoor/login:/login
+    tmpfs:
+      - /logs:mode=1777
+    environment:
+      - driverName=sqlite
+      - dataSourceName=file:/data/casdoor.db?cache=shared&_pragma=busy_timeout(10000)
+      - dbName=casdoor
+      - logConfig={"adapter":"console"}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          printf 'Casdoor (http://NAS-IP:18155)\nOrganization: built-in\nUser: admin\nPassword: Cd-%s\n' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$$F"
+          chmod 644 "$$F"
+        fi
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
+        case "$$P" in
+          *'"'* | *'\'* | ????????*) ;;
+          *) P= ;;
+        esac
+        case "$$P" in
+          '' | *'"'* | *'\'*)
+            echo "PlainKit: login/admin-password.txt needs a Password line with at least 8 characters, without quotes or backslashes"
+            exit 1 ;;
+        esac
+        # Only used when Casdoor creates built-in/admin, on the first start.
+        export initAdminPassword="$$P"
+        # Casdoor builds its own address (OIDC issuer, callback and logout
+        # links) from the address in the request: http for an IP address or a
+        # name without dots, https for a name with dots. A fixed address can be
+        # set in data/base-url.txt, it is read at the next start.
+        B=/data/base-url.txt
+        if [ ! -e "$$B" ]; then
+          printf '%s\n' '# Optional. The address Casdoor uses for itself (OIDC issuer, callback and logout links), read at the next start.' \
+            '# Without it Casdoor follows the address in the browser, http for an IP address or a name without dots, https for a name with dots.' \
+            '# Example: http://nas.local:18155 (one line, no slash at the end)' > "$$B"
+          chmod 644 "$$B"
+        fi
+        U=$$(grep -v '^[[:space:]]*#' "$$B" | tr -d '\r' | sed -n '/[^[:space:]]/{s/^[[:space:]]*//;s/[[:space:]]*$$//;p;q;}')
+        if [ -n "$$U" ]; then
+          if echo "$$U" | grep -Eq '^https?://[A-Za-z0-9.:_-]+(/[A-Za-z0-9._~/-]*)?$$'; then
+            export origin="$${U%/}"
+            echo "PlainKit: Casdoor uses the address $$origin from data/base-url.txt"
+          else
+            echo "PlainKit: data/base-url.txt does not hold an address like http://nas.local:18155, it is ignored"
+          fi
+        fi
+        if [ -e /login/reset-admin-password ]; then
+          if [ -s /data/casdoor.db ]; then
+            J=/data/.plainkit-reset.json
+            printf '{"users":[{"owner":"built-in","name":"admin","type":"normal-user","password":"%s","displayName":"Admin","avatar":"https://cdn.casbin.org/img/casbin.svg","email":"admin@example.com","isAdmin":true,"signupApplication":"app-built-in","registerType":"Add User","registerSource":"built-in/admin"}]}' "$$P" > "$$J"
+            initDataFile="$$J" initDataNewOnly=false initDataMerge=false /server &
+            PID=$$!
+            ok=
+            for i in $$(seq 1 60); do
+              sleep 2
+              kill -0 "$$PID" 2>/dev/null || break
+              if wget -q -O /dev/null http://127.0.0.1:8000/api/health; then ok=1; break; fi
+            done
+            kill "$$PID" 2>/dev/null || true
+            wait "$$PID" 2>/dev/null || true
+            rm -f "$$J"
+            if [ -n "$$ok" ]; then
+              find /tmp -mindepth 1 -delete
+              echo "PlainKit: built-in/admin was recreated with the password from login/admin-password.txt and everyone was signed out"
+            else
+              echo "PlainKit: the password reset failed, Casdoor starts anyway"
+            fi
+          else
+            echo "PlainKit: no database yet, the administrator is created with the password from login/admin-password.txt"
+          fi
+          rm -f /login/reset-admin-password
+        fi
+        unset P
+        exec /server
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8000/api/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18155
+    protocol: http
