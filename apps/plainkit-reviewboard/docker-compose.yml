@@ -1,0 +1,281 @@
+version: "3.8"
+
+services:
+  # Runs first, with the Review Board image: random secrets on the first start
+  # (the database password and the password of the Review Board
+  # administrator, written to login/admin-password.txt for File Manager).
+  plainkit-reviewboard-secrets:
+    image: beanbag/reviewboard:8.1
+    container_name: plainkit-reviewboard-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-reviewboard/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-reviewboard/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      # The image declares /site as a volume: without this every new
+      # container of this service would leave an empty anonymous volume.
+      - /site
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Review Board (http://NAS-IP:18156)\nUser: admin\nEmail: admin@example.com\nPassword: Rb-%s\n' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        touch /tmp/ready
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready && test -s /secrets/db_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-reviewboard-db:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-reviewboard-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-reviewboard-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-reviewboard/db:/var/lib/postgresql
+      - /Volume1/DockerAppData/plainkit-reviewboard/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=reviewboard
+      - POSTGRES_USER=reviewboard
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reviewboard -d reviewboard"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Review Board itself (gunicorn on 8080 inside the network, not published).
+  # It runs as uid 1000 with a read-only root file system and no
+  # capabilities, its site folder (settings, data, uploaded and static files)
+  # is the site folder on the NAS. Instead of the image's start script (root,
+  # an administrator admin with the password admin) this one:
+  # - waits for the database, then on the first start runs rb-site install
+  #   with the administrator from login/admin-password.txt, a file cache in
+  #   /tmp and the placeholder server name plainkit-reviewboard.invalid
+  #   (see the web service), and makes settings_local.py read the database
+  #   password from the secrets folder,
+  # - on later starts runs rb-site upgrade, as the image does,
+  # - with a file named reset-admin-password in the login folder, gives the
+  #   user from the login file its password again (the user is created when
+  #   missing), makes it an active administrator and removes its sessions and
+  #   API tokens.
+  plainkit-reviewboard:
+    image: beanbag/reviewboard:8.1
+    container_name: plainkit-reviewboard
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-reviewboard-db:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-reviewboard/site:/site
+      - /Volume1/DockerAppData/plainkit-reviewboard/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-reviewboard/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - REVIEWBOARD_SITEDIR=/site
+      # The image has no user with uid 1000: Python takes the user name from
+      # these variables instead of the user database.
+      - USER=reviewboard
+      - LOGNAME=reviewboard
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 022
+        S=/site
+        F=/login/admin-password.txt
+        U=$$(sed -n 's/^User:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
+        E=$$(sed -n 's/^Email:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
+        if ! echo "$$U" | grep -Eq '^[A-Za-z0-9_.@+-]{1,30}$$' || ! echo "$$E" | grep -Eq '^[^@[:space:]]+@[^@[:space:]]+$$' || [ $${#P} -lt 8 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line (letters, digits and _ . @ + -), an Email line and a Password line (at least 8 characters)"
+          exit 1
+        fi
+        DBPW=$$(cat /secrets/db_password)
+        until PGPASSWORD="$$DBPW" psql -h plainkit-reviewboard-db -U reviewboard reviewboard -c '\q' > /dev/null 2>&1; do
+          echo "PlainKit: waiting for the database"; sleep 2
+        done
+        if [ ! -e "$$S/conf/settings_local.py" ]; then
+          rb-site install --noinput --copy-media --opt-out-support-data \
+            --sitelist /tmp/sitelist --allow-non-empty-sitedir \
+            --domain-name plainkit-reviewboard.invalid --web-server-port 80 --allowed-host '*' \
+            --company "" \
+            --db-type postgresql --db-host plainkit-reviewboard-db --db-name reviewboard \
+            --db-user reviewboard --db-pass "$$DBPW" \
+            --cache-type file --cache-info /tmp/rb-cache \
+            --admin-user "$$U" --admin-password "$$P" --admin-email "$$E" \
+            "$$S"
+          # The database password is read from the secrets folder when
+          # Review Board starts instead of being kept in settings_local.py.
+          python - "$$S/conf/settings_local.py" <<'PY'
+        import re, sys
+        p = sys.argv[1]
+        t = open(p).read()
+        t = re.sub(r'"PASSWORD": ".*?",', '"PASSWORD": open("/secrets/db_password").read().strip(),', t, count=1)
+        t += "LOGGING_TO_STDOUT = True\n"
+        open(p, "w").write(t)
+        PY
+          chmod 600 "$$S/conf/settings_local.py"
+          echo "PlainKit: installed Review Board with the administrator $$U and the password from login/admin-password.txt"
+        else
+          rb-site upgrade --copy-media "$$S"
+          rb-site manage "$$S" install-extension-media -- --force
+        fi
+        unset DBPW
+        # A file named reset-admin-password in the login folder: the user from
+        # the login file gets the password from the file again, becomes an
+        # active administrator and is signed out everywhere (sessions and API
+        # tokens). A user that does not exist yet is created.
+        if [ -e /login/reset-admin-password ]; then
+          if PLAINKIT_U="$$U" PLAINKIT_E="$$E" PLAINKIT_P="$$P" rb-site manage "$$S" shell -- -c '
+        import os
+        from django.contrib.auth.models import User
+        from django.contrib.sessions.models import Session
+        from reviewboard.webapi.models import WebAPIToken
+        u, e, p = os.environ["PLAINKIT_U"], os.environ["PLAINKIT_E"], os.environ["PLAINKIT_P"]
+        user = User.objects.filter(username=u).first()
+        what = "the password of %s was reset to the one in login/admin-password.txt" % u
+        if user is None:
+            user = User(username=u, email=e)
+            what = "created the administrator %s with the password from login/admin-password.txt" % u
+        user.set_password(p)
+        user.is_active = True
+        user.is_staff = True
+        user.is_superuser = True
+        user.save()
+        for s in Session.objects.all():
+            if str(s.get_decoded().get("_auth_user_id")) == str(user.pk):
+                s.delete()
+        WebAPIToken.objects.filter(user=user).delete()
+        print("PlainKit: %s, it is an administrator and was signed out everywhere" % what)
+        '; then :; else echo "PlainKit: the password reset failed"; fi
+          rm -f /login/reset-admin-password
+        fi
+        unset P PLAINKIT_P
+        exec gunicorn --bind=0.0.0.0:8080 --worker-tmp-dir=/tmp --log-file=- \
+          --timeout=120 --workers=2 --threads=8 reviewboard.wsgi
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/api/',timeout=8)\""]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
+
+  # nginx (the unprivileged image, uid 1000, read-only) on 8080, published as
+  # 18156: serves the static and uploaded files from site/htdocs and passes
+  # everything else to Review Board, as in Review Board's own Docker setup.
+  plainkit-reviewboard-web:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+    container_name: plainkit-reviewboard-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-reviewboard:
+        condition: service_healthy
+    ports:
+      - "18156:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-reviewboard/site/htdocs:/htdocs:ro
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr error;
+        events {}
+        http {
+          include /etc/nginx/mime.types;
+          default_type application/octet-stream;
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          access_log off;
+          server_tokens off;
+          client_max_body_size 64m;
+          server {
+            listen 8080;
+            location /static/ {
+              alias /htdocs/static/;
+              expires max;
+            }
+            location /media/ {
+              alias /htdocs/media/;
+            }
+            location /errordocs/ {
+              alias /htdocs/errordocs/;
+            }
+            location / {
+              proxy_pass http://plainkit-reviewboard:8080;
+              # Review Board writes some links (file attachments, their
+              # thumbnails and downloads) with its server address. It is
+              # installed with the placeholder plainkit-reviewboard.invalid,
+              # replaced here with the address in the browser. Once a server
+              # address is set under Administration, General Settings, the
+              # placeholder no longer appears and nothing is replaced.
+              proxy_set_header Accept-Encoding "";
+              proxy_redirect http://plainkit-reviewboard.invalid/ $$scheme://$$http_host/;
+              sub_filter 'http://plainkit-reviewboard.invalid/' '$$scheme://$$http_host/';
+              sub_filter_once off;
+              # The API answers with its own JSON types (application/vnd.reviewboard.org...).
+              sub_filter_types *;
+              proxy_set_header Host $$http_host;
+              proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+              proxy_set_header X-Forwarded-Proto $$scheme;
+              proxy_read_timeout 120s;
+            }
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18156
+    protocol: http
