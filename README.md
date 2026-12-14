@@ -90,6 +90,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Flarum](apps/plainkit-flarum) | [flarum/flarum](https://github.com/flarum/flarum) | MIT | 18154 |
 | [Casdoor](apps/plainkit-casdoor) | [casdoor/casdoor](https://github.com/casdoor/casdoor) | Apache-2.0 | 18155 |
 | [Review Board](apps/plainkit-reviewboard) | [reviewboard/reviewboard](https://github.com/reviewboard/reviewboard) | MIT | 18156 |
+| [LibreNMS](apps/plainkit-librenms) | [librenms/librenms](https://github.com/librenms/librenms) | GPL-3.0 | 18157 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

@@ -1,0 +1,255 @@
+version: "3.8"
+
+services:
+  # Runs first, with the MariaDB image: random database passwords and the
+  # password of the LibreNMS administrator on the first start (written to
+  # login/admin-password.txt for File Manager).
+  plainkit-librenms-secrets:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-librenms-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-librenms/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-librenms/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      # The image declares /var/lib/mysql as a volume: without this every
+      # new container of this service would leave an empty anonymous volume.
+      - /var/lib/mysql
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'LibreNMS (http://NAS-IP:18157)\nUser: admin\nEmail: admin@example.com\nPassword: Ln-%s\n' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        touch /tmp/ready
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready && test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-librenms-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-librenms-db
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-librenms-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-librenms/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-librenms/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=librenms
+      - MARIADB_USER=librenms
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--innodb-file-per-table=1", "--lower-case-table-names=0"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # LibreNMS, the official image. The program stays in the image; the data
+  # folder holds the RRD graphs, the log, the application key (data/.env)
+  # and optional extra PHP settings (data/config/*.php). It runs as uid
+  # 1000, the image's own librenms user. Instead of the image's s6 start
+  # (root), this script:
+  # - writes LibreNMS's .env (database password read from secrets) and the
+  #   PHP-FPM and nginx settings under /tmp, the same settings the image
+  #   uses;
+  # - updates the database schema, creates the administrator from
+  #   login/admin-password.txt when there is no user yet (no first-run
+  #   wizard, no default password);
+  # - runs nginx, PHP-FPM, the LibreNMS dispatcher (polling, discovery,
+  #   alerts) and the scheduler (artisan schedule:run every minute,
+  #   daily.sh once a day); if one of them stops the container exits and
+  #   Docker restarts it.
+  # Ping: the image's /usr/sbin/fping carries the file capability
+  # cap_net_raw, which cannot be used without capabilities. A plain copy
+  # in the librenms user's home is used instead: it pings through the
+  # unprivileged ICMP sockets that Docker allows in every container
+  # (net.ipv4.ping_group_range), so no capability is needed.
+  # Forgotten password: create the file login/reset-admin-password and
+  # restart the app. The user from the login file gets the password from
+  # the file again (the user is created when missing), becomes an enabled
+  # administrator, and its sessions and API tokens are removed.
+  plainkit-librenms:
+    image: librenms/librenms:26.11.0
+    container_name: plainkit-librenms
+    # The dispatcher registers itself under the host name.
+    hostname: plainkit-librenms
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-librenms-db:
+        condition: service_healthy
+    ports:
+      - "18157:8000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-librenms/data:/data
+      - /Volume1/DockerAppData/plainkit-librenms/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-librenms/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - TZ=UTC
+      - HOME=/tmp
+      - PHP_INI_SCAN_DIR=/etc/php84/conf.d:/tmp/php.d
+      - PYTHONUNBUFFERED=1
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 022
+        L=/opt/librenms
+        cd "$$L"
+        F=/login/admin-password.txt
+        U=$$(sed -n 's/^User:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
+        E=$$(sed -n 's/^Email:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
+        if ! echo "$$U" | grep -Eq '^[A-Za-z0-9_.@-]{1,30}$$' || ! echo "$$E" | grep -Eq '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$$' || [ $${#P} -lt 8 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line (letters, digits and _ . @ -), an Email line and a Password line (at least 8 characters)"
+          exit 1
+        fi
+        DBPW=$$(cat /secrets/db_password)
+        DB=plainkit-librenms-db
+
+        # PHP, PHP-FPM and nginx settings (from the image's templates).
+        mkdir -p /tmp/php.d /tmp/run /tmp/nginx
+        printf 'memory_limit = 256M\ndate.timezone = %s\nmax_input_vars = 1000\n' "$${TZ:-UTC}" > /tmp/php.d/zz-plainkit.ini
+        sed -e 's/@OPCACHE_MEM_SIZE@/128/' /tpls/etc/php84/conf.d/opcache.ini > /tmp/php.d/zz-opcache.ini
+        sed -e 's/@MEMORY_LIMIT@/256M/' -e 's/@UPLOAD_MAX_SIZE@/16M/' -e 's/@CLEAR_ENV@/yes/' \
+            -e 's/@FPM_PM_MAX_CHILDREN@/15/' -e 's/@FPM_PM_START_SERVERS@/2/' \
+            -e 's/@FPM_PM_MIN_SPARE_SERVERS@/1/' -e 's/@FPM_PM_MAX_SPARE_SERVERS@/6/' \
+            -e 's#/var/run/php-fpm/#/tmp/run/#' /tpls/etc/php84/php-fpm.d/www.conf > /tmp/php-fpm.conf
+        sed -e 's#@UPLOAD_MAX_SIZE@#16M#' -e 's#@REAL_IP_FROM@#0.0.0.0/32#' \
+            -e 's#@REAL_IP_HEADER@#X-Forwarded-For#' -e 's#@LOG_IP_VAR@#remote_addr#' \
+            -e 's#/var/run/nginx/#/tmp/run/#' -e 's#/var/run/php-fpm/#/tmp/run/#' \
+            -e 's#include mime.types;#include /etc/nginx/mime.types;#' \
+            -e 's#include fastcgi_params;#include /etc/nginx/fastcgi_params;#' \
+            -e 's#^worker_processes auto;#worker_processes 2;#' \
+            -e 's#^error_log /proc/self/fd/2 info;#error_log stderr warn;#' \
+            -e '/listen \[::\]:/d' /tpls/etc/nginx/nginx.conf > /tmp/nginx.conf
+
+        # Data folder: graphs, log, application key and node id.
+        mkdir -p /data/config /data/logs /data/rrd
+        chmod 775 /data/rrd
+        touch /data/logs/librenms.log
+        if [ ! -s /data/.env ]; then
+          printf 'APP_KEY=base64:%s\nNODE_ID=%s\n' "$$(head -c 32 /dev/urandom | base64)" "$$(php -r 'echo uniqid();')" > /data/.env.new
+          mv /data/.env.new /data/.env
+        fi
+        rm -rf "$$L/logs"
+        ln -sfn /data/logs "$$L/logs"
+        { printf 'APP_URL=/\nDB_HOST=%s\nDB_PORT=3306\nDB_DATABASE=librenms\nDB_USERNAME=librenms\nDB_PASSWORD="%s"\nSESSION_DRIVER=database\n' "$$DB" "$$DBPW"
+          grep -E '^(APP_KEY|NODE_ID)=' /data/.env; } > "$$L/.env"
+        chmod 600 "$$L/.env"
+        S="$$L/database/seeders/config"
+        printf "install_dir: '%s'\nlog_dir: /data/logs\nrrd_dir: /data/rrd\n" "$$L" > "$$S/directories.yaml"
+        printf "own_hostname: 'librenms'\nbase_url: '/'\n" > "$$S/server.yaml"
+        printf 'user: librenms\ngroup: librenms\n' > "$$S/user.yaml"
+        cp -f /usr/sbin/fping /home/librenms/fping
+        printf '#!/bin/sh\nexec /home/librenms/fping -6 "$$@"\n' > /home/librenms/fping6
+        chmod 755 /home/librenms/fping /home/librenms/fping6
+        printf 'fping: /home/librenms/fping\nfping6: /home/librenms/fping6\n' > "$$S/fping.yaml"
+        printf 'ipmitool: /usr/sbin/ipmitool\n' > "$$S/ipmitool.yaml"
+        printf 'show_services: true\nnagios_plugins: /usr/lib/monitoring-plugins\n' > "$$S/services.yaml"
+        printf 'rrdtool_version: "1.7.2"\n' > "$$S/rrdtool.yaml"
+        printf 'service_update_enabled: false\nservice_watchdog_enabled: false\n' > "$$S/dispatcher.yaml"
+        rm -f "$$L"/config.d/*
+        printf '<?php\n$$config["update"] = 0;\n' > "$$L/config.d/autoupdate.php"
+        printf '<?php\n$$config["fping"] = "/home/librenms/fping";\n$$config["fping6"] = "/home/librenms/fping6";\n' > "$$L/config.d/fping.php"
+
+        until mariadb -h "$$DB" -u librenms -p"$$DBPW" librenms -e 'SELECT 1' > /dev/null 2>&1; do
+          echo "PlainKit: waiting for the database"; sleep 2
+        done
+        ./lnms migrate --force --no-ansi --no-interaction
+        php artisan db:seed --force --no-ansi --no-interaction
+        php artisan cache:clear --no-interaction
+        php artisan config:cache --no-interaction
+
+        N=$$(mariadb -h "$$DB" -u librenms -p"$$DBPW" librenms -N -e 'SELECT COUNT(*) FROM users')
+        if [ "$$N" = "0" ]; then
+          ./lnms user:add --no-interaction --role=admin --email="$$E" --password="$$P" -- "$$U"
+          echo "PlainKit: administrator $$U created"
+        fi
+        if [ -e /login/reset-admin-password ]; then
+          U="$$U" E="$$E" P="$$P" php -r '
+            require "vendor/autoload.php";
+            $$app = require "bootstrap/app.php";
+            $$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            $$u = App\Models\User::where("username", getenv("U"))->first();
+            if (!$$u) { $$u = new App\Models\User(); $$u->username = getenv("U"); $$u->realname = ""; $$u->descr = ""; $$u->email = getenv("E"); $$u->auth_type = "mysql"; }
+            $$u->setPassword(getenv("P"));
+            $$u->enabled = 1;
+            $$u->remember_token = null;
+            $$u->save();
+            $$u->syncRoles(["admin"]);
+            Illuminate\Support\Facades\DB::table("sessions")->where("user_id", $$u->user_id)->delete();
+            Illuminate\Support\Facades\DB::table("personal_access_tokens")->where("tokenable_type", $$u->getMorphClass())->where("tokenable_id", $$u->user_id)->delete();
+            echo "PlainKit: password of ", $$u->username, " reset\n";'
+          rm -f /login/reset-admin-password
+        fi
+
+        php-fpm84 -F -y /tmp/php-fpm.conf &
+        nginx -e stderr -c /tmp/nginx.conf -g 'daemon off;' &
+        python3 ./librenms-service.py &
+        (
+          while :; do
+            sleep $$((60 - $$(date +%s) % 60))
+            php artisan schedule:run --no-ansi --no-interaction > /dev/null 2>&1 || true
+            D=$$(date +%F)
+            if [ "$$(cat /tmp/daily 2>/dev/null)" != "$$D" ] && [ "$$(date +%H%M)" -ge 0015 ]; then
+              echo "$$D" > /tmp/daily
+              bash daily.sh > /dev/null 2>&1 || true
+              # Keep each log under about 20 MB (one older copy is kept).
+              for f in /data/logs/*.log; do
+                if [ "$$(stat -c %s "$$f")" -gt 20000000 ]; then mv -f "$$f" "$$f.1"; touch "$$f"; fi
+              done
+            fi
+          done
+        ) &
+        wait -n
+        echo "PlainKit: a LibreNMS process stopped, restarting the container"
+        exit 1
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8000/login || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
+x-app-meta:
+  web:
+    port: 18157
+    protocol: http
