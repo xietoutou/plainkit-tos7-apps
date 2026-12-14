@@ -1,0 +1,288 @@
+version: "3.8"
+
+services:
+  # Runs first, with the Flarum image: random secrets on the first start (the
+  # database passwords and the password of the forum administrator, written
+  # to login/admin-password.txt for File Manager).
+  plainkit-flarum-secrets:
+    image: crazymax/flarum:2.0.2
+    container_name: plainkit-flarum-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-flarum/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-flarum/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      # The image declares /data as a volume: without this every new
+      # container of this service would leave an empty anonymous volume.
+      - /data
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Flarum (http://NAS-IP:18154)\nUser: admin\nEmail: admin@example.com\nPassword: Fl-%s\n' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        touch /tmp/ready
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready && test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-flarum-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-flarum-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-flarum-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-flarum/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-flarum/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=flarum
+      - MARIADB_USER=flarum
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Flarum (PHP-FPM with nginx), the image maintained by CrazyMax. The
+  # program stays in the image, everything Flarum writes is in the data
+  # folder on the NAS (assets: uploaded logo, favicon and compiled
+  # JavaScript and CSS, storage: sessions, cache and logs, extensions: the
+  # list of extra extensions and their download cache). It runs as uid 1000
+  # with no capabilities. Instead of the image's start script (s6 as root,
+  # a default administrator flarum with the password flarum), this one:
+  # - writes Flarum's config.php on every start: the database password is
+  #   read from the secrets folder, the forum address follows the address in
+  #   the browser unless one is set in data/base-url.txt,
+  # - on the first start runs Flarum's command line installer with the
+  #   administrator from login/admin-password.txt,
+  # - installs the extensions listed in data/extensions/list with Composer
+  #   (one package per line, as in the image's own mechanism) and removes
+  #   the ones taken off the list. It also installs the security releases
+  #   2.0.3 of the bundled extensions mentions and realtime, which are newer
+  #   than the image,
+  # - runs Flarum's database migrations and clears its cache, as the image
+  #   does, and runs Flarum's scheduler every minute,
+  # - with a file named reset-admin-password in the login folder, sets the
+  #   password of the user named in the file back to the one in the file,
+  #   confirms its e-mail, adds it to the Admin group, lifts a suspension and
+  #   signs it out everywhere. A user that does not exist yet is created.
+  # nginx and PHP-FPM run from configuration files written to /tmp, nginx
+  # listens on 8080, published as 18154.
+  plainkit-flarum:
+    image: crazymax/flarum:2.0.2
+    container_name: plainkit-flarum
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-flarum-db:
+        condition: service_healthy
+    ports:
+      - "18154:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-flarum/data:/data
+      - /Volume1/DockerAppData/plainkit-flarum/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-flarum/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - COMPOSER_HOME=/tmp/composer
+      - COMPOSER_CACHE_DIR=/data/extensions/.cache
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 022
+        cd /opt/flarum
+        F=/login/admin-password.txt
+        U="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        E="$$(sed -n 's/^Email: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        P="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if ! printf '%s' "$$U" | grep -Eq '^[A-Za-z0-9_-]{3,30}$$' || ! printf '%s' "$$E" | grep -q '^[^@ ]\+@[^@ ]\+$$' || [ $${#P} -lt 8 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line (3 to 30 letters, digits, - or _), an Email line and a Password line (at least 8 characters)"; exit 1
+        fi
+        # Data folders, linked into the program folder as the image does.
+        mkdir -p /data/assets /data/storage /data/extensions/.cache
+        touch /data/extensions/list
+        [ -L public/assets ] || { cp -Rn public/assets/. /data/assets/; rm -rf public/assets; ln -s /data/assets public/assets; }
+        [ -L storage ] || { cp -Rn storage/. /data/storage/; rm -rf storage; ln -s /data/storage storage; }
+        for d in cache formatter less locale logs sessions tmp views; do mkdir -p /data/storage/$$d; done
+        if [ ! -e /data/base-url.txt ]; then
+          printf '%s\n' '# Optional: the fixed address of the forum, for example https://forum.example.com' \
+            '# Without one, links and e-mails use the address that the browser opened.' \
+            '# Set one when the forum can be reached from the internet. It applies from the next page view.' > /data/base-url.txt
+        fi
+        cat > config.php <<'EOF'
+        <?php
+        $$plainkitUrl = 'http://localhost:18154';
+        $$plainkitFixed = false;
+        foreach ((@file('/data/base-url.txt', FILE_IGNORE_NEW_LINES) ?: []) as $$plainkitLine) {
+            $$plainkitLine = trim($$plainkitLine);
+            if ($$plainkitLine !== '' && $$plainkitLine[0] !== '#') { $$plainkitUrl = rtrim($$plainkitLine, '/'); $$plainkitFixed = true; break; }
+        }
+        if (!$$plainkitFixed && isset($$_SERVER['HTTP_HOST'])
+            && preg_match('/^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$$/', $$_SERVER['HTTP_HOST'])) {
+            $$plainkitUrl = 'http://' . $$_SERVER['HTTP_HOST'];
+        }
+        return array (
+          'debug' => false,
+          'database' => array (
+            'driver' => 'mariadb',
+            'host' => 'plainkit-flarum-db',
+            'port' => 3306,
+            'database' => 'flarum',
+            'username' => 'flarum',
+            'password' => trim((string) @file_get_contents('/secrets/db_password')),
+            'charset' => 'utf8mb4',
+            'collation' => 'utf8mb4_unicode_ci',
+            'prefix' => 'flarum_',
+            'strict' => false,
+            'engine' => 'InnoDB',
+            'prefix_indexes' => true,
+          ),
+          'url' => $$plainkitUrl,
+          'paths' => array ('api' => 'api', 'admin' => 'admin'),
+          'headers' => array ('poweredByHeader' => true, 'referrerPolicy' => 'same-origin'),
+          'cookie' => array ('samesite' => 'lax'),
+        );
+        EOF
+        # Flarum's command line compiles the CSS of every language, more than
+        # PHP's default 128 MB allow once a language pack is installed.
+        fl() { php -d memory_limit=512M flarum "$$@"; }
+        DBPW="$$(tr -d '\r\n' < /secrets/db_password)"
+        for i in $$(seq 1 60); do
+          if mariadb -h plainkit-flarum-db -u flarum -p"$$DBPW" -e 'SELECT 1' flarum > /dev/null 2>&1; then break; fi
+          sleep 2
+        done
+        TABLES="$$(mariadb -h plainkit-flarum-db -u flarum -p"$$DBPW" -Nse 'SHOW TABLES' flarum | wc -l)"
+        if [ "$$TABLES" -eq 0 ]; then
+          mv config.php /tmp/config.php.plainkit
+          (umask 077
+           printf 'debug: false\nbaseUrl: http://localhost:18154\ndatabaseConfiguration:\n  driver: mariadb\n  host: plainkit-flarum-db\n  database: flarum\n  username: flarum\n  password: "%s"\n  prefix: flarum_\n  port: 3306\nadminUser:\n  username: "%s"\n  password: "%s"\n  password_confirmation: "%s"\n  email: "%s"\nsettings:\n  forum_title: My Forum\n  mail_driver: log\n' \
+             "$$DBPW" "$$U" "$$P" "$$P" "$$E" > /tmp/install.yml)
+          if ! fl install --file=/tmp/install.yml > /tmp/install.log 2>&1; then
+            rm -f /tmp/install.yml; cat /tmp/install.log; exit 1
+          fi
+          rm -f /tmp/install.yml /tmp/install.log
+          mv -f /tmp/config.php.plainkit config.php
+          touch /data/assets/rev-manifest.json
+          echo "PlainKit: installed Flarum with the administrator $$U and the password from login/admin-password.txt"
+        fi
+        # Extra extensions from data/extensions/list (one Composer package
+        # per line, optionally package:version, # starts a comment), and
+        # the security releases of two bundled extensions that are newer
+        # than the image (Flarum 2.0.3 advisories for mentions and realtime).
+        WANT="$$( (sed 's/#.*//; s/[[:space:]]//g; /^$$/d' /data/extensions/list; printf '%s\n' 'flarum/mentions:^2.0.3' 'flarum/realtime:^2.0.3') | sort -u)"
+        HAVE="$$(cat .plainkit-extensions 2>/dev/null || true)"
+        if [ "$$WANT" != "$$HAVE" ]; then
+          GONE="$$(comm -23 <(printf '%s\n' "$$HAVE" | sed 's/:.*//; /^$$/d' | sort -u) <(printf '%s\n' "$$WANT" | sed 's/:.*//; /^$$/d' | sort -u))"
+          OK=1
+          if [ -n "$$GONE" ]; then
+            echo "PlainKit: removing extensions: $$(echo $$GONE)"
+            composer remove --no-interaction --no-scripts --update-no-dev $$GONE || OK=0
+          fi
+          if [ -n "$$WANT" ]; then
+            echo "PlainKit: installing extensions and security updates: $$(echo $$WANT)"
+            composer require --no-interaction --no-scripts --update-no-dev $$(printf '%s\n' "$$WANT" | sed '/:/!s/$$/:*/') || OK=0
+          fi
+          if [ "$$OK" = 1 ]; then printf '%s' "$$WANT" > .plainkit-extensions; else echo "PlainKit: installing or removing extensions failed (no internet?), Flarum starts without the change and tries again on the next start"; fi
+        fi
+        fl migrate --no-interaction
+        fl cache:clear > /dev/null || echo "PlainKit: clearing Flarum's cache failed, it is rebuilt on the next page view"
+        # A failed reset is logged and Flarum starts anyway.
+        if [ -e /login/reset-admin-password ]; then
+          if PLAINKIT_U="$$U" PLAINKIT_E="$$E" PLAINKIT_P="$$P" PLAINKIT_DBPW="$$DBPW" php -r '
+            $$db = new PDO("mysql:host=plainkit-flarum-db;port=3306;dbname=flarum;charset=utf8mb4", "flarum", getenv("PLAINKIT_DBPW"), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $$u = getenv("PLAINKIT_U"); $$e = getenv("PLAINKIT_E");
+            $$h = password_hash(getenv("PLAINKIT_P"), PASSWORD_BCRYPT);
+            $$q = $$db->prepare("SELECT id, username FROM flarum_users WHERE username = ?");
+            $$q->execute([$$u]);
+            $$row = $$q->fetch(PDO::FETCH_NUM);
+            if ($$row) {
+              $$db->prepare("UPDATE flarum_users SET password = ?, is_email_confirmed = 1 WHERE id = ?")->execute([$$h, $$row[0]]);
+              $$what = "the password of $$u was reset to the one in login/admin-password.txt";
+            } else {
+              $$q = $$db->prepare("SELECT COUNT(*) FROM flarum_users WHERE email = ?");
+              $$q->execute([$$e]);
+              if ($$q->fetchColumn() > 0) { $$e = strtolower($$u) . "@example.com"; }
+              $$db->prepare("INSERT INTO flarum_users (username, email, is_email_confirmed, password, joined_at) VALUES (?, ?, 1, ?, UTC_TIMESTAMP())")->execute([$$u, $$e, $$h]);
+              $$row = [$$db->lastInsertId(), $$u];
+              $$what = "created the administrator $$u ($$e) with the password from login/admin-password.txt";
+            }
+            $$id = (int) $$row[0];
+            $$db->prepare("INSERT IGNORE INTO flarum_group_user (user_id, group_id) VALUES (?, 1)")->execute([$$id]);
+            try { $$db->prepare("UPDATE flarum_users SET suspended_until = NULL WHERE id = ?")->execute([$$id]); } catch (PDOException $$x) {}
+            $$db->prepare("DELETE FROM flarum_access_tokens WHERE user_id = ?")->execute([$$id]);
+            $$db->prepare("DELETE FROM flarum_password_tokens WHERE user_id = ?")->execute([$$id]);
+            echo "PlainKit: $$what, it is in the Admin group and was signed out everywhere\n";
+          '; then :; else echo "PlainKit: the password reset failed"; fi
+          rm -f /login/reset-admin-password
+        fi
+        unset U E P DBPW
+        # nginx and PHP-FPM configuration (the image's templates, run as uid
+        # 1000 on port 8080 with everything temporary in /tmp).
+        mkdir -p /tmp/nginx /tmp/nginx-proxy /tmp/nginx-fastcgi /tmp/nginx-uwsgi /tmp/nginx-scgi
+        sed -e 's#@UPLOAD_MAX_SIZE@#16M#g; s#@NGINX_WORKER_PROCESSES@#2#g; s#@REAL_IP_FROM@#127.0.0.1/32#g; s#@REAL_IP_HEADER@#X-Forwarded-For#g; s#@LOG_IP_VAR@#remote_addr#g; s#worker_connections 2048;#worker_connections 1024;#' \
+          -e 's#^pid .*#pid /tmp/nginx.pid;#; s#listen 8000;#listen 8080;#; s#listen \[::\]:8000;#listen [::]:8080;#' \
+          -e 's#include mime.types;#include /etc/nginx/mime.types;#; s#include fastcgi_params;#include /etc/nginx/fastcgi_params;#' \
+          -e 's#unix:/var/run/php-fpm/php-fpm.sock#unix:/tmp/php-fpm.sock#' \
+          /tpls/etc/nginx/nginx.conf > /tmp/nginx.conf
+        printf '%s\n' '[global]' 'pid = /tmp/php-fpm.pid' 'error_log = /proc/self/fd/2' 'daemonize = no' \
+          '[www]' 'listen = /tmp/php-fpm.sock' 'pm = dynamic' 'pm.max_children = 10' 'pm.start_servers = 2' \
+          'pm.min_spare_servers = 1' 'pm.max_spare_servers = 4' 'catch_workers_output = yes' 'decorate_workers_output = no' \
+          'php_admin_value[post_max_size] = 16M' 'php_admin_value[upload_max_filesize] = 16M' \
+          'php_admin_value[memory_limit] = 512M' 'php_admin_value[expose_php] = Off' > /tmp/php-fpm.conf
+        php-fpm85 -F -y /tmp/php-fpm.conf &
+        FPM=$$!
+        nginx -c /tmp/nginx.conf -e stderr -g 'daemon off;' &
+        NGX=$$!
+        (while :; do sleep 60; fl schedule:run --no-interaction > /dev/null 2>&1 || true; done) &
+        SCH=$$!
+        trap 'kill $$NGX $$FPM $$SCH 2>/dev/null; wait; exit 0' TERM INT
+        wait -n $$FPM $$NGX
+        echo "PlainKit: nginx or PHP-FPM stopped"
+        kill $$NGX $$FPM $$SCH 2>/dev/null || true
+        exit 1
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 180s
+
+x-app-meta:
+  web:
+    port: 18154
+    protocol: http
