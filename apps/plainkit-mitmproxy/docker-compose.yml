@@ -1,0 +1,147 @@
+version: "3.8"
+
+services:
+  plainkit-mitmproxy:
+    image: mitmproxy/mitmproxy:12.3.1
+    container_name: plainkit-mitmproxy
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18159:8081"
+      - "18160:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mitmproxy/mitmproxy:/home/mitmproxy/.mitmproxy
+      - /Volume1/DockerAppData/plainkit-mitmproxy/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/home/mitmproxy
+      - PYTHONUNBUFFERED=1
+    # First start: random passwords for the web UI and for the proxy are written
+    # to login/admin-password.txt for File Manager. The web UI password is handed
+    # to mitmweb as an argon2 hash and the proxy login as a bcrypt htpasswd file
+    # in /tmp, so no plain password is on the command line. "Proxy password: off"
+    # turns the proxy login off (for devices that cannot send one). Edit the file
+    # and restart the app to change them. The mitmproxy folder holds the
+    # certificate authority (CA) that clients must trust for HTTPS, and an
+    # optional config.yaml with more options. A small add-on keeps at most
+    # plainkit_max_flows flows (default 1000, oldest unmarked first, 0 = no
+    # limit) so memory does not grow without bound, and points the login page
+    # to the login file.
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 077
+        cat > /tmp/plainkit_setup.py <<'PY'
+        import os, re, secrets, sys
+        f = "/login/admin-password.txt"
+        if not os.path.exists(f) or os.path.getsize(f) == 0:
+            with open(f, "w") as o:
+                o.write("mitmproxy web UI (http://NAS-IP:18159)\n"
+                        "Password: Mp-" + secrets.token_hex(12) + "\n\n"
+                        "Proxy for your devices: host NAS-IP, port 18160\n"
+                        "Proxy user: proxy\n"
+                        "Proxy password: Px-" + secrets.token_hex(12) + "\n")
+            os.chmod(f, 0o644)
+        vals = {}
+        for line in open(f, encoding="utf-8", errors="replace"):
+            k, sep, v = line.rstrip("\r\n").partition(":")
+            if sep and k.strip() in ("Password", "Proxy user", "Proxy password") and k.strip() not in vals:
+                vals[k.strip()] = v.strip()
+        pw = vals.get("Password", "")
+        pu = vals.get("Proxy user", "")
+        pp = vals.get("Proxy password", "")
+        if len(pw) < 12:
+            sys.exit("PlainKit: login/admin-password.txt needs a Password line with at least 12 characters for the web UI.")
+        if pp.lower() != "off":
+            if not re.fullmatch(r"[A-Za-z0-9_.@-]{1,64}", pu) or len(pp) < 12 or ":" in pp:
+                sys.exit("PlainKit: login/admin-password.txt needs a Proxy user line (letters, digits, _ . @ -) and a Proxy password line with at least 12 characters and no colon, or \"Proxy password: off\".")
+        import argon2, bcrypt
+        with open("/tmp/web_hash", "w") as o:
+            o.write(argon2.PasswordHasher().hash(pw))
+        if pp.lower() == "off":
+            print("PlainKit: the proxy login is off, any device on the local network can use the proxy.")
+        else:
+            with open("/tmp/proxy.htpasswd", "w") as o:
+                o.write(pu + ":" + bcrypt.hashpw(pp.encode(), bcrypt.gensalt(10)).decode() + "\n")
+        PY
+        cat > /tmp/plainkit_addon.py <<'PY'
+        import logging
+        import os
+
+        from mitmproxy import ctx
+
+        # The login page says the password is "printed in the console": point
+        # to the login file instead. Keeps the original page if this fails.
+        try:
+            import mitmproxy.tools.web.app as webapp
+            src = os.path.join(os.path.dirname(webapp.__file__), "templates", "login.html")
+            old = "please enter the password or authentication token printed in the console."
+            new = ("please enter the web UI password from login/admin-password.txt"
+                   " in the app folder DockerAppData/plainkit-mitmproxy on your NAS.")
+            text = open(src, encoding="utf-8").read()
+            if old in text:
+                with open("/tmp/plainkit_login.html", "w", encoding="utf-8") as out:
+                    out.write(text.replace(old, new))
+
+                def auth_fail(self, invalid_password):
+                    self.render("/tmp/plainkit_login.html", invalid_password=invalid_password)
+
+                webapp.IndexHandler.auth_fail = auth_fail
+        except Exception as exc:
+            logging.warning("PlainKit: login page text not changed: %s", exc)
+
+        class PlainKitMaxFlows:
+            def load(self, loader):
+                loader.add_option("plainkit_max_flows", int, 1000,
+                    "PlainKit: keep at most this many flows, dropping the oldest unmarked finished ones. 0 = no limit.")
+
+            def _trim(self):
+                limit = ctx.options.plainkit_max_flows
+                view = ctx.master.addons.get("view")
+                if limit <= 0 or view is None or view.store_count() <= limit:
+                    return
+                excess = view.store_count() - limit
+                for fl in list(view._store.values()):
+                    if excess <= 0:
+                        break
+                    if not fl.marked and not fl.killable:
+                        view.remove([fl])
+                        excess -= 1
+
+            def response(self, f):
+                self._trim()
+
+            def error(self, f):
+                self._trim()
+
+        addons = [PlainKitMaxFlows()]
+        PY
+        python3 /tmp/plainkit_setup.py
+        set -- --set confdir=/home/mitmproxy/.mitmproxy --set web_host=0.0.0.0 --set web_port=8081 \
+          --set web_open_browser=false --set listen_port=8080 --set "web_password=$$(cat /tmp/web_hash)" \
+          -s /tmp/plainkit_addon.py
+        [ -s /tmp/proxy.htpasswd ] && set -- "$$@" --set proxyauth=@/tmp/proxy.htpasswd
+        rm -f /tmp/web_hash /tmp/plainkit_setup.py
+        # mitmproxy writes its private keys with mode 600 itself, the public
+        # certificate files stay readable for File Manager.
+        umask 022
+        exec mitmweb "$$@"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8081/static/favicon.ico', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18159
+    protocol: http

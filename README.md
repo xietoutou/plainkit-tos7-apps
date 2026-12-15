@@ -92,6 +92,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Review Board](apps/plainkit-reviewboard) | [reviewboard/reviewboard](https://github.com/reviewboard/reviewboard) | MIT | 18156 |
 | [LibreNMS](apps/plainkit-librenms) | [librenms/librenms](https://github.com/librenms/librenms) | GPL-3.0 | 18157 |
 | [Kuvasz](apps/plainkit-kuvasz) | [kuvasz-uptime/kuvasz](https://github.com/kuvasz-uptime/kuvasz) | AGPL-3.0 | 18158 |
+| [mitmproxy](apps/plainkit-mitmproxy) | [mitmproxy/mitmproxy](https://github.com/mitmproxy/mitmproxy) | MIT | 18159 (proxy 18160) |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
