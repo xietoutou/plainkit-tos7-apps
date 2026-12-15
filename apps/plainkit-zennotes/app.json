@@ -1,7 +1,7 @@
 {
   "id": "plainkit-zennotes",
   "app_version": "2.98.0",
-  "pkg_rev": "",
+  "pkg_rev": "1",
   "image": "adibhanna/zennotes:2.98.0",
   "images": [
     "adibhanna/zennotes:2.98.0",
