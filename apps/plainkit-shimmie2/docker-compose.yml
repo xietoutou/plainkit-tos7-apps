@@ -1,0 +1,178 @@
+version: "3.8"
+
+services:
+  plainkit-shimmie2:
+    image: shish2k/shimmie2:2.12
+    container_name: plainkit-shimmie2
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18161:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-shimmie2/data:/app/data
+      - /Volume1/DockerAppData/plainkit-shimmie2/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    # The image starts supervisord as root and writes its nginx/php-fpm configs
+    # to /etc. This start script runs nginx and php-fpm as uid 1000 with their
+    # configs in /tmp (same nginx rules as upstream's .docker/run.php), keeps
+    # upload buffers in data/tmp instead of memory, and installs Shimmie with
+    # SQLite on the first start (upstream's CLI installer, INSTALL_DSN).
+    # Shimmie makes the first account that signs up the administrator, so the
+    # package creates the administrator itself from login/admin-password.txt
+    # (random password on the first start) and turns sign-ups off. When the
+    # User or Password line in that file changes, the next start sets that
+    # password (and the admin class) for that user, which also ends that user's
+    # sessions. Database upgrades run on every start (db-upgrade). The first
+    # start also raises Shimmie's upload limit from 1 MB to 100 MB per file
+    # (20 files, matching the PHP limits) and turns on the video extension
+    # (ffmpeg is in the image). Both can be changed later in the web UI.
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        cd /app
+        umask 022
+        mkdir -p data/tmp/nginx data/tmp/php
+        if [ ! -s /login/admin-password.txt ]; then
+          pw="$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'Shimmie2 (http://NAS-IP:18161)\nUser: admin\nPassword: Sh-%s\n' "$$pw" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        cat > /tmp/plainkit_admin.php <<'PHP'
+        <?php
+        $$f = "/login/admin-password.txt";
+        $$u = $$p = "";
+        foreach (file($$f) as $$line) {
+            $$line = rtrim($$line, "\r\n");
+            if ($$u === "" && preg_match('/^User: *(.*)$$/', $$line, $$m)) { $$u = trim($$m[1]); }
+            if ($$p === "" && preg_match('/^Password: *(.*)$$/', $$line, $$m)) { $$p = trim($$m[1]); }
+        }
+        if (!preg_match('/^[A-Za-z0-9_-]{1,32}$$/', $$u) || strlen($$p) < 12 || $$p === $$u) {
+            fwrite(STDERR, "PlainKit: login/admin-password.txt needs a User line (letters, digits, - and _, up to 32) and a Password line with at least 12 characters that differs from the user name.\n");
+            exit(1);
+        }
+        $$mark = "/app/data/.plainkit-login";
+        $$sum = hash("sha256", $$u . "\n" . $$p);
+        if (is_file($$mark) && trim(file_get_contents($$mark)) === $$sum) { exit(0); }
+        $$db = new PDO("sqlite:/app/data/shimmie.sqlite", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $$hash = password_hash($$p, PASSWORD_BCRYPT);
+        $$st = $$db->prepare("SELECT id FROM users WHERE name = ?");
+        $$st->execute([$$u]);
+        $$id = $$st->fetchColumn();
+        if ($$id !== false) {
+            $$db->prepare("UPDATE users SET pass = ?, class = 'admin' WHERE id = ?")->execute([$$hash, $$id]);
+            echo "PlainKit: password and admin class set for user $$u\n";
+        } else {
+            $$db->prepare("INSERT INTO users (name, pass, joindate, class) VALUES (?, ?, CURRENT_TIMESTAMP, 'admin')")->execute([$$u, $$hash]);
+            echo "PlainKit: administrator $$u created\n";
+        }
+        file_put_contents($$mark, $$sum . "\n");
+        PHP
+        if [ ! -f data/config/shimmie.conf.php ]; then
+          INSTALL_DSN="sqlite:data/shimmie.sqlite" php index.php
+          php /tmp/plainkit_admin.php
+          php index.php config:set login_signup_enabled false
+          php index.php config:set upload_size 104857600
+          php index.php config:set upload_count 20
+          [ -e data/config/extensions.conf.php ] || printf "<?php\ndefine('EXTRA_EXTS', ['handle_video']);\n" > data/config/extensions.conf.php
+          php index.php db-upgrade
+        else
+          php index.php db-upgrade || echo "PlainKit: db-upgrade reported an error, starting anyway"
+          php /tmp/plainkit_admin.php
+        fi
+        cat > /tmp/php-fpm.conf <<'FPM'
+        [global]
+        pid = /tmp/php-fpm.pid
+        error_log = /proc/self/fd/2
+        daemonize = no
+
+        [www]
+        listen = /tmp/php-fpm.sock
+        listen.mode = 0600
+        pm = dynamic
+        pm.max_children = 8
+        pm.start_servers = 2
+        pm.min_spare_servers = 1
+        pm.max_spare_servers = 3
+        catch_workers_output = yes
+        decorate_workers_output = no
+        clear_env = no
+        php_admin_value[upload_max_filesize] = 100M
+        php_admin_value[max_file_uploads] = 20
+        php_admin_value[post_max_size] = 2100M
+        php_admin_value[upload_tmp_dir] = /app/data/tmp/php
+        php_admin_value[sys_temp_dir] = /app/data/tmp/php
+        FPM
+        cat > /tmp/nginx.conf <<'NGX'
+        worker_processes 1;
+        pid /tmp/nginx.pid;
+        error_log stderr;
+        events {
+            worker_connections 1024;
+        }
+        http {
+            include /etc/nginx/mime.types;
+            client_body_temp_path /app/data/tmp/nginx/body;
+            proxy_temp_path /tmp/nginx-proxy;
+            fastcgi_temp_path /app/data/tmp/nginx/fastcgi;
+            uwsgi_temp_path /tmp/nginx-uwsgi;
+            scgi_temp_path /tmp/nginx-scgi;
+            server {
+                listen 8080;
+                root /app;
+                server_name _;
+                access_log off;
+                log_not_found off;
+                client_max_body_size 2200m;
+                # Only the generated CSS/JS bundles in data/cache are public,
+                # the database, config and originals are not served as files.
+                location ~ "^/data/(?!cache/(style|script|initscript)/)" {
+                    return 404;
+                }
+                location ~ "^/_images/([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{28}).*$$" {
+                    alias /app/data/images/$$1/$$1$$2$$3;
+                    expires 30d;
+                    add_header X-Content-Type-Options "nosniff";
+                    add_header Content-Security-Policy "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline';";
+                }
+                location ~ "^/_thumbs/([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{28}).*$$" {
+                    alias /app/data/thumbs/$$1/$$1$$2$$3;
+                    expires 30d;
+                    add_header X-Content-Type-Options "nosniff";
+                    add_header Content-Security-Policy "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline';";
+                }
+                location ~ "^.*\.(css|js|map|gif|png|jpg|jpeg|ico)$$" {
+                    try_files $$uri /;
+                    expires 1d;
+                }
+                location / {
+                    include /etc/nginx/fastcgi_params;
+                    fastcgi_param SCRIPT_FILENAME $$document_root/index.php;
+                    fastcgi_pass unix:/tmp/php-fpm.sock;
+                }
+            }
+        }
+        NGX
+        php-fpm8.4 -F -y /tmp/php-fpm.conf &
+        nginx -e stderr -c /tmp/nginx.conf -g 'daemon off;' &
+        wait -n
+        echo "PlainKit: nginx or php-fpm stopped, restarting the container"
+        exit 1
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/post/list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18161
+    protocol: http
