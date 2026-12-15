@@ -16,7 +16,39 @@ ARCHES = ["x86_64", "aarch64"]
 PUBLISHER = "PlainKit"
 REPO_URL = "https://github.com/xietoutou/plainkit-tos7-apps"
 SUPPORT = REPO_URL + "/issues"
+PRIVACY_URL = REPO_URL + "/blob/main/PRIVACY.md"
+# Appended to every package's "important" text (review items G8 plain HTTP and C3/C5 privacy policy).
+# Lang values must not contain ; # or double quotes.
+NOTICE = {
+    "en-us": "For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in. Privacy policy:",
+    "zh-cn": "仅适合在可信的局域网中使用：网页走明文 HTTP，从外网访问请通过 TOS 反向代理启用 HTTPS 或使用 VPN，首次登录后请修改初始密码。隐私政策：",
+    "zh-hk": "僅適合在可信的區域網路中使用：網頁走明文 HTTP，從外網存取請透過 TOS 反向代理啟用 HTTPS 或使用 VPN，首次登入後請修改初始密碼。私隱政策：",
+    "ko-kr": "신뢰할 수 있는 로컬 네트워크용입니다. 웹 페이지는 암호화되지 않은 HTTP를 사용하므로 외부에서 접속할 때는 TOS 역방향 프록시의 HTTPS 또는 VPN을 사용하고, 처음 로그인한 후 초기 비밀번호를 변경하세요. 개인정보 처리방침:",
+    "ja-jp": "信頼できるローカルネットワーク向けです。Web ページは暗号化されない HTTP を使うため、外部からは TOS のリバースプロキシで HTTPS を使うか VPN 経由でアクセスし、初回サインイン後に初期パスワードを変更してください。プライバシーポリシー:",
+    "de-de": "Für ein vertrauenswürdiges lokales Netzwerk gedacht: Die Webseite nutzt unverschlüsseltes HTTP. Für Zugriff von außen den TOS-Reverse-Proxy mit HTTPS oder ein VPN verwenden und das Startpasswort nach der ersten Anmeldung ändern. Datenschutzerklärung:",
+    "fr-fr": "Prévu pour un réseau local de confiance : la page web utilise HTTP non chiffré. Pour un accès depuis l'extérieur, utilisez le proxy inverse TOS avec HTTPS ou un VPN, et changez le mot de passe initial après la première connexion. Politique de confidentialité :",
+    "it-it": "Pensato per una rete locale fidata: la pagina web usa HTTP non cifrato. Per l'accesso dall'esterno usare il reverse proxy di TOS con HTTPS o una VPN, e cambiare la password iniziale dopo il primo accesso. Informativa sulla privacy:",
+    "es-es": "Pensado para una red local de confianza: la página web usa HTTP sin cifrar. Para acceder desde fuera, use el proxy inverso de TOS con HTTPS o una VPN, y cambie la contraseña inicial tras el primer inicio de sesión. Política de privacidad:",
+    "hu-hu": "Megbízható helyi hálózatra készült: a weboldal titkosítatlan HTTP-t használ. Külső eléréshez használja a TOS fordított proxyt HTTPS-sel vagy VPN-t, és az első bejelentkezés után módosítsa a kezdeti jelszót. Adatvédelmi irányelvek:",
+    "pl-pl": "Przeznaczone do zaufanej sieci lokalnej: strona używa nieszyfrowanego HTTP. Do dostępu z zewnątrz użyj odwrotnego proxy TOS z HTTPS lub VPN, a po pierwszym logowaniu zmień hasło początkowe. Polityka prywatności:",
+    "tr-tr": "Güvenilir bir yerel ağ için tasarlanmıştır: web sayfası şifresiz HTTP kullanır. Dışarıdan erişim için HTTPS ile TOS ters proxy'sini veya bir VPN kullanın ve ilk girişten sonra başlangıç parolasını değiştirin. Gizlilik politikası:",
+    "ru-ru": "Предназначено для доверенной локальной сети: веб-страница работает по незашифрованному HTTP. Для доступа извне используйте обратный прокси TOS с HTTPS или VPN и смените начальный пароль после первого входа. Политика конфиденциальности:",
+    "pt-pt": "Destinado a uma rede local de confiança: a página web usa HTTP sem encriptação. Para acesso a partir do exterior, use o proxy inverso do TOS com HTTPS ou uma VPN, e altere a palavra-passe inicial após o primeiro início de sessão. Política de privacidade:",
+    "cs-cz": "Určeno pro důvěryhodnou místní síť: webová stránka používá nešifrované HTTP. Pro přístup zvenčí použijte reverzní proxy TOS s HTTPS nebo VPN a po prvním přihlášení změňte počáteční heslo. Zásady ochrany osobních údajů:",
+    "da-dk": "Beregnet til et betroet lokalt netværk: websiden bruger ukrypteret HTTP. Brug TOS' reverse proxy med HTTPS eller en VPN ved adgang udefra, og skift startadgangskoden efter første login. Privatlivspolitik:",
+    "nl-nl": "Bedoeld voor een vertrouwd lokaal netwerk: de webpagina gebruikt onversleuteld HTTP. Gebruik voor toegang van buitenaf de TOS-reverse-proxy met HTTPS of een VPN, en wijzig het beginwachtwoord na de eerste aanmelding. Privacybeleid:",
+    "nb-no": "Beregnet for et klarert lokalt nettverk: nettsiden bruker ukryptert HTTP. Bruk TOS sin omvendte proxy med HTTPS eller et VPN for tilgang utenfra, og endre startpassordet etter første pålogging. Personvernerklæring:",
+    "sv-se": "Avsett för ett betrott lokalt nätverk: webbsidan använder okrypterad HTTP. Använd TOS omvända proxy med HTTPS eller ett VPN för åtkomst utifrån, och byt startlösenordet efter första inloggningen. Integritetspolicy:",
+    "el-gr": "Προορίζεται για αξιόπιστο τοπικό δίκτυο: η ιστοσελίδα χρησιμοποιεί μη κρυπτογραφημένο HTTP. Για πρόσβαση από έξω χρησιμοποιήστε τον αντίστροφο διακομιστή μεσολάβησης του TOS με HTTPS ή VPN και αλλάξτε τον αρχικό κωδικό μετά την πρώτη σύνδεση. Πολιτική απορρήτου:",
+    "ro-ro": "Destinat unei rețele locale de încredere: pagina web folosește HTTP necriptat. Pentru acces din exterior folosiți proxy-ul invers TOS cu HTTPS sau un VPN și schimbați parola inițială după prima autentificare. Politica de confidențialitate:",
+    "th-th": "เหมาะสำหรับเครือข่ายภายในที่เชื่อถือได้ หน้าเว็บใช้ HTTP แบบไม่เข้ารหัส หากเข้าใช้งานจากภายนอกให้ใช้ reverse proxy ของ TOS ที่เปิด HTTPS หรือใช้ VPN และเปลี่ยนรหัสผ่านเริ่มต้นหลังเข้าสู่ระบบครั้งแรก นโยบายความเป็นส่วนตัว:",
+    "vi-vn": "Dành cho mạng nội bộ tin cậy: trang web dùng HTTP không mã hóa. Khi truy cập từ bên ngoài, hãy dùng reverse proxy của TOS với HTTPS hoặc VPN, và đổi mật khẩu ban đầu sau lần đăng nhập đầu tiên. Chính sách quyền riêng tư:",
+    "id-id": "Ditujukan untuk jaringan lokal tepercaya: halaman web memakai HTTP tanpa enkripsi. Untuk akses dari luar, gunakan reverse proxy TOS dengan HTTPS atau VPN, dan ganti kata sandi awal setelah masuk pertama kali. Kebijakan privasi:",
+    "ar-sa": "مخصص لشبكة محلية موثوقة: تستخدم صفحة الويب بروتوكول HTTP غير المشفر. للوصول من الخارج استخدم الوكيل العكسي في TOS مع HTTPS أو شبكة VPN، وغيّر كلمة المرور الأولية بعد أول تسجيل دخول. سياسة الخصوصية:",
+    "he-il": "מיועד לרשת מקומית מהימנה: דף האינטרנט משתמש ב-HTTP לא מוצפן. לגישה מבחוץ השתמשו ב-reverse proxy של TOS עם HTTPS או ב-VPN, והחליפו את הסיסמה הראשונית לאחר הכניסה הראשונה. מדיניות פרטיות:",
+}
 RESERVED_PORTS = {22, 80, 443, 445, 3306, 5050, 5432, 6379, 8181, 8443}
+assert set(NOTICE) == set(LANGS) and not any(re.search(r'[;#"]', v) for v in NOTICE.values())
 
 
 def q(s):
@@ -37,7 +69,7 @@ def build_lang(meta):
         out.append(f"descript = {q(t['descript'])}")
         out.append(f"release_note = {q(t.get('release_note', ''))}")
         imp = t.get("important", "")
-        imp = (imp + " " if imp else "") + f"Support / feedback: {SUPPORT}"
+        imp = (imp + " " if imp else "") + f"{NOTICE[tag]} {PRIVACY_URL} Support / feedback: {SUPPORT}"
         out.append(f"important = {q(imp)}")
         out.append("")
     return "\n".join(out)
@@ -85,6 +117,7 @@ def readme(meta, compose):
         runtime = ("This app mounts no volumes and writes nothing to the NAS. "
                    + meta.get("no_data_note", "Its data stays in the user's browser."))
     icon_note = meta.get("icon_note", "The icon is the upstream project's logo.")
+    privacy_note = (meta["privacy_note"].strip() + "\n") if meta.get("privacy_note") else ""
     extra_rows = "".join(f"| Network: Port `{e['port']}` | {e['why']} |\n" for e in meta.get("extra_ports", []))
     return f"""# {meta['name']} for TerraMaster TOS 7
 
@@ -113,6 +146,11 @@ Packaged by {PUBLISHER}. Support and feedback: {SUPPORT}
 ## Runtime files
 
 {runtime}
+
+## Privacy
+
+The packaging files add no analytics or telemetry, and PlainKit receives no data from your NAS.
+{privacy_note}Retention, deletion, your rights and security measures: [Privacy Policy]({PRIVACY_URL}).
 """
 
 

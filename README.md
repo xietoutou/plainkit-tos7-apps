@@ -98,3 +98,5 @@ their data under `/Volume<N>/DockerAppData/<id>/`.
 
 Build: `python build.py [id]`. The packaging files in this repository are MIT licensed; each upstream
 application keeps its own license.
+
+Privacy: [PRIVACY.md](PRIVACY.md). The packages add no telemetry, all data stays on your NAS.
