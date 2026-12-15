@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>farmOS - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>farmOS</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-farmos</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>farmOS is a web application for farm management, planning and record keeping. You draw fields, beds, paddocks and buildings on a map, add assets such as plants, animals, equipment and water sources, and record what happens with logs: seedings, inputs, harvests, observations, activities and maintenance, each with date, quantities, photos and files. The dashboard shows upcoming and late tasks and counts. Users get the role Farm Manager, Farm Worker or Farm Viewer. It has a JSON:API with OAuth2 for scripts and companion apps, and CSV import and export. farmOS is a registered trademark of Michael Stenta. This package is not affiliated with or endorsed by the farmOS project.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18115">http://NAS-IP:18115</a> and sign in with the username admin. The password is in the file DockerAppData/plainkit-farmos/login/admin-password.txt (open it with File Manager). Change it under admin (top right) &gt; Edit. Self-registration is off: add people under People &gt; Add user and give them a role. There is no mail server, so password reset emails are not sent: the administrator sets passwords under People. The map background is loaded from OpenStreetMap over the internet, and Drupal checks updates.drupal.org once a day for security updates (install them by updating this app). For API clients such as Field Kit, turn on the module farmOS Default API Consumer under Setup &gt; Modules. The status report shows Trusted Host Settings as not enabled because the NAS address is not known in advance. It can be set in DockerAppData/plainkit-farmos/sites/default/settings.php.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18115</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-farmos/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/farmOS/farmOS">https://github.com/farmOS/farmOS</a> (GPL-2.0-or-later license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://farmos.org/guide/">https://farmos.org/guide/</a></td></tr><tr><td>Version</td><td>3.5.13.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-farmos/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

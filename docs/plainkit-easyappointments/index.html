@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Easy!Appointments - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Easy!Appointments</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-easyappointments</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Easy!Appointments is an online booking app for businesses that work with appointments. Your customers open the booking page, pick a service, a provider, a day and a free time slot, enter their contact details and confirm. You manage everything in the backend: a calendar with all appointments, customers, services and categories, providers with their working plans, breaks and days off, secretaries and admins. It can send confirmation emails, sync with Google Calendar or CalDAV and has a REST API and webhooks. This package runs Easy!Appointments 1.5.2 with a MariaDB database. It is not affiliated with or endorsed by Easy!Appointments.</p>
+<h2>Getting started and important notes</h2>
+<p><a href="http://NAS-IP:18139">http://NAS-IP:18139</a> is the public booking page. Sign in at <a href="http://NAS-IP:18139/index.php/login">http://NAS-IP:18139/index.php/login</a> with the user admin and the password from the file DockerAppData/plainkit-easyappointments/login/admin-password.txt (open it with File Manager). The file keeps only the first password. Change it in the menu with your name, Account. Under the same menu, Settings holds the company name, the working plan and the booking rules. The sample service Service, the provider Jane Doe and the customer James Doe come from the upstream installer: edit or delete them. To send emails, open the file DockerAppData/plainkit-easyappointments/config/email.php with File Manager, set the protocol to smtp, fill in your mail server and restart the app. Without it bookings still work, only no emails are sent. To set the admin password back to the one in the file, create an empty file named reset-admin-password in the folder DockerAppData/plainkit-easyappointments/login and restart the app (this signs everyone out). Back up the folders db, storage and config. The app uses about 200 MB of memory.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18139</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-easyappointments/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/alextselegidis/easyappointments">https://github.com/alextselegidis/easyappointments</a> (GPL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://easyappointments.org/docs.html">https://easyappointments.org/docs.html</a></td></tr><tr><td>Version</td><td>1.5.2.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-easyappointments/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

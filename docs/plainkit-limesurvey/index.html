@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LimeSurvey - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>LimeSurvey</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-limesurvey</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>LimeSurvey is a survey tool for questionnaires, polls and forms. Surveys are built in the browser from many question types (single and multiple choice, arrays, rankings, text, numbers, dates, file upload), with conditions that show or skip questions, several languages in one survey and themes. A survey is shared with a link or a QR code, open to anyone with the link or limited to a list of participants, anonymous or not. Results come with an overview, a list of responses, statistics with charts and export to CSV, Excel, SPSS and R. This package runs LimeSurvey Community Edition 7.13 with MariaDB, in the image maintained by martialblog. It is not affiliated with or endorsed by LimeSurvey GmbH or the LimeSurvey project.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18151/admin">http://NAS-IP:18151/admin</a> and sign in with the user admin and the password from the file DockerAppData/plainkit-limesurvey/login/admin-password.txt (open it with File Manager). At the first admin sign-in LimeSurvey writes the address used then into config/allowed_hosts.php, and the admin pages open only through that address. To use another address, for example the name of the NAS, add it to that file in the config folder. People take a survey at <a href="http://NAS-IP:18151/index.php/&lt;survey">http://NAS-IP:18151/index.php/&lt;survey</a> ID&gt;, the link and a QR code are under Share after the survey is activated. Invitations and reminders by e-mail need an SMTP server under Configuration, Global settings. LimeSurvey runs over plain HTTP on your home network. After three wrong passwords the sign-in is locked for 10 minutes. To set the admin password back to the one in the file and clear such locks, create an empty file named reset-admin-password in the folder DockerAppData/plainkit-limesurvey/login and restart the app. Back up the folders config (with security.php, the key that encrypts personal data), upload, db and secrets. The app uses about 300 MB of memory.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18151</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-limesurvey/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/LimeSurvey/LimeSurvey">https://github.com/LimeSurvey/LimeSurvey</a> (GPL-2.0-or-later license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://www.limesurvey.org/manual">https://www.limesurvey.org/manual</a></td></tr><tr><td>Version</td><td>7.13.0.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-limesurvey/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

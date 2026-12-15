@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Traduora - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Traduora</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-traduora</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Traduora is a translation management platform for teams that localize apps and websites. Import strings from 12 file formats (JSON, YAML, CSV, XLIFF 1.2, Gettext, Android XML, iOS Strings, Java Properties, PHP, RESX), translate them per language in the browser, organize terms with labels and context, and export each language again in any of these formats, with an optional fallback language. Projects have admins, editors and viewers, and API keys let build scripts download the latest translations. Ever® Traduora™ is a trademark of Ever Co. LTD. This package is not affiliated with or endorsed by Ever Co. LTD.</p>
+<h2>Getting started and important notes</h2>
+<p>Sign in at <a href="http://NAS-IP:18118">http://NAS-IP:18118</a> with admin@example.com and the password from the file DockerAppData/plainkit-traduora/login/admin-password.txt (open it with File Manager). The file keeps only the first password: if you change it later, the file is not updated. Open sign-up is turned off. To add people, open a project, go to Team &gt; Add team member, choose a role and send the person the invitation link that is shown. In that link, replace localhost with the IP address of your NAS. They sign up with it using the invited e-mail address. No mail server is set up, so invitations and password reset e-mails are not sent. Build scripts use a key from API Keys. Back up the folder DockerAppData/plainkit-traduora/data: it holds the SQLite database and the token signing secret.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18118</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-traduora/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/ever-co/traduora">https://github.com/ever-co/traduora</a> (AGPL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://docs.traduora.co/">https://docs.traduora.co/</a></td></tr><tr><td>Version</td><td>0.23.0.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-traduora/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

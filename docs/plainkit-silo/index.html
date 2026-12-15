@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Silo - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Silo</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-silo</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Silo is an S3-compatible object storage server, a community-maintained fork of MinIO. Turn your NAS into a private S3 endpoint for backup tools, rclone, Restic, Kopia and any app that can store data in S3. Its web console manages buckets, uploads and downloads, versioning, object locking, quotas, lifecycle rules, users, groups, policies and access keys, and shows health and metrics.</p>
+<h2>Getting started and important notes</h2>
+<p>The web console opens on port 19001; the S3 API endpoint is <a href="http://&lt;NAS">http://&lt;NAS</a> IP&gt;:19000 (region us-east-1). Sign in with the user name admin and the password stored in DockerAppData/plainkit-silo/login/admin-password.txt (open it with the File Manager). To change the password, edit that file and restart the app. For backup tools and other apps, create access keys under Access Keys instead of using the admin password. Objects are stored in DockerAppData/plainkit-silo/data in Silo&#x27;s own format; do not edit those files directly.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:19001</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-silo/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/pgsty/silo">https://github.com/pgsty/silo</a> (AGPL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://silo.pgsty.com/docs/">https://silo.pgsty.com/docs/</a></td></tr><tr><td>Version</td><td>2026.12.07</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-silo/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

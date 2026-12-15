@@ -16,7 +16,10 @@ ARCHES = ["x86_64", "aarch64"]
 PUBLISHER = "PlainKit"
 REPO_URL = "https://github.com/xietoutou/plainkit-tos7-apps"
 SUPPORT = REPO_URL + "/issues"
-PRIVACY_URL = REPO_URL + "/blob/main/PRIVACY.md"
+PAGES = "https://xietoutou.github.io/plainkit-tos7-apps"  # docs/ built by tools/make_docs.py
+PRIVACY_URL = PAGES + "/privacy/"
+# Review item P2: help must be a rendered page, not a source browsing page on a code-hosting site.
+CODE_HOST = re.compile(r"https?://(www\.)?(github\.com|gitlab\.com|codeberg\.org|bitbucket\.org)/")
 # Appended to every package's "important" text (review items G8 plain HTTP and C3/C5 privacy policy).
 # Lang values must not contain ; # or double quotes.
 NOTICE = {
@@ -85,7 +88,7 @@ def build_config(meta, arch):
         "path": f"http://${{ip}}:{meta['port']}",
         "exec": True,
         "open_path": True,
-        "help": meta["help"],
+        "help": f"{PAGES}/{app_id}/" if CODE_HOST.match(meta["help"]) else meta["help"],
         "version": version,
         "beta": False,
         "low_version": "7.0",

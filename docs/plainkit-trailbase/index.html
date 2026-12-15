@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TrailBase - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>TrailBase</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-trailbase</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>TrailBase is a self-hosted backend for web and mobile apps, built on SQLite, in the style of Firebase. Create tables in the admin console or with SQL, then publish a table or view as a REST API with access rules for anonymous and signed-in users. It also handles user accounts and sign-in tokens, file uploads, realtime change notifications and server-side code in WebAssembly components. The admin console has a table browser, a SQL editor, a schema diagram, user management, access logs, backups and an API explorer.</p>
+<h2>Getting started and important notes</h2>
+<p>Sign in to the admin console at <a href="http://NAS-IP:18117/_/admin/">http://NAS-IP:18117/_/admin/</a> with admin@example.com and the password from the file DockerAppData/plainkit-trailbase/login/admin-password.txt (open it with File Manager). The file keeps only the first password: if you change it later, the file is not updated. Open sign-up is turned off. Add people under Accounts &gt; Add and tick Verified, because unverified accounts cannot sign in and no mail server is set up. Accounts without Admin can use the APIs but not the admin console. To publish a table, open it, click API and choose who may create, read, update and delete records, then call <a href="http://NAS-IP:18117/api/records/v1/API-NAME">http://NAS-IP:18117/api/records/v1/API-NAME</a> from your app. E-mail (verification, password reset) needs an SMTP server under Settings &gt; Email. Back up the folder DockerAppData/plainkit-trailbase/depot: it holds the databases, uploaded files and the signing keys.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18117</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-trailbase/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/trailbaseio/trailbase">https://github.com/trailbaseio/trailbase</a> (OSL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://trailbase.io/getting-started/install">https://trailbase.io/getting-started/install</a></td></tr><tr><td>Version</td><td>0.37.5.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-trailbase/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

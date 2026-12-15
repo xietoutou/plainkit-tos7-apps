@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rocket.Chat - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Rocket.Chat</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-rocketchat</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Rocket.Chat is a team chat server you host yourself, an open-source alternative to Slack. It has public and private channels, direct messages, threads, reactions, mentions, file sharing and message search. Family members or a small team each get their own account and chat in the browser or in the Rocket.Chat desktop and mobile apps. Messages and uploaded files stay on your NAS.</p>
+<h2>Getting started and important notes</h2>
+<p>Sign in as admin with the password in admin-password.txt in DockerAppData/plainkit-rocketchat/login (open it with File Manager). The first start takes a few minutes. After signing in, answer Yes when asked to change the Site URL to the address you opened, then in the Unique ID dialog choose Configuration update and Confirm configuration update. Self sign-up is off: add people under Administration &gt; Users &gt; New user, where their passwords can also be reset (no mail server is set up). Change the admin password under the avatar menu (top right) &gt; Profile; the file is only used to create the account. The desktop app connects to <a href="http://NAS-IP:18098;">http://NAS-IP:18098;</a> the mobile apps, voice messages, video calls and browser notifications may need an HTTPS address. Only the free Community features are active. Data: DockerAppData/plainkit-rocketchat (db with the MongoDB database including uploaded files, configdb, uploads, secrets, login).</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18098</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-rocketchat/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/RocketChat/Rocket.Chat">https://github.com/RocketChat/Rocket.Chat</a> (MIT license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://docs.rocket.chat">https://docs.rocket.chat</a></td></tr><tr><td>Version</td><td>8.9.2</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-rocketchat/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

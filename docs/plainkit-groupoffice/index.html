@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Group-Office - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Group-Office</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-groupoffice</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Group-Office is a groupware suite for a family, club or small office. In one web app it has a calendar with shared calendars and invitations, an address book, tasks, notes, files, bookmarks and an e-mail client for your existing mail accounts (IMAP and SMTP). Everything can be shared with other users and groups with permissions, and items can be linked to each other, for example a note to a contact. Calendars sync with phones and computers over CalDAV. This package runs the Community edition of Group-Office 26.0 with MariaDB. It is not affiliated with or endorsed by Intermesh or the Group-Office project.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18150">http://NAS-IP:18150</a> and sign in with the user admin and the password from the file DockerAppData/plainkit-groupoffice/login/admin-password.txt (open it with File Manager). After the first sign-in the System settings window opens. Group-Office takes its web address (used in links in e-mails and for sync) from the first visit, check it there under General, URL. Add accounts under System settings, Users. Group-Office is not a mail server: the e-mail module connects to existing mail accounts, and notification e-mails need an SMTP server under System settings, Notifications. Calendar apps such as DAVx5 or the calendar of a computer connect to <a href="http://NAS-IP:18150/dav">http://NAS-IP:18150/dav</a> with the Group-Office user name and password, over plain HTTP on your home network. When a password is set, Group-Office checks it against the Have I Been Pwned list (only the first five characters of its hash leave the NAS), the module can be turned off under System settings, Modules. To set the admin password back to the one in the file, create an empty file named reset-admin-password in the folder DockerAppData/plainkit-groupoffice/login and restart the app. Back up the folders config, data, db and secrets. The app uses about 250 MB of memory.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18150</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-groupoffice/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/Intermesh/groupoffice">https://github.com/Intermesh/groupoffice</a> (AGPL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://groupoffice.readthedocs.io/en/latest/">https://groupoffice.readthedocs.io/en/latest/</a></td></tr><tr><td>Version</td><td>26.0.67.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-groupoffice/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

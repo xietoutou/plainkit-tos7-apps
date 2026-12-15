@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Hasura GraphQL Engine - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Hasura GraphQL Engine</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-hasura</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Hasura GraphQL Engine (Community Edition) gives you instant, real-time GraphQL and REST APIs on top of a PostgreSQL database. Create tables in the web console or connect an existing database, and Hasura generates queries, mutations and live subscriptions with filtering, sorting and pagination. Add relationships between tables, role-based permissions down to rows and columns, event triggers that call webhooks when data changes, scheduled triggers, and actions that plug in your own business logic.</p>
+<h2>Getting started and important notes</h2>
+<p>Open the console at <a href="http://NAS-IP:18107/console">http://NAS-IP:18107/console</a> and enter the admin secret from the file DockerAppData/plainkit-hasura/login/admin-secret.txt (open it with File Manager). Tick Remember on the browser to stay signed in. A PostgreSQL database named default is already connected: create tables in the Data tab and track them to get the API at <a href="http://NAS-IP:18107/v1/graphql">http://NAS-IP:18107/v1/graphql</a>. The admin secret gives full access to all data, so keep it to yourself and to trusted servers. For apps used by other people set up role permissions and JWT or webhook authentication as described in the Hasura documentation. To change the secret, edit the file and restart the app. The API and console work over plain http on your local network. For access from the internet use a VPN or an HTTPS reverse proxy. Telemetry is off. The server checks releases.hasura.io once a day for new versions, and the console loads fonts from Google Fonts and news from hasura.io. The console banner about a new version refers to Hasura&#x27;s commercial build. This package uses the open-source Community Edition and is updated through the App Center. Data: DockerAppData/plainkit-hasura (db with the PostgreSQL database and Hasura metadata, secrets with the database password, login with the admin secret). The console also loads YouTube&#x27;s video player script for its help videos.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18107</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-hasura/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/hasura/graphql-engine">https://github.com/hasura/graphql-engine</a> (Apache-2.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://hasura.io/docs/2.0/index/">https://hasura.io/docs/2.0/index/</a></td></tr><tr><td>Version</td><td>2.51.9</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-hasura/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

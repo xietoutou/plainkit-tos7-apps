@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wishlist - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Wishlist</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-wishlist</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Wishlist is a gift wishlist app for your family and friends. Create wish lists and add items by pasting a product link, which fills in the name, price and picture. Add quantities and notes and mark the items you want most. Others in your group claim the gifts they plan to buy, and the list owner does not see what was claimed, so surprises stay surprises. It also has groups, suggestions from others, a list of your own claims and live updates.</p>
+<h2>Getting started and important notes</h2>
+<p>Sign in at <a href="http://NAS-IP:18109">http://NAS-IP:18109</a> with the username admin and the password in the file DockerAppData/plainkit-wishlist/login/admin-password.txt (open it with File Manager), and keep that file private. You can change the password under Account in the user menu. Open sign-up is turned off. To add family and friends, go to Administration &gt; Users &gt; Invite User, select the group and copy the invite link. Each link works for one sign-up. Email invites and password-reset emails need a mail server, which you set in Administration &gt; Settings &gt; Email. When you paste a product link, the NAS opens that web page to read the name, price and picture. The app&#x27;s icons are loaded in the browser from the Iconify service (code.iconify.design and api.iconify.design), so they are missing without internet access. The app works over plain http on your local network. For access from the internet use a VPN or an HTTPS reverse proxy. Data: DockerAppData/plainkit-wishlist (data with the SQLite database, uploads with item pictures, login with the initial password).</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18109</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-wishlist/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/cmintey/wishlist">https://github.com/cmintey/wishlist</a> (MIT license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://github.com/cmintey/wishlist#readme">https://github.com/cmintey/wishlist#readme</a></td></tr><tr><td>Version</td><td>0.70.0.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-wishlist/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

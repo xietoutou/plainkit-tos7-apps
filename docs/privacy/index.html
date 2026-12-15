@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Privacy Policy - PlainKit TOS 7 apps</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Privacy Policy</h1>
+<p>Last updated: 2026-12-15</p>
+<p>This policy covers every app package published by PlainKit in this repository (<a href="https://github.com/xietoutou/plainkit-tos7-apps">https://github.com/xietoutou/plainkit-tos7-apps</a>) for the TerraMaster TOS 7 App Center.</p>
+<h2>Who we are</h2>
+<p>PlainKit packages open-source applications for TOS 7. Each package runs the unmodified upstream application from its Docker Hub image and adds only the TOS 7 packaging files (<code>config.ini</code>, language file, icon, <code>docker-compose.yml</code>). PlainKit runs no servers for these packages. We receive no data from your NAS and do not have access to it.</p>
+<h2>What data is stored and where</h2>
+<ul><li>Everything you enter in an app stays on your own NAS, under <code>/Volume&lt;N&gt;/DockerAppData/&lt;app-id&gt;/</code>. This includes accounts, settings, uploaded files and application logs.</li><li>Some packages create a <code>login</code> sub-folder there with the generated administrator password, and a <code>secrets</code> sub-folder with generated database passwords. Each package keeps these files only as long as it needs them.</li><li>The packaging files add no analytics, telemetry, tracking or advertising code.</li></ul>
+<h2>Third-party sharing</h2>
+<ul><li>PlainKit shares no data with third parties. We do not sell data, and we cannot share it because we never receive it.</li><li>Installing an app downloads its images from Docker Hub (hub.docker.com). Docker Hub&#x27;s own privacy policy applies to that download.</li><li>Some applications contact outside services as part of what they do, for example map tiles, update checks, link previews, or an e-mail (SMTP) server or online account that you set up yourself. Each app&#x27;s description and its README in this repository name the services we know of. The upstream project&#x27;s own privacy policy, where it has one, also applies.</li></ul>
+<h2>Retention</h2>
+<p>Data stays on your NAS until you delete it. Uninstalling an app removes its containers but keeps its data folder, so a reinstall can continue where you left off. Container logs are removed together with the containers. Logs that an app writes to its data folder stay there until you delete them.</p>
+<h2>Deletion</h2>
+<p>To delete all data of an app, uninstall the app in the App Center, then delete the folder <code>/Volume&lt;N&gt;/DockerAppData/&lt;app-id&gt;/</code> in File Manager. You can delete single records inside the app at any time.</p>
+<h2>Your rights</h2>
+<p>All of the data is on a device that you control. You can see, export, correct and delete it at any time without asking anyone. PlainKit holds no copy of your data, so there is nothing for us to give you, correct or erase on our side.</p>
+<h2>Security measures</h2>
+<ul><li>Every container runs as the non-root user <code>1000:1000</code>, without privileged mode, without added Linux capabilities and without host networking.</li><li>There are no default passwords. Administrator and database passwords are generated at random on the first start and stored only in the app&#x27;s data folder on your NAS.</li><li>Images are pinned to fixed upstream versions from Docker Hub.</li><li>The web pages use plain HTTP and are meant for a trusted local network. For access from outside, use the TOS reverse proxy with HTTPS or a VPN. Change any initial password after you first sign in.</li></ul>
+<h2>Changes and contact</h2>
+<p>We publish changes to this policy in this file and list them in the repository history. For questions about this policy or about a package, open an issue: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

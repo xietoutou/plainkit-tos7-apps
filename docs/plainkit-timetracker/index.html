@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TimeTracker - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>TimeTracker</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-timetracker</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>TimeTracker is a time tracking app for freelancers and small teams. Start and stop a timer or log hours afterwards, sort the time by client, project and task, and see it in reports and a calendar. It also has kanban task boards, expenses and project costs, a small CRM with contacts, deals and leads, quotes, and PDF invoices, including Peppol and ZUGFeRD e-invoices. Several people can work in one installation with the roles admin, manager, user and viewer. The interface is available in English, German, French, Spanish, Italian, Dutch, Portuguese, Finnish, Norwegian, Arabic and Hebrew.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18113">http://NAS-IP:18113</a> and sign in with the username admin. The password is in the file DockerAppData/plainkit-timetracker/login/admin-password.txt (open it with File Manager). You can change it at <a href="http://NAS-IP:18113/change-password">http://NAS-IP:18113/change-password</a>. The first-run wizard is skipped, so set your time zone, currency and company details under Admin &gt; Settings, and turn off the areas you do not need under Admin &gt; Modules. To add people, open Admin &gt; Users &gt; Create User and always fill in a password, because an account without a password is taken by whoever signs in with that name first. The role User only sees projects that person created, so give team members who log time on your projects the role Manager. Anonymous usage statistics are switched off. Admin pages check GitHub for new versions, and integrations you set up (calendars, Slack, accounting, e-invoicing) contact those services. The app works over plain http on your local network. For access from the internet use a VPN or an HTTPS reverse proxy. Data: DockerAppData/plainkit-timetracker (db with the PostgreSQL database, data with uploads and settings, logos with company logos, secrets with the keys, login with the first admin password).</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18113</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-timetracker/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/drytrix/TimeTracker">https://github.com/drytrix/TimeTracker</a> (GPL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://github.com/drytrix/TimeTracker/blob/main/docs/admin/deployment/NAS_DEPLOYMENT.md">https://github.com/drytrix/TimeTracker/blob/main/docs/admin/deployment/NAS_DEPLOYMENT.md</a></td></tr><tr><td>Version</td><td>5.24.0.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-timetracker/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

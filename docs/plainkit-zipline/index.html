@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Zipline - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Zipline</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-zipline</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Zipline is a self-hosted file sharing and URL shortening server. Upload images, videos, documents and text from the web dashboard and get a short link you can send to anyone, or create short links for long web addresses. Uploads can be organised in folders and given an expiry date, a view limit or a password. Screenshot tools such as ShareX and Flameshot can upload straight to it with your personal API token, and the dashboard shows storage and view statistics. Extra users can be added by the administrator or through invites.</p>
+<h2>Getting started and important notes</h2>
+<p>Open Zipline right after installing and finish the setup page: the first person who opens it creates the super administrator account. Share links use the address you open the site with, so open it with the NAS address or domain that others can reach. Over plain http:// the browser does not allow the copy buttons to write to the clipboard; select the link shown after an upload and copy it by hand, or use HTTPS through a reverse proxy. The default limit is 100 MB per file; change it under Server settings. Data is stored in DockerAppData/plainkit-zipline (uploads for the files, db for the PostgreSQL database).</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:13300</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-zipline/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/diced/zipline">https://github.com/diced/zipline</a> (MIT license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://zipline.diced.sh/docs">https://zipline.diced.sh/docs</a></td></tr><tr><td>Version</td><td>4.8.4</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-zipline/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

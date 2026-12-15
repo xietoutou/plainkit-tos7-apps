@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CTFd - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>CTFd</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-ctfd</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>CTFd is a Capture The Flag framework for running security competitions, workshops and training. Create challenges with flags, hints, files and dynamic scoring, let players register on their own or as teams, and follow the action on a live scoreboard. It includes an admin panel with statistics, submissions and notifications, custom pages and themes, and plugin support.</p>
+<h2>Getting started and important notes</h2>
+<p>Open CTFd right after installing and finish the setup wizard: the first person who opens it creates the admin account in the Administration step. On that step the box that subscribes your email to the CTFd LLC newsletter is ticked by default; untick it if you do not want that. CTFd starts in Team Mode, so players register and then create or join a team. This package uses an SQLite database, which suits small events such as classes or clubs. Data is stored in DockerAppData/plainkit-ctfd.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18000</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-ctfd/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/CTFd/CTFd">https://github.com/CTFd/CTFd</a> (Apache-2.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://docs.ctfd.io">https://docs.ctfd.io</a></td></tr><tr><td>Version</td><td>3.8.9</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-ctfd/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

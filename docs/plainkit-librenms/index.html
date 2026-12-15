@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LibreNMS - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>LibreNMS</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-librenms</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>LibreNMS is a network monitoring system with automatic discovery. It polls switches, routers, firewalls, servers, printers, UPS units and other devices over SNMP, finds their ports, sensors and neighbours through CDP, LLDP and ARP, and draws graphs of traffic, errors, CPU, memory, storage, temperature and more. It checks availability with ping, keeps an event log, shows network maps and sends alerts by e-mail and many other services. It supports devices from hundreds of vendors and has a web API.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18157">http://NAS-IP:18157</a> and log in with the user name and password from the file DockerAppData/plainkit-librenms/login/admin-password.txt (open it with File Manager). The image used here would start a first-run wizard in which the first visitor creates the administrator, this package creates the administrator from the file instead. To monitor a device, enable SNMP on it (UDP port 161 reachable from the NAS), then add it under Devices, Add Device with its IP address or host name and its SNMP v2c community or SNMPv3 user. Devices without SNMP can be added as ping only. Devices are polled every 5 minutes, the first graphs appear after about 10 minutes. Graphs and logs are kept in DockerAppData/plainkit-librenms/data. Receiving SNMP traps and syslog messages is not included. To send alert e-mails, set up an SMTP server under Settings, Alerting, Email Options. Times are shown in the time zone of your browser. Updates come with new versions of this package. If you forget the administrator password, create an empty file named reset-admin-password in DockerAppData/plainkit-librenms/login and restart the app: the user from the file gets the password from DockerAppData/plainkit-librenms/login/admin-password.txt again, becomes an enabled administrator, is signed out everywhere and its API tokens are removed.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18157</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-librenms/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/librenms/librenms">https://github.com/librenms/librenms</a> (GPL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://docs.librenms.org/">https://docs.librenms.org/</a></td></tr><tr><td>Version</td><td>26.11.0.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-librenms/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

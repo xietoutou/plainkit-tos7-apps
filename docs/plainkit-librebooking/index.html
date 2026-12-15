@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LibreBooking - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>LibreBooking</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-librebooking</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>LibreBooking is a booking system for shared resources such as meeting rooms, desks, equipment and vehicles. People see free and booked times on a schedule grid or calendar and reserve a slot in a few clicks. It supports recurring bookings, invitees and participants, approval by a resource administrator, waiting lists, check-in and check-out, quotas, blackout times, custom fields, announcements, reports and calendar subscriptions (iCal). Administrators manage resources, schedules, users, groups and permissions in the browser. The interface is available in more than 30 languages.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18114">http://NAS-IP:18114</a> and sign in with the username admin. The password is in the file DockerAppData/plainkit-librebooking/login/admin-password.txt (open it with File Manager). Change it under My Account &gt; Change Password. Self-registration is off: add people under Application Management &gt; Users &gt; Add User, and add rooms or equipment under Application Management &gt; Resources (choose Permission is automatically granted so that everyone can book them). Email is off until you set a mail server: open the gear icon &gt; Application Configuration, fill in the SMTP settings in the phpmailer section and switch email on. The default time zone is UTC, change it there and in each user&#x27;s profile. Schedules are not shown to visitors who are not signed in (privacy setting view.schedules). After a restart or an update everyone signs in again. Sign-in with Microsoft, Google or OAuth and paid credits with PayPal contact those services only if you set them up. The app works over plain http on your local network. For access from the internet use a VPN or an HTTPS reverse proxy. Data: DockerAppData/plainkit-librebooking (db with the MariaDB database, config with the settings file config.php, uploads with resource images and attachments, secrets with the database passwords, login with the first admin password).</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18114</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-librebooking/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/LibreBooking/librebooking">https://github.com/LibreBooking/librebooking</a> (GPL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://librebooking.readthedocs.io/">https://librebooking.readthedocs.io/</a></td></tr><tr><td>Version</td><td>8.0.0.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-librebooking/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

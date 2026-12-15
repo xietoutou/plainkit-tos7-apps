@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mattermost - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Mattermost</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-mattermost</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Mattermost is a team chat server you host yourself, an open-source alternative to Slack. It has public and private channels, direct and group messages, threads, reactions, file sharing, message search and integrations with tools such as GitHub, GitLab and Jira. Everyone gets their own account and chats in the browser or in the Mattermost desktop and mobile apps. Messages and files stay on your NAS.</p>
+<h2>Getting started and important notes</h2>
+<p>Open the page right after installing and create the first account: it becomes the system administrator (until then anyone who can open the page could create it). Then name your team. After that, sign-up without an invitation is off: invite people with Invite Members or create accounts under System Console &gt; Users. Set the Site URL to <a href="http://NAS-IP:18102">http://NAS-IP:18102</a> under System Console &gt; Environment &gt; Web Server; links and some plugins need it. No mail server is set up, so email notifications and password reset emails only work after you add SMTP settings under System Console &gt; Environment &gt; SMTP. Voice and video calls are turned off because they need extra network ports; Playbooks needs a paid license. The desktop app connects to <a href="http://NAS-IP:18102;">http://NAS-IP:18102;</a> the mobile apps may need an HTTPS address. This package is for x86_64 only, because upstream publishes no ARM image. Data: DockerAppData/plainkit-mattermost (config with the settings and the database connection, data with uploaded files, db with the PostgreSQL database, plugins and client-plugins with installed plugins, logs, secrets with the database password).</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18102</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-mattermost/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/mattermost/mattermost">https://github.com/mattermost/mattermost</a> (AGPL-3.0 / MIT license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://docs.mattermost.com/">https://docs.mattermost.com/</a></td></tr><tr><td>Version</td><td>12.1.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-mattermost/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

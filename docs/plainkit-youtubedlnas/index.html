@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>youtube-dl-nas - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>youtube-dl-nas</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-youtubedlnas</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>youtube-dl-nas is a web download queue for yt-dlp on your NAS. Paste a link from YouTube or one of the many other sites yt-dlp supports and choose a video quality (up to 2160p, or a compatible MP4), audio (M4A, MP3, Opus) or subtitles (SRT, VTT). Downloads run one after another, are kept across restarts and show live progress. Browse, play, search and download the saved files in a list or grid, search inside saved subtitles, group downloads into collections, and let an AI client search your library or queue downloads through the built-in MCP endpoint with tokens you can revoke. yt-dlp is updated automatically. This package runs youtube-dl-nas 26.1105. It is not affiliated with or endorsed by youtube-dl-nas, yt-dlp or YouTube.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18134">http://NAS-IP:18134</a>, accept the Terms of Use, and sign in with the ID and password from the file DockerAppData/plainkit-youtubedlnas/login/admin-password.txt (open it with File Manager). To change them, edit the ID and Password lines (letters and digits only) and restart the app. Downloaded files are saved in the folder DockerAppData/plainkit-youtubedlnas/downloads, and files you copy there also show in the list. Download only content you are allowed to download. At every start and then every hour the app downloads the newest yt-dlp from pypi.org, and at every start the subtitle check tool nlptutti. Pages load fonts from fonts.googleapis.com, fonts.gstatic.com, and thumbnails come from the video sites. AI Connect tokens travel unencrypted over HTTP, so use them only on your home network. New downloads pause when less than 2 GB of disk space is free. Back up the folder DockerAppData/plainkit-youtubedlnas/state: it holds the history, collections, AI connections and the session key.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18134</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-youtubedlnas/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/hyeonsangjeon/youtube-dl-nas">https://github.com/hyeonsangjeon/youtube-dl-nas</a> (MIT license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://hyeonsangjeon.github.io/youtube-dl-nas/">https://hyeonsangjeon.github.io/youtube-dl-nas/</a></td></tr><tr><td>Version</td><td>26.1105.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-youtubedlnas/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>
