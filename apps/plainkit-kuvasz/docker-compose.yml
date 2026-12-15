@@ -1,0 +1,172 @@
+version: "3.8"
+
+services:
+  # Random secrets on the first start: the database password, the base of the
+  # session signing key, and the administrator password, which is written to
+  # login/admin-password.txt for File Manager. Also creates an empty, commented
+  # config/kuvasz.yml for notifications and other settings.
+  plainkit-kuvasz-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-kuvasz-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-kuvasz/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-kuvasz/login:/login
+      - /Volume1/DockerAppData/plainkit-kuvasz/config:/config
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        [ -s /secrets/jwt_base ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/jwt_base
+        if [ ! -s /login/admin-password.txt ]; then
+          pw="$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'Kuvasz (http://NAS-IP:18158)\nUser: admin\nPassword: Kv-%s\n' "$$pw" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        if [ ! -e /config/kuvasz.yml ]; then
+          umask 022
+          cat > /config/kuvasz.yml <<'YML'
+        # Kuvasz settings (PlainKit package). Restart the app after a change.
+        # Monitors are easiest to manage in the web UI. Notifications
+        # ("integrations") are set up here, for example e-mail through your
+        # own SMTP server:
+        #
+        # smtp-config:
+        #   host: smtp.example.com
+        #   port: 587
+        #   transport-strategy: SMTP_TLS
+        #   username: you@example.com
+        #   password: your-smtp-password
+        # integrations:
+        #   email:
+        #     - name: my_email
+        #       from-address: you@example.com
+        #       to-address: you@example.com
+        #       global: true
+        #
+        # All options: https://kuvasz-uptime.dev/setup/configuration/
+        # Notification channels: https://kuvasz-uptime.dev/management/integrations/
+        YML
+        fi
+        if [ ! -e /config/timezone ]; then
+          umask 022
+          echo UTC > /config/timezone
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/jwt_base && test -s /login/admin-password.txt && test -e /config/kuvasz.yml && test -e /config/timezone"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-kuvasz-db:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-kuvasz-db
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-kuvasz-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-kuvasz/db:/var/lib/postgresql
+      - /Volume1/DockerAppData/plainkit-kuvasz/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=kuvasz
+      - POSTGRES_USER=kuvasz
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kuvasz -d kuvasz"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-kuvasz:
+    image: kuvaszmonitoring/kuvasz:4.10.0
+    container_name: plainkit-kuvasz
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-kuvasz-db:
+        condition: service_healthy
+    ports:
+      - "18158:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-kuvasz/config:/config:ro
+      - /Volume1/DockerAppData/plainkit-kuvasz/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-kuvasz/login:/login:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - DATABASE_HOST=plainkit-kuvasz-db
+      - DATABASE_NAME=kuvasz
+      - DATABASE_USER=kuvasz
+      - ENABLE_CHECK_UPDATES=false
+    # The administrator login comes from login/admin-password.txt (User and
+    # Password lines, optional "API key" line for the REST API). Kuvasz has a
+    # single administrator that is configured, not stored, so editing the file
+    # and restarting the app changes the login. The session signing key is
+    # derived from a random secret and the login, so sessions survive a restart
+    # but end when the login changes. The time zone of the web UI and the
+    # notifications is read from config/timezone (for example Europe/Berlin,
+    # UTC when the file is empty or the name is unknown). Update checks against
+    # GitHub are off: new versions come with new package versions.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        f=/login/admin-password.txt
+        U="$$(sed -n 's/^User: *//p' $$f | head -1 | tr -d '\r')"
+        P="$$(sed -n 's/^Password: *//p' $$f | head -1 | tr -d '\r')"
+        K="$$(sed -n 's/^API key: *//p' $$f | head -1 | tr -d '\r')"
+        if ! echo "$$U" | grep -Eq '^[A-Za-z0-9_.@-]{1,64}$$' || [ $${#P} -lt 12 ] || [ "$$P" = "$$U" ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line (letters, digits, _ . @ -) and a Password line with at least 12 characters that differs from the user name."
+          exit 1
+        fi
+        if [ -n "$$K" ] && [ $${#K} -lt 16 ]; then
+          echo "PlainKit: the API key in login/admin-password.txt needs at least 16 characters (or remove the line)."
+          exit 1
+        fi
+        tz="$$(head -n 1 /config/timezone 2>/dev/null | tr -d '\r ')"
+        if [ -n "$$tz" ] && echo "$$tz" | grep -Eq '^[A-Za-z0-9_+/-]+$$' && [ -f "/usr/share/zoneinfo/$$tz" ]; then
+          export TZ="$$tz"
+        else
+          [ -n "$$tz" ] && echo "PlainKit: unknown time zone in config/timezone, using UTC"
+          export TZ=UTC
+        fi
+        export ADMIN_USER="$$U" ADMIN_PASSWORD="$$P"
+        [ -n "$$K" ] && export ADMIN_API_KEY="$$K"
+        export DATABASE_PASSWORD="$$(cat /secrets/db_password)"
+        export MICRONAUT_SECURITY_TOKEN_JWT_SIGNATURES_SECRET_GENERATOR_SECRET="$$(printf '%s\n%s\n%s\n%s' "$$(cat /secrets/jwt_base)" "$$U" "$$P" "$$K" | sha256sum | cut -c1-64)"
+        unset U P K
+        exec java -XX:+UseCompactObjectHeaders -XX:AOTCache=/home/app/kuvasz.aot @/home/app/jvm-args com.kuvaszuptime.kuvasz.Application
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/v2/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18158
+    protocol: http
