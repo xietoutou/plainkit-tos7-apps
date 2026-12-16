@@ -1,0 +1,367 @@
+version: "3.8"
+
+services:
+  # Random secrets on the first start: the database password, the Symfony
+  # APP_SECRET and the passphrase of the session (JWT) signing key, all in
+  # secrets/. The administrator login is written to login/admin-password.txt
+  # for File Manager, and config/settings.env gets a commented template for
+  # e-mail notifications.
+  plainkit-domainwatchdog-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-domainwatchdog-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/login:/login
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/config:/config
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/content:/content
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for s in db_password app_secret jwt_passphrase; do
+          [ -s /secrets/$$s ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$s
+        done
+        if [ ! -s /login/admin-password.txt ]; then
+          pw="$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'Domain Watchdog (http://NAS-IP:18162)\nEmail: admin@domainwatchdog.lan\nPassword: Dw-%s\n' "$$pw" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        if [ ! -e /config/settings.env ]; then
+          umask 022
+          cat > /config/settings.env <<'ENV'
+        # Domain Watchdog settings (PlainKit package). Restart the app after a change.
+        # Lines are NAME=value, without quotes. Only the names below are read.
+        #
+        # E-mail notifications go to the Email address of the login file and need
+        # your own SMTP server, for example:
+        # MAILER_DSN=smtp://user:password@smtp.example.com:587
+        # MAILER_SENDER_EMAIL=you@example.com
+        # MAILER_SENDER_NAME=Domain Watchdog
+        #
+        # Chat notifications (Discord, Slack, Telegram, ntfy, Mattermost, ...) need
+        # nothing here: add them as webhooks of a watchlist in the web UI.
+        # More: https://domainwatchdog.eu/en/install-config/configuration/
+        ENV
+        fi
+        # Texts of the web UI (Markdown, editable): home page, login page side
+        # panel, FAQ, terms and privacy pages linked in the footer.
+        umask 022
+        [ -e /content/home.md ] || cat > /content/home.md <<'MD'
+        # Domain Watchdog
+
+        Domain Watchdog follows domain names through RDAP, the public data service of the domain registries: expiry dates, status changes, transfers, deletions and contacts.
+
+        1. Log in with the e-mail address and password from **login/admin-password.txt** (File Manager, folder DockerAppData/plainkit-domainwatchdog).
+        2. Look up a domain under **Search > Domain**.
+        3. Create a watchlist under **Tracking > My Watchlists**, add your domains and choose which events notify you, by e-mail (SMTP server in config/settings.env) or by a chat webhook (Discord, Slack, Telegram, ntfy and others).
+
+        This text is the file content/home.md in the app folder, you can change it.
+        MD
+        [ -e /content/ads.md ] || cat > /content/ads.md <<'MD'
+        **Login:** the e-mail address and the password are in *login/admin-password.txt* in the app folder (DockerAppData/plainkit-domainwatchdog), readable with File Manager. Sign-ups are turned off.
+        MD
+        [ -e /content/faq.md ] || cat > /content/faq.md <<'MD'
+        # FAQ
+
+        The documentation of Domain Watchdog is at [domainwatchdog.eu](https://domainwatchdog.eu/).
+        MD
+        [ -e /content/tos.md ] || cat > /content/tos.md <<'MD'
+        # Terms
+
+        This is a private Domain Watchdog instance on a NAS.
+        MD
+        [ -e /content/privacy.md ] || cat > /content/privacy.md <<'MD'
+        # Privacy
+
+        This Domain Watchdog instance runs on a NAS. Your account, watchlists and the collected domain data stay in its database. To look up a domain, the app asks the public RDAP server of the registry of that domain (the list of servers comes from IANA). Notifications go only to the e-mail server and webhooks that you set up.
+        MD
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/app_secret && test -s /secrets/jwt_passphrase && test -s /login/admin-password.txt && test -e /config/settings.env && test -e /content/home.md"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-domainwatchdog-db:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-domainwatchdog-db
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-domainwatchdog-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/db:/var/lib/postgresql
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=domainwatchdog
+      - POSTGRES_USER=domainwatchdog
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U domainwatchdog -d domainwatchdog"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Message queue of the background jobs (domain lookups, notifications).
+  plainkit-domainwatchdog-valkey:
+    image: valkey/valkey:9.0.9-alpine3.25
+    container_name: plainkit-domainwatchdog-valkey
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/valkey:/data
+    command: ["valkey-server", "--save", "300 1", "--appendonly", "no", "--dir", "/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  plainkit-domainwatchdog:
+    image: maelgangloff/domain-watchdog:v1.4.7
+    container_name: plainkit-domainwatchdog
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-domainwatchdog-db:
+        condition: service_healthy
+      plainkit-domainwatchdog-valkey:
+        condition: service_healthy
+    ports:
+      - "18162:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/web:/app/var
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/state:/state
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/login:/login:ro
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/config:/config:ro
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/content:/app/public/content:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - APP_ENV=prod
+      - SERVER_NAME=:8080
+      - CADDY_GLOBAL_OPTIONS=admin off
+      - XDG_CONFIG_HOME=/tmp/caddy/config
+      - XDG_DATA_HOME=/tmp/caddy/data
+      - HTTP_SECURE_COOKIE=false
+      - PHP_INI_SCAN_DIR=:/usr/local/etc/php/app.conf.d:/tmp/php.d
+      - REGISTRATION_ENABLED=false
+      - REGISTRATION_VERIFY_EMAIL=false
+      - JWT_SECRET_KEY=/state/jwt/private.pem
+      - JWT_PUBLIC_KEY=/state/jwt/public.pem
+      - LOCK_DSN=redis://plainkit-domainwatchdog-valkey:6379
+      - MESSENGER_ASYNC_TRANSPORT_DSN=redis://plainkit-domainwatchdog-valkey:6379/messages
+      - MESSENGER_RDAP_LOW_TRANSPORT_DSN=redis://plainkit-domainwatchdog-valkey:6379/messages-rdap-low
+      - MESSENGER_RDAP_HIGH_TRANSPORT_DSN=redis://plainkit-domainwatchdog-valkey:6379/messages-rdap-high
+    # Start script. The image runs as root with an entrypoint that also tries to
+    # install Composer packages; this package runs FrankenPHP as uid 1000 on
+    # port 8080 (plain HTTP, Caddy admin API off) with the same steps:
+    # migrations, RDAP server list, JWT key pair. The Symfony cache and logs are
+    # in web/ on the disk. Sign-ups are off; the administrator comes from
+    # login/admin-password.txt (Email and Password lines): when the file changes,
+    # the next start sets that password (bcrypt), renames the previous
+    # administrator account to the new e-mail address if needed, and makes a
+    # new JWT key pair so that every open session ends.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        cd /app
+        while IFS= read -r line || [ -n "$$line" ]; do
+          line="$$(printf '%s' "$$line" | tr -d '\r')"
+          case "$$line" in
+            MAILER_DSN=?*|MAILER_SENDER_EMAIL=?*|MAILER_SENDER_NAME=?*) export "$$line" ;;
+          esac
+        done < /config/settings.env
+        export APP_SECRET="$$(cat /secrets/app_secret)" JWT_PASSPHRASE="$$(cat /secrets/jwt_passphrase)"
+        export PLAINKIT_DB_PASSWORD="$$(cat /secrets/db_password)"
+        export DATABASE_URL="postgresql://domainwatchdog:$$PLAINKIT_DB_PASSWORD@plainkit-domainwatchdog-db:5432/domainwatchdog?serverVersion=18&charset=utf8"
+        cat > /tmp/plainkit_admin.php <<'PHP'
+        <?php
+        $$f = str_replace("\r", '', (string) @file_get_contents('/login/admin-password.txt'));
+        $$email = preg_match('/^Email: *(.*)$$/m', $$f, $$m) ? trim($$m[1]) : '';
+        $$pw = preg_match('/^Password: *(.*)$$/m', $$f, $$m) ? rtrim($$m[1]) : '';
+        if (!filter_var($$email, FILTER_VALIDATE_EMAIL) || strlen($$email) > 180 || strlen($$pw) < 12 || strlen($$pw) > 72 || $$pw === $$email) {
+            fwrite(STDERR, "PlainKit: login/admin-password.txt needs an Email line with an e-mail address and a Password line with 12 to 72 characters that differs from the e-mail address.\n");
+            exit(2);
+        }
+        $$marker = '/state/login-marker';
+        $$sum = hash('sha256', $$email . "\n" . $$pw);
+        $$old = is_file($$marker) ? explode("\n", (string) file_get_contents($$marker)) : [];
+        if (($$old[0] ?? '') === $$sum) {
+            exit(0);
+        }
+        $$db = new PDO('pgsql:host=plainkit-domainwatchdog-db;dbname=domainwatchdog', 'domainwatchdog', getenv('PLAINKIT_DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $$hash = password_hash($$pw, PASSWORD_BCRYPT, ['cost' => 13]);
+        $$id = function ($$e) use ($$db) {
+            $$q = $$db->prepare('SELECT id FROM "user" WHERE email = ?');
+            $$q->execute([$$e]);
+            return $$q->fetchColumn();
+        };
+        $$db->beginTransaction();
+        $$uid = $$id($$email);
+        $$prev = trim($$old[1] ?? '');
+        if ($$uid === false && $$prev !== '' && $$prev !== $$email) {
+            $$uid = $$id($$prev);
+            if ($$uid !== false) {
+                $$db->prepare('UPDATE "user" SET email = ? WHERE id = ?')->execute([$$email, $$uid]);
+                echo "PlainKit: administrator account renamed from $$prev to $$email\n";
+            }
+        }
+        if ($$uid === false) {
+            $$db->prepare('INSERT INTO "user" (id, email, roles, password, created_at, verified_at) VALUES (nextval(?), ?, ?, ?, NOW(), NOW())')
+                ->execute(['user_id_seq', $$email, '[]', $$hash]);
+            echo "PlainKit: administrator account $$email created\n";
+        } else {
+            $$db->prepare('UPDATE "user" SET password = ?, verified_at = COALESCE(verified_at, NOW()) WHERE id = ?')->execute([$$hash, $$uid]);
+            echo "PlainKit: password of $$email set from login/admin-password.txt\n";
+        }
+        $$db->commit();
+        file_put_contents($$marker . '.new', $$sum . "\n" . $$email . "\n");
+        exit(10);
+        PHP
+        php -r '$$f = str_replace("\r", "", (string) @file_get_contents("/login/admin-password.txt")); $$e = preg_match("/^Email: *(.*)$$/m", $$f, $$m) ? trim($$m[1]) : ""; $$p = preg_match("/^Password: *(.*)$$/m", $$f, $$m) ? rtrim($$m[1]) : ""; exit(filter_var($$e, FILTER_VALIDATE_EMAIL) && strlen($$p) >= 12 && strlen($$p) <= 72 && $$p !== $$e ? 0 : 1);' || {
+          echo "PlainKit: login/admin-password.txt needs an Email line with an e-mail address and a Password line with 12 to 72 characters that differs from the e-mail address."
+          exit 1
+        }
+        mkdir -p var/cache var/log /state/jwt /tmp/caddy /tmp/php.d
+        # Symfony treats variables starting with HTTP_ as request headers and
+        # takes HTTP_SECURE_COOKIE from the image's .env.local.php (true) unless
+        # PHP puts the real environment into $$_ENV. Without this the login
+        # cookie is marked Secure and browsers drop it on plain HTTP.
+        echo 'variables_order = "EGPCS"' > /tmp/php.d/zz-plainkit.ini
+        rm -rf var/cache/prod
+        php bin/console cache:warmup --no-interaction > /tmp/warmup.log 2>&1 || { cat /tmp/warmup.log; exit 1; }
+        grep -v '"channel":"deprecation"' /tmp/warmup.log || true
+        echo "Waiting for the database..."
+        n=60
+        until php bin/console dbal:run-sql -q "SELECT 1" >/dev/null 2>&1; do
+          n=$$((n - 1)); [ $$n -gt 0 ] || { echo "The database is not reachable"; exit 1; }
+          sleep 2
+        done
+        php bin/console doctrine:migrations:migrate --no-interaction --all-or-nothing
+        rc=0; php /tmp/plainkit_admin.php || rc=$$?
+        case $$rc in
+          0) ;;
+          10) rm -f /state/jwt/private.pem /state/jwt/public.pem ;;
+          *) exit 1 ;;
+        esac
+        if [ ! -s /state/jwt/private.pem ]; then
+          (umask 077; php bin/console lexik:jwt:generate-keypair --overwrite --no-interaction)
+        fi
+        [ ! -e /state/login-marker.new ] || mv -f /state/login-marker.new /state/login-marker
+        unset PLAINKIT_DB_PASSWORD
+        # The update job reads the IANA TLD list before the ICANN gTLD list, so
+        # on a new install its first run marks every TLD as a country code TLD
+        # (and the domain page fails for .com, .org, ...). The worker runs the
+        # queued jobs one after the other: the second run sets the types right.
+        php bin/console app:update-rdap-servers && php bin/console app:update-rdap-servers || echo "PlainKit: could not queue the update of the RDAP server list now, the app tries again later"
+        # The image's frankenphp binary has the file capability
+        # cap_net_bind_service, which cannot be used with all capabilities
+        # dropped; a plain copy on the data disk runs (port 8080 needs no
+        # capability).
+        mkdir -p var/.bin
+        cmp -s /usr/local/bin/frankenphp var/.bin/frankenphp || cp -f /usr/local/bin/frankenphp var/.bin/frankenphp
+        exec var/.bin/frankenphp run --config /etc/caddy/Caddyfile
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/api/config"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+  # Background worker: domain lookups, scheduled watchlist checks and
+  # notifications (Symfony Messenger and Scheduler).
+  plainkit-domainwatchdog-worker:
+    image: maelgangloff/domain-watchdog:v1.4.7
+    container_name: plainkit-domainwatchdog-worker
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-domainwatchdog:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/worker:/app/var
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-domainwatchdog/config:/config:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - APP_ENV=prod
+      - MESSENGER_CONSUMER_NAME=worker
+      - REGISTRATION_ENABLED=false
+      - LOCK_DSN=redis://plainkit-domainwatchdog-valkey:6379
+      - MESSENGER_ASYNC_TRANSPORT_DSN=redis://plainkit-domainwatchdog-valkey:6379/messages
+      - MESSENGER_RDAP_LOW_TRANSPORT_DSN=redis://plainkit-domainwatchdog-valkey:6379/messages-rdap-low
+      - MESSENGER_RDAP_HIGH_TRANSPORT_DSN=redis://plainkit-domainwatchdog-valkey:6379/messages-rdap-high
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        cd /app
+        while IFS= read -r line || [ -n "$$line" ]; do
+          line="$$(printf '%s' "$$line" | tr -d '\r')"
+          case "$$line" in
+            MAILER_DSN=?*|MAILER_SENDER_EMAIL=?*|MAILER_SENDER_NAME=?*) export "$$line" ;;
+          esac
+        done < /config/settings.env
+        export APP_SECRET="$$(cat /secrets/app_secret)" JWT_PASSPHRASE="$$(cat /secrets/jwt_passphrase)"
+        export DATABASE_URL="postgresql://domainwatchdog:$$(cat /secrets/db_password)@plainkit-domainwatchdog-db:5432/domainwatchdog?serverVersion=18&charset=utf8"
+        mkdir -p var/cache var/log
+        rm -rf var/cache/prod
+        php bin/console cache:warmup --no-interaction > /tmp/warmup.log 2>&1 || { cat /tmp/warmup.log; exit 1; }
+        grep -v '"channel":"deprecation"' /tmp/warmup.log || true
+        set +e
+        pid=
+        trap '[ -z "$$pid" ] || kill -TERM $$pid 2>/dev/null; wait $$pid; exit 0' TERM INT
+        while :; do
+          php bin/console messenger:consume --all --time-limit=3600 --memory-limit=256M &
+          pid=$$!
+          wait $$pid || sleep 10
+        done
+    healthcheck:
+      test: ["CMD-SHELL", "for p in /proc/[0-9]*/cmdline; do head -c 3 $$p | grep -q php && grep -aqs messenger:consume $$p && exit 0; done; exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18162
+    protocol: http
