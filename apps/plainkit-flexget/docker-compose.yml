@@ -1,0 +1,132 @@
+version: "3.8"
+
+services:
+  plainkit-flexget:
+    image: flexget/flexget:3.22.23
+    container_name: plainkit-flexget
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18164:5050"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-flexget/config:/config
+      - /Volume1/DockerAppData/plainkit-flexget/downloads:/downloads
+      - /Volume1/DockerAppData/plainkit-flexget/login:/login
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    environment:
+      - HOME=/tmp
+      - PYTHONUNBUFFERED=1
+    # First start: a random password for the web UI (user name flexget) is
+    # written to login/admin-password.txt for File Manager, and a starter
+    # config/config.yml with the web server and no tasks. Edit the password in
+    # the file and restart the app to change it (FlexGet only accepts strong
+    # passwords, a weak one is refused and the old one stays). The time zone
+    # for schedules and logs is read from config/timezone (for example
+    # Europe/Berlin, default UTC). A lock file left by a power cut is removed
+    # before the daemon starts, it is the only FlexGet using this folder.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        cat > /tmp/plainkit_setup.py <<'PY'
+        import hashlib, os, secrets, subprocess, sys
+        login = "/login/admin-password.txt"
+        if not os.path.exists(login) or os.path.getsize(login) == 0:
+            with open(login, "w") as o:
+                o.write("FlexGet web UI (http://NAS-IP:18164)\n"
+                        "Username: flexget\n"
+                        "Password: Fg-" + secrets.token_hex(12) + "\n")
+            os.chmod(login, 0o644)
+        cfg = "/config/config.yml"
+        if not os.path.exists(cfg):
+            with open(cfg, "w") as o:
+                o.write("""# FlexGet configuration (PlainKit package).
+        # Edit it on the Config page of the web UI or with File Manager in
+        # DockerAppData/plainkit-flexget/config. Changes are loaded automatically.
+        # Guide: https://flexget.com/Configuration
+        #
+        # Keep this web_server block, it serves the web UI on port 18164.
+        web_server:
+          bind: 0.0.0.0
+          port: 5050
+          web_ui: yes
+
+        # Without a schedules block every task runs once an hour.
+        # Example: replace the line tasks: {} below with these lines (without
+        # the # signs) and put in the address of your RSS feed. The download
+        # plugin saves the files in the downloads folder of the app.
+        #
+        # tasks:
+        #   my-feed:
+        #     rss: https://example.com/feed.xml
+        #     accept_all: yes
+        #     download: /downloads
+        #
+        # To send torrents to a download client on your NAS instead, use for
+        # example transmission (host, port, username, password) or
+        # qbittorrent in place of download. See https://flexget.com/Plugins
+        tasks: {}
+        """)
+            os.chmod(cfg, 0o644)
+        tzf = "/config/timezone"
+        if not os.path.exists(tzf):
+            with open(tzf, "w") as o:
+                o.write("UTC\n")
+            os.chmod(tzf, 0o644)
+        tz = open(tzf, encoding="utf-8", errors="replace").readline().strip()
+        ok = tz and ".." not in tz and os.path.isfile(os.path.join("/usr/share/zoneinfo", tz))
+        if not ok:
+            print("PlainKit: unknown time zone in config/timezone, using UTC")
+            tz = "UTC"
+        with open("/tmp/tz", "w") as o:
+            o.write(tz)
+        pw = ""
+        for line in open(login, encoding="utf-8", errors="replace"):
+            k, sep, v = line.rstrip("\r\n").partition(":")
+            if sep and k.strip() == "Password":
+                pw = v.strip()
+                break
+        mark = "/config/.plainkit-login"
+        digest = hashlib.sha256(("plainkit-flexget:" + pw).encode()).hexdigest()
+        old = open(mark).read().strip() if os.path.exists(mark) else ""
+        if not pw:
+            print("PlainKit: no Password line in login/admin-password.txt, the web UI password is not changed.")
+        elif digest != old:
+            try:
+                os.remove("/config/.config-lock")
+            except FileNotFoundError:
+                pass
+            r = subprocess.run(["flexget", "-c", cfg, "web", "passwd", pw], capture_output=True, text=True,
+                               env=dict(os.environ, TZ=tz))
+            if "Updated password" in r.stdout + r.stderr:
+                with open(mark, "w") as o:
+                    o.write(digest + "\n")
+                os.chmod(mark, 0o600)
+                print("PlainKit: web UI password set from login/admin-password.txt")
+            else:
+                print("PlainKit: the password in login/admin-password.txt was refused, the old password stays. "
+                      "FlexGet needs a strong password (for example 4 random words or 16 random characters).")
+                print((r.stdout + r.stderr).strip()[-400:])
+        PY
+        python3 /tmp/plainkit_setup.py
+        rm -f /tmp/plainkit_setup.py /config/.config-lock
+        export TZ="$$(cat /tmp/tz)"
+        exec flexget -c /config/config.yml daemon start
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:5050/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18164
+    protocol: http

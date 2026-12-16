@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FlexGet - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>FlexGet</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-flexget</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>FlexGet automates downloads from RSS feeds, websites and other sources. Filters pick what you want: TV episodes in order, movies by quality, regular expressions and many more. FlexGet downloads the files itself or sends them to a download client such as Transmission, qBittorrent, Deluge, aria2, SABnzbd or NZBGet. Tasks run every hour or on your own schedule, and FlexGet remembers what it already took, so nothing is fetched twice. The web UI has a config editor, runs tasks on demand and shows the task results, the history, the live log and the series, movie and pending lists.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18164">http://NAS-IP:18164</a> and log in as flexget with the password from DockerAppData/plainkit-flexget/login/admin-password.txt (open it with File Manager). To change the password, edit the file and restart the app. FlexGet only accepts a strong password, a weak one is refused and the old one stays. Tasks are written in YAML in DockerAppData/plainkit-flexget/config/config.yml: edit them on the Config page or with File Manager, changes are loaded automatically. The file starts with an example. Without a schedules block every task runs once an hour. The download plugin saves files in the downloads folder of the app. Download clients on the NAS are reached at the LAN address of the NAS. Put a time zone name such as Europe/Berlin in DockerAppData/plainkit-flexget/config/timezone and restart the app to change it (default UTC). The Series page looks up show details on TheTVDB, Trakt and TVMaze.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18164</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-flexget/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/Flexget/Flexget">https://github.com/Flexget/Flexget</a> (MIT license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://flexget.com/Configuration">https://flexget.com/Configuration</a></td></tr><tr><td>Version</td><td>3.22.23.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-flexget/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>
