@@ -1,0 +1,213 @@
+version: "3.8"
+
+services:
+  # Random secrets on the first start: the database password and the JWT
+  # signing secret in secrets/, the administrator login in
+  # login/admin-password.txt (File Manager) and config/public-url.txt, the
+  # address used in share links and in the WebDAV/CalDAV/CardDAV help.
+  plainkit-oxicloud-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-oxicloud-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-oxicloud/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-oxicloud/login:/login
+      - /Volume1/DockerAppData/plainkit-oxicloud/config:/config
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for s in db_password jwt_secret; do
+          [ -s /secrets/$$s ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$s
+        done
+        if [ ! -s /secrets/admin_password ]; then
+          head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' | sed 's/^/Oc-/' > /secrets/admin_password
+        fi
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'OxiCloud (http://NAS-IP:18163)\nUsername: admin\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        if [ ! -e /config/public-url.txt ]; then
+          umask 022
+          cat > /config/public-url.txt <<'TXT'
+        http://localhost:18163
+
+        # The first line is the address of OxiCloud as you open it in the browser,
+        # for example http://192.168.1.20:18163 or https://cloud.example.com
+        # It is used in share links and in the WebDAV, CalDAV and CardDAV help.
+        # Login works from any address. Restart the app after a change.
+        TXT
+        fi
+        exec sleep 2147483647
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/jwt_secret && test -s /secrets/admin_password && test -s /login/admin-password.txt && test -e /config/public-url.txt"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+
+  plainkit-oxicloud-db:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-oxicloud-db
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-oxicloud-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-oxicloud/db:/var/lib/postgresql
+      - /Volume1/DockerAppData/plainkit-oxicloud/secrets:/secrets:ro
+    environment:
+      POSTGRES_USER: oxicloud
+      POSTGRES_DB: oxicloud
+      POSTGRES_PASSWORD_FILE: /secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U oxicloud -d oxicloud"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  plainkit-oxicloud:
+    image: diocrafts/oxicloud:0.10.1
+    container_name: plainkit-oxicloud
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-oxicloud-db:
+        condition: service_healthy
+    ports:
+      - "18163:8086"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-oxicloud/storage:/app/storage
+      - /Volume1/DockerAppData/plainkit-oxicloud/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-oxicloud/config:/config:ro
+    tmpfs:
+      - /tmp:size=160m,mode=1777
+    environment:
+      OXICLOUD_SERVER_HOST: 0.0.0.0
+      OXICLOUD_SERVER_PORT: "8086"
+      OXICLOUD_STORAGE_PATH: /app/storage
+      OXICLOUD_TEMP_DIR: /app/storage/.tmp
+      OXICLOUD_COOKIE_SECURE: "false"
+      OXICLOUD_AUTH_METHODS: password
+      OXICLOUD_DISABLE_REGISTRATION: "true"
+      OXICLOUD_DEFAULT_ADMIN_QUOTA_BYTES: "0"
+      MIMALLOC_PURGE_DELAY: "0"
+      TZ: UTC
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        export OXICLOUD_DB_CONNECTION_STRING="postgres://oxicloud:$$(cat /secrets/db_password)@plainkit-oxicloud-db:5432/oxicloud"
+        export OXICLOUD_JWT_SECRET="$$(cat /secrets/jwt_secret)"
+        url="$$(head -n 1 /config/public-url.txt 2>/dev/null | tr -d ' \r\t')"
+        if echo "$$url" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?/?$$'; then
+          export OXICLOUD_BASE_URL="$${url%/}"
+        else
+          export OXICLOUD_BASE_URL="http://localhost:18163"
+        fi
+        mkdir -p /app/storage/.tmp
+        # Browsers give pages the clipboard API only over HTTPS or on localhost,
+        # so on http://NAS-IP the "copy link" buttons fail. A copy of the web
+        # files in /tmp gets a small same-origin script that copies with the
+        # older execCommand method, or shows the text to copy by hand.
+        rm -rf /tmp/static
+        cp -R /app/static /tmp/static
+        rm -f /tmp/static/index.html.br /tmp/static/index.html.gz
+        cat > /tmp/static/plainkit-clipboard.js <<'JS'
+        (function () {
+          if (window.isSecureContext && navigator.clipboard) return;
+          function writeText(text) {
+            return new Promise(function (resolve) {
+              var ok = false;
+              try {
+                var a = document.createElement('textarea');
+                a.value = text; a.setAttribute('readonly', '');
+                a.style.position = 'fixed'; a.style.top = '-1000px'; a.style.opacity = '0';
+                (document.activeElement && document.activeElement.closest('dialog,[role=dialog]') || document.body).appendChild(a);
+                a.select(); ok = document.execCommand('copy'); a.remove();
+              } catch (e) {}
+              if (!ok) window.prompt('Copy this (Ctrl+C):', text);
+              resolve();
+            });
+          }
+          try { Object.defineProperty(navigator, 'clipboard', { value: { writeText: writeText }, configurable: true }); } catch (e) {}
+        })();
+        JS
+        sed -i 's#<base href="/" />#<base href="/" /><script src="plainkit-clipboard.js"></script>#' /tmp/static/index.html
+        grep -q plainkit-clipboard.js /tmp/static/index.html || echo "PlainKit: clipboard helper not added"
+        export OXICLOUD_STATIC_PATH=/tmp/static
+        exec oxicloud
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8086/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # Creates the administrator account once, with the password of
+  # login/admin-password.txt, through the first-run setup of OxiCloud.
+  plainkit-oxicloud-setup:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-oxicloud-setup
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-oxicloud:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-oxicloud/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        if [ ! -e /secrets/admin_created ]; then
+          i=0
+          while :; do
+            pw="$$(cat /secrets/admin_password)"
+            out="$$(wget -q -O - -T 20 --header 'Content-Type: application/json' --post-data "{\"username\":\"admin\",\"email\":\"admin@oxicloud.lan\",\"password\":\"$$pw\"}" http://plainkit-oxicloud:8086/api/setup 2>&1)"
+            st=$$?
+            if [ $$st -eq 0 ]; then echo "PlainKit: administrator created"; touch /secrets/admin_created; break; fi
+            if echo "$$out" | grep -q ' 403'; then
+              echo "PlainKit: OxiCloud is already set up"; touch /secrets/admin_created; break
+            fi
+            i=$$((i+1))
+            [ $$i -ge 60 ] && { echo "PlainKit: setup failed: $$out"; break; }
+            sleep 5
+          done
+        fi
+        exec sleep 2147483647
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /secrets/admin_created"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+
+x-app-meta:
+  web:
+    port: 18163
+    protocol: http

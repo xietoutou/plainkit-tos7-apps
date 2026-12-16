@@ -95,6 +95,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [mitmproxy](apps/plainkit-mitmproxy) | [mitmproxy/mitmproxy](https://github.com/mitmproxy/mitmproxy) | MIT | 18159 (proxy 18160) |
 | [Shimmie2](apps/plainkit-shimmie2) | [shish/shimmie2](https://github.com/shish/shimmie2) | GPL-2.0-or-later | 18161 |
 | [Domain Watchdog](apps/plainkit-domainwatchdog) | [maelgangloff/domain-watchdog](https://github.com/maelgangloff/domain-watchdog) | AGPL-3.0-or-later | 18162 |
+| [OxiCloud](apps/plainkit-oxicloud) | [AtalayaLabs/OxiCloud](https://github.com/AtalayaLabs/OxiCloud) | MIT | 18163 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
