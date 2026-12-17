@@ -1,0 +1,140 @@
+version: "3.8"
+
+services:
+  # Creates the database password on first start, then idles.
+  plainkit-dependencytrack-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-dependencytrack-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-dependencytrack/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-dependencytrack-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-dependencytrack-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-dependencytrack-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-dependencytrack/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-dependencytrack/secrets:/secrets:ro
+    environment:
+      - POSTGRES_USER=dtrack
+      - POSTGRES_DB=dtrack
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dtrack -d dtrack"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Dependency-Track (API server and web frontend in one container, uid 1000).
+  # - PostgreSQL instead of the embedded H2 database, which upstream does not
+  #   recommend for real use. The database password is generated on first
+  #   start and exported before Java starts (the image reads it only from the
+  #   environment). The java command is the image's own CMD.
+  # - Dependency-Track starts with the account admin / admin. On the first
+  #   start a background step waits until it is up, sets a random password for
+  #   admin and writes it to login/admin-password.txt. It only acts while
+  #   admin / admin still works, so a password you set later is never changed.
+  plainkit-dependencytrack:
+    image: dependencytrack/bundled:4.14.8-alpine
+    container_name: plainkit-dependencytrack
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-dependencytrack-db:
+        condition: service_healthy
+    ports:
+      - "18167:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-dependencytrack/data:/data
+      - /Volume1/DockerAppData/plainkit-dependencytrack/login:/login
+      - /Volume1/DockerAppData/plainkit-dependencytrack/secrets:/secrets:ro
+    environment:
+      - ALPINE_DATABASE_MODE=external
+      - ALPINE_DATABASE_URL=jdbc:postgresql://plainkit-dependencytrack-db:5432/dtrack
+      - ALPINE_DATABASE_DRIVER=org.postgresql.Driver
+      - ALPINE_DATABASE_USERNAME=dtrack
+      # Telemetry (system ID, version and database type sent to the maintainers
+      # once a day) is off from the first start. Can be turned on under
+      # Administration > Configuration > Telemetry.
+      - TELEMETRY_SUBMISSION_ENABLED_DEFAULT=false
+    command:
+      - /bin/sh
+      - -c
+      - |
+        # Keys for signing sessions and encrypting stored secrets are created
+        # in data/.dependency-track/keys: keep everything it writes private.
+        umask 077
+        export ALPINE_DATABASE_PASSWORD="$$(cat /secrets/db_password)"
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          # Started in a double fork so that tini (PID 1) reaps it when done.
+          ( (
+            u=http://127.0.0.1:8080
+            for i in $$(seq 1 360); do
+              curl -sf --max-time 5 -o /dev/null "$$u/health" && curl -sf --max-time 5 -o /dev/null "$$u/api/version" && break
+              sleep 5
+            done
+            c=$$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' -X POST "$$u/api/v1/user/login" --data-urlencode username=admin --data-urlencode password=admin)
+            if [ "$$c" = 401 ] && curl -s --max-time 10 -X POST "$$u/api/v1/user/login" --data-urlencode username=admin --data-urlencode password=admin | grep -q FORCE_PASSWORD_CHANGE; then
+              P="Dt-$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')-9"
+              if curl -sf --max-time 20 -X POST "$$u/api/v1/user/forceChangePassword" \
+                   --data-urlencode username=admin --data-urlencode password=admin \
+                   --data-urlencode "newPassword=$$P" --data-urlencode "confirmPassword=$$P" -o /dev/null; then
+                (umask 022; printf 'User: admin\nPassword: %s\n' "$$P" > "$$F.tmp" && mv "$$F.tmp" "$$F")
+                echo "PlainKit: a random password for admin was written to login/admin-password.txt"
+              else
+                echo "PlainKit: setting the admin password failed, Dependency-Track asks for a new password at the first sign-in with admin / admin"
+              fi
+            else
+              echo "PlainKit: admin / admin no longer works, the admin password was already changed"
+            fi
+          ) & )
+        fi
+        exec java $${JAVA_OPTIONS} $${EXTRA_JAVA_OPTIONS} \
+          --add-opens java.base/java.util.concurrent=ALL-UNNAMED \
+          --sun-misc-unsafe-memory-access=allow \
+          -Dlogback.configurationFile=$${LOGGING_CONFIG_PATH} \
+          -DdependencyTrack.logging.level=$${LOGGING_LEVEL} \
+          -jar $${WAR_FILENAME} \
+          -context $${CONTEXT}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f -s --max-time 3 --noproxy '*' -o /dev/null http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 300s
+
+x-app-meta:
+  web:
+    port: 18167
+    protocol: http
