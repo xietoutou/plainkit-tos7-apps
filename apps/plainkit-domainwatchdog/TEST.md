@@ -16,6 +16,10 @@ used from another machine through the host's LAN IP over plain HTTP, the way use
   Markdown pages on the first start), `db` (PostgreSQL), `valkey` (queue of the background jobs), the web app
   (FrankenPHP on port 8080, published as 18162) and the `worker` (Symfony Messenger and Scheduler: domain lookups,
   watchlist checks, notifications).
+- Package revision 2 (1.4.7.2): Valkey runs with `--ignore-warnings ARM64-COW-BUG`. On arm64 Valkey tests the
+  kernel for an old copy-on-write bug at start and exits when the test fails, so the web app and the worker, which
+  wait for a healthy Valkey, never started (seen in the aarch64 review of 1.4.7.1 and reproduced on arm64 under
+  QEMU). The bug can only affect Valkey's background snapshot of the job queue, which the scheduler fills again.
 - The image runs as root with an entrypoint that may run Composer. The package replaces it with a start script that
   does the same steps as uid 1000: Symfony cache warm-up in `web/` (or `worker/`) on the disk, wait for the
   database, Doctrine migrations, RDAP server list update, JWT key pair. Caddy runs on `:8080`, plain HTTP, with its
@@ -62,6 +66,8 @@ used from another machine through the host's LAN IP over plain HTTP, the way use
 | Password too short / invalid e-mail address: container stops with a `PlainKit:` message until the file is fixed | PASS |
 | Uninstall and reinstall with data kept: migrations up to date, account, watchlist and saved session kept | PASS |
 | Memory: about 210 MB web app, 85 MB worker, 35 MB PostgreSQL, 10 MB Valkey | PASS |
+| 1.4.7.2, arm64 images under QEMU (Cortex-A53 profile): Valkey stays up and saves its snapshot (1.4.7.1: Valkey exited in a loop with the ARM64-COW-BUG message). The web app itself cannot run under QEMU user emulation (PHP timer_create is not emulated), so this run covers Valkey, PostgreSQL and the secrets step on arm64 | PASS |
+| 1.4.7.2 on x86_64: fresh install, all five services healthy, anonymous API 401, registration closed, login with the file's address and password works | PASS |
 
 ## Notes for users
 

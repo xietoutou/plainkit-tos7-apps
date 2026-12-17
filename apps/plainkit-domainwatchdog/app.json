@@ -1,7 +1,7 @@
 {
   "id": "plainkit-domainwatchdog",
   "app_version": "1.4.7",
-  "pkg_rev": "1",
+  "pkg_rev": "2",
   "image": "maelgangloff/domain-watchdog:v1.4.7",
   "images": [
     "maelgangloff/domain-watchdog:v1.4.7",

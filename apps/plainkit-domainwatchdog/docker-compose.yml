@@ -131,7 +131,11 @@ services:
       - no-new-privileges:true
     volumes:
       - /Volume1/DockerAppData/plainkit-domainwatchdog/valkey:/data
-    command: ["valkey-server", "--save", "300 1", "--appendonly", "no", "--dir", "/data"]
+    # On arm64 Valkey tests the kernel for an old copy-on-write bug at start and
+    # exits when the test fails (some NAS kernels, also under emulation), so the
+    # app never starts. The bug can only affect the background snapshot of this
+    # job queue, which the scheduler fills again, so the check is skipped.
+    command: ["valkey-server", "--save", "300 1", "--appendonly", "no", "--dir", "/data", "--ignore-warnings", "ARM64-COW-BUG"]
     healthcheck:
       test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
       interval: 10s
