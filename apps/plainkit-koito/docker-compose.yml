@@ -1,0 +1,66 @@
+version: "3.8"
+
+services:
+  # Koito (web interface and ListenBrainz-compatible API in one container, uid 1000).
+  # - Since v0.2.1 Koito keeps everything in an SQLite database in /etc/koito,
+  #   so no database container is needed.
+  # - Koito creates one admin account on the first start. Instead of the
+  #   upstream default password (changeme), a random password is generated
+  #   before the first start and written to login/admin-password.txt.
+  #   Koito uses it only while there is no account yet, so a password you
+  #   change later is never touched.
+  # - As upstream, the statistics pages can be viewed without signing in, like
+  #   a profile page. Signing in (Settings > Account) is needed to edit,
+  #   merge or delete entries, manage API keys and change the password.
+  #   KOITO_LOGIN_GATE=true hides the statistics from visitors, but the web
+  #   client of v0.3.2 then shows empty placeholders instead of a sign-in form.
+  plainkit-koito:
+    image: gabehf/koito:v0.3.2
+    container_name: plainkit-koito
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18168:4110"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-koito/data:/etc/koito
+      - /Volume1/DockerAppData/plainkit-koito/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - KOITO_CONFIG_DIR=/etc/koito
+      - KOITO_DEFAULT_USERNAME=admin
+      - KOITO_LOGIN_GATE=false
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          P="Ko-$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')-9"
+          (umask 022; printf 'User: admin\nPassword: %s\n' "$$P" > "$$F.tmp" && mv "$$F.tmp" "$$F")
+          echo "PlainKit: a random password for admin was written to login/admin-password.txt"
+        fi
+        KOITO_DEFAULT_PASSWORD="$$(sed -n 's/^Password: //p' "$$F")"
+        export KOITO_DEFAULT_PASSWORD
+        # data/import is the drop folder for exports from Last.fm, ListenBrainz,
+        # Maloja or Spotify: writable for NAS users. Everything else Koito
+        # writes (database with sessions and API keys, image cache) is private.
+        mkdir -p /etc/koito/import && chmod 777 /etc/koito/import
+        umask 077
+        exec /app/app
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/4110 && printf \"GET /apis/web/v1/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && head -n 1 <&3 | grep -q \" 200 \"'"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18168
+    protocol: http
