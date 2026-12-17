@@ -1,0 +1,130 @@
+version: "3.8"
+
+services:
+  # Creates the database password on first start, then idles.
+  plainkit-sonarqube-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-sonarqube-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-sonarqube/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-sonarqube-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-sonarqube-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-sonarqube-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-sonarqube/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-sonarqube/secrets:/secrets:ro
+    environment:
+      - POSTGRES_USER=sonar
+      - POSTGRES_DB=sonar
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sonar -d sonar"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # SonarQube Community Build. The image runs as uid 1000.
+  # - SONAR_ES_BOOTSTRAP_CHECKS_DISABLE and node.store.allow_mmap=false let the
+  #   embedded Elasticsearch start without raising the host kernel setting
+  #   vm.max_map_count, which an app cannot change on a NAS.
+  # - The database password is generated on first start; SonarQube reads it
+  #   only from the environment.
+  # - SonarQube starts with the account admin / admin. On the first start a
+  #   background step waits until SonarQube is up, sets a random password for
+  #   admin and writes it to login/admin-password.txt. It only acts while
+  #   admin / admin still works, so a password you set later is never changed.
+  plainkit-sonarqube:
+    image: sonarqube:26.12.0.136340-community
+    container_name: plainkit-sonarqube
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-sonarqube-db:
+        condition: service_healthy
+    ports:
+      - "18166:9000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-sonarqube/data:/opt/sonarqube/data
+      - /Volume1/DockerAppData/plainkit-sonarqube/extensions:/opt/sonarqube/extensions
+      - /Volume1/DockerAppData/plainkit-sonarqube/logs:/opt/sonarqube/logs
+      - /Volume1/DockerAppData/plainkit-sonarqube/temp:/opt/sonarqube/temp
+      - /Volume1/DockerAppData/plainkit-sonarqube/login:/login
+      - /Volume1/DockerAppData/plainkit-sonarqube/secrets:/secrets:ro
+    environment:
+      - SONAR_JDBC_URL=jdbc:postgresql://plainkit-sonarqube-db:5432/sonar
+      - SONAR_JDBC_USERNAME=sonar
+      - SONAR_ES_BOOTSTRAP_CHECKS_DISABLE=true
+      - SONAR_SEARCH_JAVAADDITIONALOPTS=-Dnode.store.allow_mmap=false
+      - SONAR_TELEMETRY_ENABLE=false
+    entrypoint:
+      - bash
+      - -c
+      - |
+        export SONAR_JDBC_PASSWORD="$$(cat /secrets/db_password)"
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          (
+            u=http://127.0.0.1:9000
+            for i in $$(seq 1 360); do
+              curl -sf --max-time 5 "$$u/api/system/status" | grep -q '"status":"UP"' && break
+              sleep 5
+            done
+            if curl -sf --max-time 10 -u admin:admin "$$u/api/authentication/validate" | grep -q '"valid":true'; then
+              P="Sq-$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')-9"
+              if curl -sf --max-time 20 -u admin:admin -X POST "$$u/api/users/change_password" \
+                   --data-urlencode login=admin --data-urlencode previousPassword=admin \
+                   --data-urlencode "password=$$P" -o /dev/null; then
+                (umask 022; printf 'User: admin\nPassword: %s\n' "$$P" > "$$F.tmp" && mv "$$F.tmp" "$$F")
+                echo "PlainKit: a random password for admin was written to login/admin-password.txt"
+              else
+                echo "PlainKit: setting the admin password failed, SonarQube asks for a new password at the first sign-in with admin / admin"
+              fi
+            else
+              echo "PlainKit: admin / admin no longer works, the admin password was already changed"
+            fi
+          ) &
+        fi
+        exec /opt/sonarqube/docker/entrypoint.sh
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf --max-time 5 http://127.0.0.1:9000/api/system/status | grep -q '\"status\":\"UP\"'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
+x-app-meta:
+  web:
+    port: 18166
+    protocol: http
