@@ -97,6 +97,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Domain Watchdog](apps/plainkit-domainwatchdog) | [maelgangloff/domain-watchdog](https://github.com/maelgangloff/domain-watchdog) | AGPL-3.0-or-later | 18162 |
 | [OxiCloud](apps/plainkit-oxicloud) | [AtalayaLabs/OxiCloud](https://github.com/AtalayaLabs/OxiCloud) | MIT | 18163 |
 | [FlexGet](apps/plainkit-flexget) | [Flexget/Flexget](https://github.com/Flexget/Flexget) | MIT | 18164 |
+| [DroppedNeedle](apps/plainkit-droppedneedle) | [DroppedNeedle/DroppedNeedle](https://github.com/DroppedNeedle/DroppedNeedle) | AGPL-3.0 | 18165 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

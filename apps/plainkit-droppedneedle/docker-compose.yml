@@ -1,0 +1,125 @@
+version: "3.8"
+
+services:
+  plainkit-droppedneedle:
+    image: droppedneedle/droppedneedle:v3.4.0
+    container_name: plainkit-droppedneedle
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18165:8688"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-droppedneedle/config:/app/config
+      - /Volume1/DockerAppData/plainkit-droppedneedle/cache:/app/cache
+      - /Volume1/DockerAppData/plainkit-droppedneedle/plugins:/app/plugins
+      - /Volume1/DockerAppData/plainkit-droppedneedle/imports:/app/imports
+      - /Volume1/DockerAppData/plainkit-droppedneedle/media:/data
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    environment:
+      - PORT=8688
+      - UMASK=027
+      - TMPDIR=/app/cache/tmp
+      - SLSKD_DOWNLOADS_PATH=/data/downloads/slskd
+    # Started directly as uid 1000 (the image's entrypoint then skips its root
+    # user setup). The library goes in media/music and completed downloads in
+    # media/downloads, both on the one /data mount so imports are moved, not
+    # copied. Plugin stream spools go to cache/tmp on the disk instead of
+    # memory. The time zone for daily scans is read from config/timezone (for
+    # example Europe/Berlin, default UTC).
+    entrypoint:
+      - tini
+      - --
+      - sh
+      - -c
+      - |
+        set -e
+        mkdir -p /data/music /data/downloads /app/cache/tmp
+        [ -e /app/config/timezone ] || echo UTC > /app/config/timezone
+        tz="$$(head -n 1 /app/config/timezone | tr -d '\r ')"
+        case "$$tz" in *..*|'') tz="" ;; esac
+        if [ -n "$$tz" ] && [ -f "/usr/share/zoneinfo/$$tz" ]; then
+          export TZ="$$tz"
+        else
+          echo "PlainKit: unknown time zone in config/timezone, using UTC"
+          export TZ=UTC
+        fi
+        exec /app/entrypoint.sh droppedneedle
+    healthcheck:
+      test: ["CMD", "droppedneedle", "--health-check"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  plainkit-droppedneedle-setup:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-droppedneedle-setup
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-droppedneedle:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-droppedneedle/login:/login
+    # A fresh DroppedNeedle makes whoever opens it first the admin. This
+    # service creates the admin account "admin" right after the first start,
+    # with a random password from login/admin-password.txt, through the same
+    # one-time setup call the first-run page uses. It does nothing once an
+    # account exists. Change the password in Profile afterwards (the file is
+    # not updated).
+    command:
+      - sh
+      - -c
+      - |
+        f=/login/admin-password.txt
+        if [ ! -s "$$f" ]; then
+          umask 022
+          pw="Dn-$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'DroppedNeedle (http://NAS-IP:18165)\nUsername: admin\nPassword: %s\n' "$$pw" > "$$f"
+        fi
+        api=http://plainkit-droppedneedle:8688/api/v3/auth
+        i=0
+        while :; do
+          st="$$(wget -q -O - -T 20 $$api/setup/status 2>/dev/null)"
+          case "$$st" in
+            *'"setup_required":false'*) echo "PlainKit: an account exists, nothing to set up"; touch /tmp/done; break ;;
+            *'"setup_required":true'*)
+              pw="$$(sed -n 's/^Password: *//p' "$$f" | head -n 1 | tr -d '\r')"
+              out="$$(wget -q -O - -T 30 --header 'Content-Type: application/json' --post-data "{\"username\":\"admin\",\"password\":\"$$pw\"}" $$api/setup 2>&1)"
+              case "$$out" in *'"role":"admin"'*) echo "PlainKit: admin account created"; touch /tmp/done; break ;; esac
+              echo "PlainKit: setup not done yet: $$out" ;;
+          esac
+          i=$$((i+1))
+          [ $$i -ge 60 ] && { echo "PlainKit: setup failed, open the web page to create the admin"; touch /tmp/done; break; }
+          sleep 5
+        done
+        exec sleep 2147483647
+    tmpfs:
+      - /tmp:mode=1777,size=1m
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /tmp/done"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+
+x-app-meta:
+  web:
+    port: 18165
+    protocol: http
