@@ -1,7 +1,7 @@
 {
   "id": "plainkit-tubearchivist",
   "app_version": "0.6.1",
-  "pkg_rev": "",
+  "pkg_rev": "1",
   "image": "bbilly1/tubearchivist:v0.6.1",
   "images": [
     "bbilly1/tubearchivist:v0.6.1",

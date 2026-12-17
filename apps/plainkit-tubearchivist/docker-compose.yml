@@ -64,6 +64,9 @@ services:
     user: "1000:1000"
     volumes:
       - /Volume1/DockerAppData/plainkit-tubearchivist/redis:/data
+    # --ignore-warnings ARM64-COW-BUG: on arm64 Redis tests the kernel for an old
+    # copy-on-write bug at start and exits when the test fails, which stops the app.
+    command: ["redis-server", "--ignore-warnings", "ARM64-COW-BUG"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 30s

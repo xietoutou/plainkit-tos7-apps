@@ -72,10 +72,12 @@ services:
     volumes:
       - /Volume1/DockerAppData/plainkit-netbox/redis:/data
       - /Volume1/DockerAppData/plainkit-netbox/secrets:/secrets:ro
+    # --ignore-warnings ARM64-COW-BUG: on arm64 Valkey tests the kernel for an old
+    # copy-on-write bug at start and exits when the test fails, which stops the app.
     entrypoint:
       - sh
       - -c
-      - exec valkey-server --appendonly yes --dir /data --requirepass "$$(cat /secrets/redis_password)"
+      - exec valkey-server --appendonly yes --dir /data --requirepass "$$(cat /secrets/redis_password)" --ignore-warnings ARM64-COW-BUG
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /secrets/redis_password)\" valkey-cli ping | grep -q PONG"]
       interval: 10s

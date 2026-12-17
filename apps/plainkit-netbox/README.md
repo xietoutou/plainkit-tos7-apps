@@ -36,6 +36,11 @@ All runtime data is written under `/Volume<N>/DockerAppData/plainkit-netbox/`:
 
 No files are written outside the application data root.
 
+## Privacy
+
+The packaging files add no analytics or telemetry, and PlainKit receives no data from your NAS.
+Retention, deletion, your rights and security measures: [Privacy Policy](https://xietoutou.github.io/plainkit-tos7-apps/privacy/).
+
 ## Screenshots
 
 ![01-login](screenshots/01-login.png)

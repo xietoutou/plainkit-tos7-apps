@@ -66,3 +66,11 @@ another machine through the host's LAN IP over plain HTTP, the way users open it
 - License: GPL-3.0-or-later. The icon is the upstream Weblate logo (`weblate/static/weblate.svg`), unchanged
   (16 elements, 3.4 KB).
 - Support and feedback: https://github.com/xietoutou/plainkit-tos7-apps/issues
+
+## Package revision 2026.12.1.2
+
+Redis is started with `--ignore-warnings ARM64-COW-BUG`. On arm64 it tests the kernel for an old copy-on-write
+bug at start and exits when the test fails, which stops the app (seen in the aarch64 review of another
+PlainKit package). Test with the Redis image as uid 1000, read-only, under QEMU for arm64: without the option it
+exits with code 1 at start, with it it runs and accepts connections. On amd64 the option changes nothing.
+Nothing else in the package changed.

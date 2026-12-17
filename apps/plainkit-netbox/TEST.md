@@ -48,3 +48,11 @@ Notes for users and reviewers
 - Email is not configured in this package (stated in the description).
 - Data: `DockerAppData/plainkit-netbox/` with `media`, `scripts`, `reports`, `db`, `redis`, `login`, `secrets`.
 - Support and feedback: https://github.com/xietoutou/plainkit-tos7-apps/issues
+
+## Package revision 4.7.7.1
+
+Valkey is started with `--ignore-warnings ARM64-COW-BUG`. On arm64 it tests the kernel for an old copy-on-write
+bug at start and exits when the test fails, which stops the app (seen in the aarch64 review of another
+PlainKit package). Test with the Valkey image as uid 1000, read-only, under QEMU for arm64: without the option it
+exits with code 1 at start, with it it runs and accepts connections. On amd64 the option changes nothing.
+Nothing else in the package changed.

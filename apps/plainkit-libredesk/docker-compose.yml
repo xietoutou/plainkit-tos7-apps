@@ -66,10 +66,12 @@ services:
     volumes:
       - /Volume1/DockerAppData/plainkit-libredesk/redis:/data
       - /Volume1/DockerAppData/plainkit-libredesk/secrets:/secrets:ro
+    # --ignore-warnings ARM64-COW-BUG: on arm64 Redis tests the kernel for an old
+    # copy-on-write bug at start and exits when the test fails, which stops the app.
     command:
       - sh
       - -c
-      - exec redis-server --requirepass "$$(cat /secrets/redis_password)" --appendonly yes --dir /data
+      - exec redis-server --requirepass "$$(cat /secrets/redis_password)" --appendonly yes --dir /data --ignore-warnings ARM64-COW-BUG
     healthcheck:
       test: ["CMD-SHELL", "REDISCLI_AUTH=$$(cat /secrets/redis_password) redis-cli ping | grep -q PONG"]
       interval: 10s

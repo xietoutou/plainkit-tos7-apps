@@ -1,7 +1,7 @@
 {
   "id": "plainkit-libredesk",
   "app_version": "2.10.0",
-  "pkg_rev": "",
+  "pkg_rev": "1",
   "image": "libredesk/libredesk:v2.10.0",
   "images": [
     "libredesk/libredesk:v2.10.0",

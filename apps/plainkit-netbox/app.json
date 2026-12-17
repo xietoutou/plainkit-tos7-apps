@@ -1,7 +1,7 @@
 {
   "id": "plainkit-netbox",
   "app_version": "4.7.7",
-  "pkg_rev": "",
+  "pkg_rev": "1",
   "image": "netboxcommunity/netbox:v4.7-5.1.2",
   "images": [
     "netboxcommunity/netbox:v4.7-5.1.2",
