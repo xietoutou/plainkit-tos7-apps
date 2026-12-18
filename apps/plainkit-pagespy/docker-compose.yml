@@ -1,0 +1,74 @@
+version: "3.8"
+
+services:
+  # PageSpy (one Go program: the debugger web interface, its API and the SDK
+  # files that the pages you debug load, SQLite in data/data/data.db, uploaded
+  # offline logs in data/log/).
+  # - Runs as 1000:1000 with a read-only root file system, all capabilities
+  #   dropped and no-new-privileges. Its working directory is /data, where it
+  #   keeps config.json, data/ and log/ (created with umask 077).
+  # - Sign-in. Upstream has no password unless one is set. The start command
+  #   below writes login/admin-password.txt (mode 644) with a random password
+  #   when the file is missing, checks it (a Password line of at least 10
+  #   characters, otherwise it stops with a message) and passes the password
+  #   as AUTH_PASSWORD, which PageSpy stores in config.json. Editing the file
+  #   and restarting the app changes the password.
+  # - The JWT secret that signs the sign-in tokens is derived from a random
+  #   salt (data/.plainkit/salt) and the password: it stays the same over
+  #   restarts and changes, signing every browser out, with the password.
+  # - With the password set, the room list, the log list and log downloads
+  #   and deletes need a sign-in. Creating a debug room, joining a room by
+  #   its address and uploading offline logs stay open, that is what the SDK
+  #   in the debugged pages does (upstream design).
+  plainkit-pagespy:
+    image: huolalatech/page-spy-web:v2.4.10
+    container_name: plainkit-pagespy
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18195:6752"
+    working_dir: /data
+    volumes:
+      - /Volume1/DockerAppData/plainkit-pagespy/data:/data
+      - /Volume1/DockerAppData/plainkit-pagespy/login:/login
+    tmpfs:
+      - /tmp
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        umask 077
+        L=/login/admin-password.txt
+        if [ ! -e "$$L" ]; then
+          PW="Ps-$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          (umask 022; printf 'PageSpy (http://NAS-IP:18195)\nPassword: %s\n\nTo change the password, edit the Password line (at least 10 characters) and restart the app.\n' "$$PW" > "$$L")
+          echo "PlainKit: new password in login/admin-password.txt"
+        fi
+        PW="$$(tr -d '\r' < "$$L" | sed -n 's/^[[:space:]]*[Pp]assword[[:space:]]*:[[:space:]]*//p' | head -n 1 | sed 's/[[:space:]]*$$//')"
+        if [ "$${#PW}" -lt 10 ]; then
+          echo "PlainKit: login/admin-password.txt needs a Password line with at least 10 characters"
+          sleep 20
+          exit 1
+        fi
+        mkdir -p /data/.plainkit
+        [ -s /data/.plainkit/salt ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /data/.plainkit/salt
+        AUTH_PASSWORD="$$PW"
+        JWT_SECRET="$$(printf '%s\n%s' "$$(cat /data/.plainkit/salt)" "$$PW" | sha256sum | cut -c1-64)"
+        export AUTH_PASSWORD JWT_SECRET
+        exec /app/main
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:6752/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18195
+    protocol: http

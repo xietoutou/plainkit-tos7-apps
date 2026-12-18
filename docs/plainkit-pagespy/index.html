@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PageSpy - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>PageSpy</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-pagespy</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>PageSpy is a remote debugger for web pages: browser developer tools for pages that run somewhere else, on a phone, a tablet, a TV box, inside an app or on a tester&#x27;s computer. Add its script to the page and open the debugger on your NAS. Every open page shows up as a connection, and you see its console with logs and errors, its network requests, the page and its elements, local storage, session storage, cookies and IndexedDB and the details of the device, and you can run code in the page. Pages can also upload offline logs that you replay later on a timeline. Besides web pages there are SDKs for mini programs (WeChat, Alipay, uni-app, Taro and others), React Native, HarmonyOS and Lynx. The interface is in English, Chinese, Japanese and Korean.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18195">http://NAS-IP:18195</a>, choose Debugging, then RT Debug, and sign in with the Password from DockerAppData/plainkit-pagespy/login/admin-password.txt (open it with File Manager). To change it, edit that line (at least 10 characters) and restart the app, all browsers are then signed out. To debug a web page, load <a href="http://NAS-IP:18195/page-spy/index.min.js">http://NAS-IP:18195/page-spy/index.min.js</a> in it with a script tag, then create new PageSpy() (the Doc pages show the code and the options) and open the page: it appears in the list of connections. A page served over HTTPS can only load the script over HTTPS, use the TOS reverse proxy for that. The password protects the list of connections and the stored logs. Opening a connection by its address, creating connections and uploading logs need no sign-in, the debugged pages do that. Whoever signs in can run code in the connected pages. Offline logs are deleted after 30 days, and the oldest first above 10 GB. Memory use is about 15 MB.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18195</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-pagespy/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/HuolalaTech/page-spy-web">https://github.com/HuolalaTech/page-spy-web</a> (MIT license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://www.pagespy.org/#/docs">https://www.pagespy.org/#/docs</a></td></tr><tr><td>Version</td><td>2.4.10</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-pagespy/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>
