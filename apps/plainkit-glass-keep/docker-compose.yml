@@ -1,0 +1,126 @@
+version: "3.8"
+
+services:
+  # Glass Keep (Node.js server with the web app, uid 1000, read-only root file
+  # system). The SQLite database with accounts and notes (images are stored
+  # inside the notes) is data/notes.db. Port 18178 serves the web app and its
+  # API.
+  # - Upstream signs sessions with a fixed key ("dev-secret-please-change")
+  #   when JWT_SECRET is not set. The start script creates a random key once
+  #   (data/jwt-secret.txt) and passes it to the server.
+  # - Account: while login/admin-password.txt does not exist, a random
+  #   password is created and written to the file. On a new install upstream
+  #   creates the administrator admin with it (INITIAL_ADMIN_USERNAME and
+  #   INITIAL_ADMIN_PASSWORD, ignored once accounts exist). Later the
+  #   password of admin, or of the only administrator, is replaced and its
+  #   open sessions are signed out. Deleting the file and restarting sets a
+  #   new password.
+  # - Sign-up stays off (ALLOW_REGISTRATION=false, upstream default). The
+  #   administrator adds people in the Admin Panel.
+  # - The optional AI assistant runs on the NAS. Its model (about 530 MB) is
+  #   downloaded from Hugging Face into data/ai-models only when someone
+  #   turns AI on in their settings and asks the first question.
+  plainkit-glass-keep:
+    image: nikunjsingh/glass-keep:1.0.22
+    container_name: plainkit-glass-keep
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+    ports:
+      - "18178:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-glass-keep/data:/app/data
+      - /Volume1/DockerAppData/plainkit-glass-keep/login:/login
+    environment:
+      - NODE_ENV=production
+      - API_PORT=8080
+      - DB_FILE=/app/data/notes.db
+      - ALLOW_REGISTRATION=false
+      - HOME=/tmp
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        D=/app/data
+        F=/login/admin-password.txt
+        if [ ! -s "$$D/jwt-secret.txt" ]; then
+          (
+            umask 077
+            node -e 'process.stdout.write(require("crypto").randomBytes(48).toString("base64url"))' > "$$D/jwt-secret.txt.new"
+            mv "$$D/jwt-secret.txt.new" "$$D/jwt-secret.txt"
+          )
+        fi
+        export JWT_SECRET="$$(cat "$$D/jwt-secret.txt")"
+        cat > /tmp/plainkit-admin.cjs <<'EOF'
+        const fs = require("fs");
+        const file = process.env.DB_FILE;
+        function fresh() { console.log("RESULT:FRESH"); process.exit(0); }
+        if (!fs.existsSync(file)) fresh();
+        const Database = require("/app/node_modules/better-sqlite3");
+        const bcrypt = require("/app/node_modules/bcryptjs");
+        const db = new Database(file);
+        const t = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").get();
+        if (!t || db.prepare("SELECT COUNT(*) AS c FROM users").get().c === 0) fresh();
+        let u = db.prepare("SELECT * FROM users WHERE email='admin' AND is_admin=1").get();
+        if (!u) {
+          const a = db.prepare("SELECT * FROM users WHERE is_admin=1").all();
+          u = a.length === 1 ? a[0] : null;
+        }
+        if (!u) { console.log("RESULT:NONE"); process.exit(0); }
+        const cols = db.prepare("PRAGMA table_info(users)").all().map((c) => c.name);
+        const revoke = cols.includes("token_version") ? ", token_version = token_version + 1" : "";
+        db.prepare("UPDATE users SET password_hash = ?" + revoke + " WHERE id = ?").run(bcrypt.hashSync(process.env.NEWPW, 12), u.id);
+        console.log("RESULT:" + u.email);
+        EOF
+        if [ ! -e "$$F" ]; then
+          export NEWPW="Gk-$$(node -e 'process.stdout.write(require("crypto").randomBytes(9).toString("hex"))')-9"
+          R=$$(node /tmp/plainkit-admin.cjs | sed -n 's/^RESULT://p' | tail -n 1)
+          if [ -z "$$R" ]; then
+            echo "Setting the administrator password failed, retrying on the next start." >&2
+            exit 1
+          fi
+          [ "$$R" = FRESH ] && R=admin
+          (
+            umask 022
+            if [ "$$R" != NONE ]; then
+              printf 'User: %s\nPassword: %s\n' "$$R" "$$NEWPW" > "$$F.new"
+              mv "$$F.new" "$$F"
+            else
+              printf '%s\n' "No password was set: there is no administrator named admin and not exactly one administrator." "Sign in with an administrator and change passwords in the Admin Panel." "Delete this file and restart the app to try again." > "$$F"
+            fi
+            chmod 644 "$$F"
+          )
+          unset NEWPW
+        fi
+        rm -f /tmp/plainkit-admin.cjs
+        P="$$(sed -n 's/^Password: //p' "$$F")"
+        if [ -n "$$P" ]; then
+          U="$$(sed -n 's/^User: //p' "$$F")"
+          export INITIAL_ADMIN_USERNAME="$${U:-admin}" INITIAL_ADMIN_PASSWORD="$$P"
+        fi
+        unset P U
+        cd /app
+        node server/index.js &
+        PID=$$!
+        trap 'kill -TERM $$PID 2>/dev/null' TERM INT
+        wait $$PID || true
+        trap - TERM INT
+        wait $$PID
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18178
+    protocol: http
