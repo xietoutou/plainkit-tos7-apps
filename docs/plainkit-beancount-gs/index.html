@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>beancount-gs - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>beancount-gs</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-beancount-gs</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>beancount-gs is a web app for personal and household bookkeeping with Beancount, the plain-text double-entry accounting format. Record expenses, income, transfers and credit card spending in a form, with payee, tags, templates and installments over several months, and browse the entries by month or on a calendar. Accounts are grouped into assets, income, expenses, liabilities and equity, with icons and balances. The statistics show monthly income and expenses, totals of assets and debts, the share of each account, money flows between accounts and a ranking of payees. It also keeps events and prices of other currencies and investments, imports bills from Alipay, WeChat Pay, ICBC and ABC CSV files and lets you edit the Beancount files in the browser. The ledger stays as plain .bean text files that other Beancount tools can read too. The interface is in Chinese only.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18196">http://NAS-IP:18196</a>, click the ledger home, enter the Secret from DockerAppData/plainkit-beancount-gs/login/admin-password.txt (open it with File Manager) in the field 账本密码 and click 创建/进入个人账本. To change the secret, edit the Secret line (12 to 64 letters, digits or . _ @ -) and restart the app: the ledger keeps its data and the old secret stops working. Deleting the file makes a new secret at the next start. Only ledger names listed in config/white_list.json can be opened or created, the package adds the name from the Ledger line there, and changing that line starts a new empty ledger. The names of the ledgers are shown without sign-in. A browser stays signed in until the secret changes. Whoever signs in can read and change all files of the app, other ledgers included. New ledgers use CNY as the main currency, accounts can also hold other currencies. Memory use is about 20 MB.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18196</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-beancount-gs/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/BaoXuebin/beancount-gs">https://github.com/BaoXuebin/beancount-gs</a> (MIT license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://www.yuque.com/chuyi-ble7p/beancount-gs">https://www.yuque.com/chuyi-ble7p/beancount-gs</a></td></tr><tr><td>Version</td><td>1.2.3</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-beancount-gs/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

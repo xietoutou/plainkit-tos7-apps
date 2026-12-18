@@ -1,0 +1,142 @@
+version: "3.8"
+
+services:
+  # beancount-gs (one Go program with the web interface, Beancount 2.3.6 and
+  # its bean-query / bean-check tools in the image). Ledgers are plain
+  # Beancount text files in ledgers/<ledger id>/.
+  # - Runs as 1000:1000 with a read-only root file system, all capabilities
+  #   dropped and no-new-privileges, port 8080 inside (-p 8080).
+  # - Working directory /app (upstream): it reads config/config.json and
+  #   config/white_list.json and writes logs/gin.log (request log). Account
+  #   icons are in icons/ (the upstream default icons are copied there at
+  #   every start without overwriting).
+  # - Sign-in. Upstream opens a ledger with its name and a secret and creates
+  #   any ledger that does not exist yet, unless config/white_list.json lists
+  #   the allowed names. The ledger id (SHA-1 of name and secret) is the
+  #   sign-in token, the folder name in ledgers/ and the key in
+  #   ledgers/ledger_config.json. At every start the command below:
+  #   - writes login/admin-password.txt (mode 644) when the file is missing:
+  #     Ledger "home" and a random Secret;
+  #   - writes config/config.json when missing (ledgers in /data/beancount,
+  #     CNY, Equity:OpeningBalances, backups on), so the setup page of a new
+  #     install is skipped;
+  #   - writes config/white_list.json with the ledger name of the file when
+  #     missing, and adds the name when it is not in the list, so no other
+  #     ledger can be created;
+  #   - when the ledger of that name exists with another secret (the Secret
+  #     line was changed), renames its folder to the new id and updates
+  #     ledger_config.json: the new secret opens it, the old one no longer;
+  #   - creates the ledger right after the server is up when it does not
+  #     exist yet (the same request the sign-in page sends), so nobody else
+  #     can claim the name first.
+  # - Logs: upstream prints a random server secret at every start ("Secret
+  #   token is ..."), used only by its setup page, which is skipped here.
+  plainkit-beancount-gs:
+    image: xdbin/beancount-gs:1.2.3
+    container_name: plainkit-beancount-gs
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18196:8080"
+    working_dir: /app
+    volumes:
+      - /Volume1/DockerAppData/plainkit-beancount-gs/ledgers:/data/beancount
+      - /Volume1/DockerAppData/plainkit-beancount-gs/config:/app/config
+      - /Volume1/DockerAppData/plainkit-beancount-gs/icons:/app/public/icons
+      - /Volume1/DockerAppData/plainkit-beancount-gs/logs:/app/logs
+      - /Volume1/DockerAppData/plainkit-beancount-gs/login:/login
+    tmpfs:
+      - /tmp
+    environment:
+      - PYTHONDONTWRITEBYTECODE=1
+      - HOME=/tmp
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        L=/login/admin-password.txt
+        if [ ! -e "$$L" ]; then
+          S="$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          (umask 022; printf 'beancount-gs (http://NAS-IP:18196)\nLedger: home\nSecret: %s\n\nSign in with this ledger name and secret. To change the secret, edit the Secret line (12 to 64 letters, digits or . _ @ -) and restart the app.\n' "$$S" > "$$L")
+          echo "PlainKit: new secret in login/admin-password.txt"
+        fi
+        field() { tr -d '\r' < "$$L" | sed -n "s/^[[:space:]]*$$1[[:space:]]*:[[:space:]]*//p" | head -n 1 | sed 's/[[:space:]]*$$//'; }
+        NAME="$$(field Ledger)"
+        SECRET="$$(field Secret)"
+        if ! printf '%s' "$$NAME" | grep -Eq '^[A-Za-z0-9._@-]{1,64}$$' || ! printf '%s' "$$SECRET" | grep -Eq '^[A-Za-z0-9._@-]{12,64}$$'; then
+          echo "PlainKit: login/admin-password.txt needs a Ledger line (1 to 64 letters, digits or . _ @ -) and a Secret line (12 to 64 of them)"
+          sleep 20
+          exit 1
+        fi
+        umask 077
+        [ -s /app/config/config.json ] || printf '{"dataPath":"/data/beancount","operatingCurrency":"CNY","startDate":"1970-01-01","isBak":true,"openingBalances":"Equity:OpeningBalances"}\n' > /app/config/config.json
+        export PK_NAME="$$NAME" PK_SECRET="$$SECRET"
+        python3 -c '
+        import hashlib, json, os, sys
+        name, secret = os.environ["PK_NAME"], os.environ["PK_SECRET"]
+        def save(path, data):
+            with open(path + ".tmp", "w") as f:
+                json.dump(data, f)
+            os.replace(path + ".tmp", path)
+        wl = "/app/config/white_list.json"
+        names = json.load(open(wl)) if os.path.isfile(wl) and os.path.getsize(wl) else []
+        if name not in names:
+            save(wl, names + [name])
+            print("PlainKit: ledger name " + name + " added to config/white_list.json")
+        base = "/data/beancount"
+        lc = base + "/ledger_config.json"
+        ledgers = json.load(open(lc)) if os.path.isfile(lc) and os.path.getsize(lc) else {}
+        new = hashlib.sha1((name + secret).encode()).hexdigest()
+        for key, entry in list(ledgers.items()):
+            if entry.get("mail") != name or key == new:
+                continue
+            old, dest = entry.get("dataPath", ""), base + "/" + new
+            if os.path.isdir(old) and not os.path.exists(dest):
+                os.rename(old, dest)
+            if not os.path.isdir(dest):
+                sys.exit("PlainKit: ledger folder of " + name + " not found, secret not changed")
+            del ledgers[key]
+            entry.update(id=new, dataPath=dest)
+            ledgers[new] = entry
+            save(lc, ledgers)
+            print("PlainKit: secret of ledger " + name + " changed, the old secret no longer opens it")
+        sys.exit(0 if new in ledgers else 3)
+        '
+        RC=$$?
+        if [ "$$RC" != 0 ] && [ "$$RC" != 3 ]; then
+          sleep 20
+          exit 1
+        fi
+        cp -rn /app/public/default_icons/* /app/public/icons/
+        /app/beancount-gs -p 8080 &
+        PID=$$!
+        trap 'kill -TERM $$PID 2>/dev/null' TERM INT
+        if [ "$$RC" = 3 ]; then
+          for i in $$(seq 1 60); do
+            wget -q -O /dev/null http://127.0.0.1:8080/api/version && break
+            sleep 1
+          done
+          if wget -q -O /dev/null --header 'Content-Type: application/json' --post-data "{\"ledgerName\":\"$$NAME\",\"secret\":\"$$SECRET\",\"isBak\":true}" http://127.0.0.1:8080/api/ledger; then
+            echo "PlainKit: ledger $$NAME created"
+          else
+            echo "PlainKit: could not create the ledger $$NAME"
+          fi
+        fi
+        wait $$PID
+        wait $$PID
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/version || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18196
+    protocol: http
