@@ -1,0 +1,245 @@
+version: "3.8"
+
+services:
+  # RSSBox web app (Django admin site, gunicorn), uid 1000, read-only root
+  # file system. The image's entrypoint runs as root: it copies every
+  # environment variable into /etc/environment for cron, waits for Redis,
+  # runs collectstatic and makemigrations inside /app, creates the account
+  # admin with the fixed password "rssbox" and starts cron. Here it is not
+  # used:
+  # - Settings: /app/data/.plainkit/plainkit_settings.py is written on every
+  #   start. It loads upstream's config.settings and replaces
+  #   - SECRET_KEY (upstream: a new random one on every start, which signs
+  #     everybody out) and FIELD_ENCRYPTION_KEY (upstream: one fixed key
+  #     published in its source, which encrypts the saved translation engine
+  #     API keys) with random keys made on the first start in data/secrets/.
+  #     Keep that folder together with data/db.sqlite3: without it the saved
+  #     API keys have to be entered again.
+  #   - the Redis cache with Django's file cache in data/cache/, shared with
+  #     the update container, so no Redis container is needed.
+  #   - the static files and the compiled Chinese translation, which go to
+  #     /tmp (upstream writes them into /app).
+  #   - TIME_ZONE, DEFAULT_TARGET_LANGUAGE, LOG_LEVEL and
+  #     RSS_FETCH_USER_AGENT from config/settings.env, made with defaults on
+  #     the first start. Only these names are read from it.
+  # - Migrations run on every start (upstream's makemigrations is left out:
+  #   the image ships its migrations).
+  # - The administrator is "admin" with a random password that is written to
+  #   login/admin-password.txt. Deleting that file and restarting sets a new
+  #   password for the account "admin" (or, if it was renamed, the oldest
+  #   administrator), and signs out its sessions.
+  # The scheduled feed updates (upstream's cron jobs) run in
+  # plainkit-rssbox-cron.
+  plainkit-rssbox:
+    image: versun/rssbox:2026.12.11
+    container_name: plainkit-rssbox
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18182:8000"
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-rssbox/data:/app/data
+      - /Volume1/DockerAppData/plainkit-rssbox/config:/config
+      - /Volume1/DockerAppData/plainkit-rssbox/login:/login
+    environment:
+      - HOME=/tmp
+      - DJANGO_SETTINGS_MODULE=plainkit_settings
+      - PYTHONPATH=/app:/app/data/.plainkit
+      - PYTHONDONTWRITEBYTECODE=1
+      - DEBUG=0
+      - DEMO=0
+      - USER_MANAGEMENT=0
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        cd /app
+        D=/app/data
+        mkdir -p "$$D/secrets" "$$D/cache" "$$D/.plainkit" /tmp/plainkit/locale
+        ( umask 077
+          [ -s "$$D/secrets/secret_key" ] || head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$$D/secrets/secret_key"
+          [ -s "$$D/secrets/field_key" ] || python -c "import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())" > "$$D/secrets/field_key" )
+        if [ ! -s /config/settings.env ]; then
+          printf '%s\n' \
+            '# RSSBox settings, read on every start (restart the app after a change).' \
+            '# Only these names are read from this file.' \
+            '# TIME_ZONE: the time zone of the times shown, for example Asia/Shanghai' \
+            '# DEFAULT_TARGET_LANGUAGE: the language chosen for new feeds, for example' \
+            '#   Chinese Simplified, English, Japanese, German, French, Spanish' \
+            '# LOG_LEVEL: DEBUG, INFO, WARNING or ERROR' \
+            '# RSS_FETCH_USER_AGENT: the User-Agent sent when feeds are downloaded' \
+            '#   (empty: the program default)' \
+            'TIME_ZONE=UTC' \
+            'DEFAULT_TARGET_LANGUAGE=English' \
+            'LOG_LEVEL=ERROR' \
+            'RSS_FETCH_USER_AGENT=' > /config/settings.env
+        fi
+        cat > "$$D/.plainkit/plainkit_settings.py.new" <<'PY'
+        # Written by the PlainKit start command on every start: changes here are lost.
+        import os
+        from pathlib import Path
+
+        _ALLOWED = ("TIME_ZONE", "DEFAULT_TARGET_LANGUAGE", "LOG_LEVEL", "RSS_FETCH_USER_AGENT")
+        try:
+            for _line in Path("/config/settings.env").read_text(encoding="utf-8").splitlines():
+                _line = _line.strip().replace("\r", "")
+                if not _line or _line.startswith("#") or "=" not in _line:
+                    continue
+                _k, _v = _line.split("=", 1)
+                _k, _v = _k.strip(), _v.strip()
+                if _k in _ALLOWED and _v:
+                    os.environ[_k] = _v
+        except FileNotFoundError:
+            pass
+
+        from config.settings import *  # noqa: E402,F401,F403
+
+        _S = Path("/app/data/secrets")
+        SECRET_KEY = (_S / "secret_key").read_text().strip()
+        FIELD_ENCRYPTION_KEY = (_S / "field_key").read_text().strip()
+        STATIC_ROOT = Path("/tmp/plainkit/static")
+        LOCALE_PATHS = [Path("/tmp/plainkit/locale")]
+        CACHES = {
+            "default": {
+                "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+                "LOCATION": "/app/data/cache",
+                "TIMEOUT": 60 * 60 * 24,
+                "OPTIONS": {"MAX_ENTRIES": 5000},
+            }
+        }
+        PY
+        mv "$$D/.plainkit/plainkit_settings.py.new" "$$D/.plainkit/plainkit_settings.py"
+        for po in /app/locale/*/LC_MESSAGES/django.po; do
+          L="$$(basename "$$(dirname "$$(dirname "$$po")")")"
+          mkdir -p "/tmp/plainkit/locale/$$L/LC_MESSAGES"
+          msgfmt -o "/tmp/plainkit/locale/$$L/LC_MESSAGES/django.mo" "$$po"
+        done
+        python manage.py collectstatic --noinput -v 0
+        python manage.py migrate --noinput -v 0
+        cat > /tmp/plainkit/admin.py <<'PY'
+        import os
+        import django
+        django.setup()
+        from django.contrib.auth import get_user_model
+        from django.contrib.sessions.models import Session
+
+        User = get_user_model()
+        pw = os.environ["PLAINKIT_PW"]
+        if not User.objects.exists():
+            User.objects.create_superuser("admin", "admin@example.com", pw)
+            print("RESULT:admin:created")
+        else:
+            u = User.objects.filter(username="admin", is_superuser=True).first()
+            if u is None:
+                u = User.objects.filter(is_superuser=True).order_by("id").first()
+            if u is None:
+                print("RESULT:NONE")
+                raise SystemExit(1)
+            u.set_password(pw)
+            u.is_active = True
+            u.is_staff = True
+            u.save()
+            for s in Session.objects.all():
+                if str(s.get_decoded().get("_auth_user_id")) == str(u.pk):
+                    s.delete()
+            print("RESULT:%s:reset" % u.username)
+        PY
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          export PLAINKIT_PW="Rb-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-7"
+          R="$$(python /tmp/plainkit/admin.py | sed -n 's/^RESULT://p')"
+          case "$$R" in
+            ""|NONE) echo "PlainKit: no administrator account found"; exit 1 ;;
+            *:created) U="$${R%:created}"; echo "PlainKit: created the administrator $$U, password in login/admin-password.txt" ;;
+            *) U="$${R%:reset}"; echo "PlainKit: new password for $$U in login/admin-password.txt" ;;
+          esac
+          printf 'RSSBox (http://NAS-IP:18182)\nUser: %s\nPassword: %s\n' "$$U" "$$PLAINKIT_PW" > "$$F.new"
+          chmod 644 "$$F.new"
+          mv "$$F.new" "$$F"
+          unset PLAINKIT_PW
+        fi
+        rm -f /tmp/plainkit/admin.py
+        exec gunicorn --bind 0.0.0.0:8000 --worker-class gthread --workers 1 --threads 8 --timeout 120 --keep-alive 5 config.wsgi:application
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/login/', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
+
+  # The scheduled jobs of upstream's image (its cron table), uid 1000, as a
+  # loop that wakes every 5 minutes (UTC):
+  # - feed updates for the feeds set to 5 min, 15 min, 30 min, hourly, daily
+  #   (01:00) and weekly (Monday 02:00), each started as its own process as
+  #   in upstream (each frequency has its own lock, so a slow run is not
+  #   started twice);
+  # - digests at 02:10 for the digests published on that weekday;
+  # - the weekly clean-up of old entries (Monday 03:00).
+  plainkit-rssbox-cron:
+    image: versun/rssbox:2026.12.11
+    container_name: plainkit-rssbox-cron
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-rssbox:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-rssbox/data:/app/data
+      - /Volume1/DockerAppData/plainkit-rssbox/config:/config:ro
+    environment:
+      - HOME=/tmp
+      - DJANGO_SETTINGS_MODULE=plainkit_settings
+      - PYTHONPATH=/app:/app/data/.plainkit
+      - PYTHONDONTWRITEBYTECODE=1
+      - DEBUG=0
+      - DEMO=0
+      - USER_MANAGEMENT=0
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        cd /app
+        trap 'exit 0' TERM INT
+        job() { python manage.py "$$@" & }
+        while :; do
+          touch /tmp/plainkit-cron.alive
+          NOW=$$(date -u +%s)
+          sleep $$((300 - NOW % 300)) &
+          wait $$!
+          touch /tmp/plainkit-cron.alive
+          T=$$(( ($$(date -u +%s) + 30) / 300 * 300 ))
+          M=$$((T / 60 % 60)); H=$$((T / 3600 % 24))
+          DOW=$$(date -u -d "@$$T" +%u); DAY=$$(date -u -d "@$$T" +%A | tr 'A-Z' 'a-z')
+          job feed_updater --frequency '5 min'
+          [ $$((M % 15)) -eq 0 ] && job feed_updater --frequency '15 min'
+          [ $$((M % 30)) -eq 0 ] && job feed_updater --frequency '30 min'
+          [ "$$M" -eq 0 ] && job feed_updater --frequency hourly
+          [ "$$H" -eq 1 ] && [ "$$M" -eq 0 ] && job feed_updater --frequency daily
+          [ "$$DOW" -eq 1 ] && [ "$$H" -eq 2 ] && [ "$$M" -eq 0 ] && job feed_updater --frequency weekly
+          [ "$$H" -eq 2 ] && [ "$$M" -eq 10 ] && job digest_generator --publish-days "$$DAY"
+          [ "$$DOW" -eq 1 ] && [ "$$H" -eq 3 ] && [ "$$M" -eq 0 ] && job cleanup_entries
+        done
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/plainkit-cron.alive -mmin -7 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18182
+    protocol: http
