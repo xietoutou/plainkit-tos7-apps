@@ -1,0 +1,282 @@
+version: "3.8"
+
+services:
+  # Random secrets on the first start: the database passwords and DomainMOD's
+  # secret key, which encrypts the users' MFA secrets and the saved registrar
+  # and provider credentials. Keep the secrets folder together with the
+  # database: without the key the saved credentials have to be entered again.
+  plainkit-domainmod-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-domainmod-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-domainmod/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password secret_key; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /secrets/secret_key"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-domainmod-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-domainmod-db
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-domainmod-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-domainmod/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-domainmod/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=domainmod
+      - MARIADB_USER=domainmod
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_ROOT_HOST=localhost
+      - MARIADB_AUTO_UPGRADE=1
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # DomainMOD web app (Apache and PHP), uid 1000, read-only root file system.
+  # The image's entrypoint runs as root: it changes the uid of its user,
+  # chowns the files and starts cron. Here it is not used:
+  # - The program files are copied from the image into app/ (as upstream does
+  #   into its volume) when app/ holds another version, so a new image
+  #   brings its new files. temp/ in there is DomainMOD's working folder.
+  # - _includes/config.inc.php is written on every start (mode 600) with the
+  #   database settings and the secret key from secrets/, and a cron key
+  #   derived from it, so others cannot start cron.php over the web (the
+  #   cron container runs it on the command line, which needs no key).
+  # - Upstream's first run is a web installer that anyone who opens the page
+  #   first can complete, choosing the administrator. Here, on a new install,
+  #   the start command runs that installer itself, through PHP's built-in
+  #   server on 127.0.0.1 inside the container, before Apache starts. The
+  #   administrator is "admin" with a random password that is written to
+  #   login/admin-password.txt (time zone Etc/UTC, currency USD, both can be
+  #   changed in Settings). Deleting that file and restarting sets a new
+  #   password for the account "admin" (or, if it was renamed, the oldest
+  #   administrator), which signs out its sessions, and clears the wrong
+  #   password counters.
+  # - Apache listens on 8080 with its configuration copied to /tmp.
+  # The scheduled tasks (cron.php, every 10 minutes in upstream's image) run
+  # in plainkit-domainmod-cron.
+  plainkit-domainmod:
+    image: domainmod/domainmod:5.01.0
+    container_name: plainkit-domainmod
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-domainmod-db:
+        condition: service_healthy
+    ports:
+      - "18181:8080"
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/run/apache2:mode=1777
+      - /var/lock/apache2:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-domainmod/app:/var/www/html
+      - /Volume1/DockerAppData/plainkit-domainmod/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-domainmod/login:/login
+    environment:
+      - HOME=/tmp
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        A=/var/www/html
+        if ! cmp -s /var/www/new_version/version.txt "$$A/version.txt"; then
+          echo "PlainKit: copying DomainMOD $$(cat /var/www/new_version/version.txt) into app/"
+          cp -R /var/www/new_version/. "$$A/"
+        fi
+        chmod -R u+rwX "$$A/temp"
+        export PLAINKIT_DB_PW="$$(tr -dc 0-9a-f < /secrets/db_password)"
+        KEY="$$(tr -dc 0-9a-f < /secrets/secret_key)"
+        CRON_KEY="$$(printf 'cron:%s' "$$KEY" | sha256sum | cut -c1-64)"
+        C="$$A/_includes/config.inc.php"
+        ( umask 077
+          printf "<?php\n\$$web_root = '';\n\$$dbhostname = 'plainkit-domainmod-db';\n\$$dbname = 'domainmod';\n\$$dbusername = 'domainmod';\n\$$dbpassword = '%s';\n\$$secret_key = '%s';\n\$$cron_key = '%s';\n" "$$PLAINKIT_DB_PW" "$$KEY" "$$CRON_KEY" > "$$C.new"
+          mv "$$C.new" "$$C" )
+        unset KEY CRON_KEY
+        cat > /tmp/plainkit-db.php <<'PHP'
+        <?php
+        $$pdo = new PDO('mysql:host=plainkit-domainmod-db;dbname=domainmod;charset=utf8', 'domainmod', getenv('PLAINKIT_DB_PW'),
+            array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION));
+        if ($$argv[1] === 'installed') {
+            echo $$pdo->query("SHOW TABLES LIKE 'settings'")->fetchColumn() ? "yes\n" : "no\n";
+            exit(0);
+        }
+        $$name = getenv('PLAINKIT_USER');
+        $$st = $$pdo->prepare('SELECT id, username FROM users WHERE username = ? AND admin = 1');
+        $$st->execute(array($$name));
+        $$row = $$st->fetch(PDO::FETCH_ASSOC);
+        if (!$$row) $$row = $$pdo->query('SELECT id, username FROM users WHERE admin = 1 ORDER BY id LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+        if (!$$row) { echo "RESULT:NONE\n"; exit(1); }
+        $$st = $$pdo->prepare("UPDATE users SET password = ?, new_password = 0, password_sign_in = 1, active = 1, update_time = UTC_TIMESTAMP() WHERE id = ?");
+        $$st->execute(array(password_hash(getenv('PLAINKIT_PW'), PASSWORD_DEFAULT), $$row['id']));
+        try { $$pdo->exec('DELETE FROM sign_in_limits'); } catch (Exception $$e) { }
+        echo 'RESULT:' . $$row['username'] . "\n";
+        PHP
+        cat > /tmp/plainkit-install.php <<'PHP'
+        <?php
+        $$jar = '/tmp/plainkit-install.cookies';
+        function go($$path, $$post = null) {
+            global $$jar;
+            $$c = curl_init('http://127.0.0.1:9000' . $$path);
+            curl_setopt_array($$c, array(CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 300,
+                CURLOPT_COOKIEJAR => $$jar, CURLOPT_COOKIEFILE => $$jar));
+            if ($$post !== null) { curl_setopt($$c, CURLOPT_POST, true); curl_setopt($$c, CURLOPT_POSTFIELDS, http_build_query($$post)); }
+            $$body = (string) curl_exec($$c);
+            $$url = (string) curl_getinfo($$c, CURLINFO_EFFECTIVE_URL);
+            curl_close($$c);
+            return array($$body, parse_url($$url, PHP_URL_PATH));
+        }
+        function step($$path, $$fields, $$next) {
+            list($$body) = go($$path);
+            if (!preg_match('/name="csrf_token" value="([^"]+)"/', $$body, $$m)) { fwrite(STDERR, "no form on $$path\n"); exit(1); }
+            $$fields['csrf_token'] = html_entity_decode($$m[1], ENT_QUOTES);
+            foreach ($$fields as $$k => $$v) {
+                if ($$v === null) $$fields[$$k] = preg_match('/<option value="([^"]*)" dir="auto"[^>]*selected>/', $$body, $$s) ? $$s[1] : 'en_US';
+            }
+            list(, $$at) = go($$path, $$fields);
+            if (strpos((string) $$at, $$next) === false) { fwrite(STDERR, "$$path did not lead to $$next\n"); exit(1); }
+        }
+        $$pw = getenv('PLAINKIT_PW');
+        step('/install/language/', array('new_language' => null), '/install/requirements/');
+        step('/install/currency/', array('new_currency' => 'USD'), '/install/timezone/');
+        step('/install/timezone/', array('new_timezone' => 'Etc/UTC'), '/install/administrator/');
+        step('/install/administrator/', array('new_admin_first_name' => 'DomainMOD', 'new_admin_last_name' => 'Administrator',
+            'new_admin_username' => getenv('PLAINKIT_USER'), 'new_admin_email' => 'admin@example.com',
+            'new_admin_password' => $$pw, 'new_admin_password_confirmation' => $$pw), '/install/email-system/');
+        step('/install/email-system/', array('new_system_email' => 'domainmod@example.com'), '/install/ready/');
+        list($$body) = go('/install/ready/');
+        if (!preg_match('/name="csrf_token" value="([^"]+)"/', $$body, $$m)) { fwrite(STDERR, "no install form\n"); exit(1); }
+        go('/install/go.php', array('csrf_token' => html_entity_decode($$m[1], ENT_QUOTES)));
+        echo "done\n";
+        PHP
+        F=/login/admin-password.txt
+        if [ -s "$$F" ]; then
+          export PLAINKIT_USER="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+          export PLAINKIT_PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+          if [ -z "$$PLAINKIT_USER" ] || [ $${#PLAINKIT_PW} -lt 10 ]; then
+            echo "PlainKit: login/admin-password.txt needs a User line and a Password line (at least 10 characters)"; exit 1
+          fi
+          RESET=0
+        else
+          export PLAINKIT_USER=admin
+          export PLAINKIT_PW="Dm-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-7"
+          RESET=1
+        fi
+        if [ "$$(php /tmp/plainkit-db.php installed)" = no ]; then
+          echo "PlainKit: running the DomainMOD installer"
+          php -S 127.0.0.1:9000 -t "$$A" > /tmp/plainkit-install.log 2>&1 &
+          S=$$!
+          for i in $$(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:9000/manifest.php && break; sleep 0.2; done
+          if ! php /tmp/plainkit-install.php || [ "$$(php /tmp/plainkit-db.php installed)" != yes ]; then
+            kill $$S; echo "PlainKit: the installer did not finish"; exit 1
+          fi
+          kill $$S
+          rm -f /tmp/plainkit-install.cookies /tmp/plainkit-install.log
+          if [ "$$RESET" = 1 ]; then U=admin; echo "PlainKit: created the administrator admin, password in login/admin-password.txt"
+          else echo "PlainKit: created the administrator $$PLAINKIT_USER with the password from login/admin-password.txt"; fi
+        elif [ "$$RESET" = 1 ]; then
+          R="$$(php /tmp/plainkit-db.php reset | sed -n 's/^RESULT://p')"
+          case "$$R" in
+            ""|NONE) echo "PlainKit: no administrator account found"; exit 1 ;;
+            *) U="$$R"; echo "PlainKit: new password for $$U in login/admin-password.txt" ;;
+          esac
+        fi
+        if [ "$$RESET" = 1 ]; then
+          printf 'DomainMOD (http://NAS-IP:18181)\nUser: %s\nPassword: %s\n' "$$U" "$$PLAINKIT_PW" > "$$F.new"
+          chmod 644 "$$F.new"
+          mv "$$F.new" "$$F"
+        fi
+        rm -f /tmp/plainkit-db.php /tmp/plainkit-install.php
+        unset PLAINKIT_USER PLAINKIT_PW PLAINKIT_DB_PW
+        rm -rf /tmp/apache2 && cp -r /etc/apache2 /tmp/apache2
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-available/000-default.conf
+        exec apache2-foreground -d /tmp/apache2
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/manifest.php"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 600s
+
+  # DomainMOD's scheduled tasks (reminders, domain checks, cleanup...),
+  # started every 10 minutes as in upstream's image, uid 1000. The image's
+  # stop signal is Apache's (SIGWINCH), so SIGTERM is set here.
+  plainkit-domainmod-cron:
+    image: domainmod/domainmod:5.01.0
+    container_name: plainkit-domainmod-cron
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-domainmod:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-domainmod/app:/var/www/html
+    environment:
+      - HOME=/tmp
+    stop_signal: SIGTERM
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        echo $$$$ > /tmp/plainkit-cron.pid
+        trap 'exit 0' TERM INT
+        while :; do
+          php -q /var/www/html/cron.php > /dev/null &
+          wait $$!
+          sleep 600 &
+          wait $$!
+        done
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 \"$$(cat /tmp/plainkit-cron.pid)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+x-app-meta:
+  web:
+    port: 18181
+    protocol: http
