@@ -1,0 +1,289 @@
+version: "3.8"
+
+services:
+  # Creates the random secrets on the first start, then idles: passwords fo
+  # PostgreSQL and Valkey, the Meilisearch master key, the JWT signing secret
+  # and the key that encrypts stored mailbox credentials.
+  plainkit-openarchiver-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-openarchiver-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-openarchiver/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for n in db_password redis_password meili_master_key jwt_secret encryption_key; do
+          [ -s /secrets/$$n ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$n
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/redis_password && test -s /secrets/meili_master_key && test -s /secrets/jwt_secret && test -s /secrets/encryption_key"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-openarchiver-db:
+    image: postgres:17.12-alpine3.25
+    container_name: plainkit-openarchiver-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-openarchiver-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-openarchiver/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-openarchiver/secrets:/secrets:ro
+    environment:
+      - POSTGRES_USER=openarchive
+      - POSTGRES_DB=open_archive
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openarchiver -d open_archive"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Job queues for ingestion and indexing (BullMQ).
+  # --ignore-warnings ARM64-COW-BUG: on arm64 Valkey tests the kernel for an old
+  # copy-on-write bug at start and exits when the test fails, which stops the app.
+  plainkit-openarchiver-redis:
+    image: valkey/valkey:9.2.2-alpine3.25
+    container_name: plainkit-openarchiver-redis
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-openarchiver-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-openarchiver/redis:/data
+      - /Volume1/DockerAppData/plainkit-openarchiver/secrets:/secrets:ro
+    entrypoint:
+      - sh
+      - -c
+      - exec valkey-server --appendonly yes --dir /data --requirepass "$$(cat /secrets/redis_password)" --ignore-warnings ARM64-COW-BUG
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /secrets/redis_password)\" valkey-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # Full-text search index of the archived emails. Analytics off.
+  plainkit-openarchiver-search:
+    image: getmeili/meilisearch:v1.38.2
+    container_name: plainkit-openarchiver-search
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-openarchiver-secrets:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+    volumes:
+      - /Volume1/DockerAppData/plainkit-openarchiver/meili:/meili_data
+      - /Volume1/DockerAppData/plainkit-openarchiver/secrets:/secrets:ro
+    environment:
+      - MEILI_ENV=production
+      - MEILI_NO_ANALYTICS=true
+      - MEILI_LOG_LEVEL=WARN
+      - MEILI_DB_PATH=/meili_data/data.ms
+      - MEILI_DUMP_DIR=/meili_data/dumps
+      - MEILI_SNAPSHOT_DIR=/meili_data/snapshots
+    entrypoint:
+      - sh
+      - -c
+      - |
+        MEILI_MASTER_KEY="$$(cat /secrets/meili_master_key)"
+        export MEILI_MASTER_KEY
+        exec /bin/meilisearch
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:7700/health > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # Open Archiver (API, web interface and the ingestion, indexing and sync
+  # workers in one container, uid 1000).
+  # - No ORIGIN / APP_URL: the web interface takes its origin from the Host
+  #   header and from X-Forwarded-Proto set by the web service in front (the
+  #   SvelteKit server assumes https without it and then refuses every form
+  #   post and upload made over http), so it works with any NAS IP. APP_URL is
+  #   only needed for the OAuth sign-in of Google Workspace or Microsoft 365.
+  # - Open Archiver asks the first visitor to create the admin account. On the
+  #   first start a background step waits until the API is up, creates the
+  #   account admin@openarchiver.local with a random password and writes it to
+  #   login/admin-password.txt. It only acts while there is no account.
+  # - Apache Tika is not included: attachments are read with the built-in
+  #   extractor (PDF, Office, text, up to 50 MB each).
+  plainkit-openarchiver:
+    image: logiclabshq/open-archiver:v0.7.0
+    container_name: plainkit-openarchive
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-openarchiver-db:
+        condition: service_healthy
+      plainkit-openarchiver-redis:
+        condition: service_healthy
+      plainkit-openarchiver-search:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-openarchiver/data:/var/data/open-archive
+      - /Volume1/DockerAppData/plainkit-openarchiver/login:/login
+      - /Volume1/DockerAppData/plainkit-openarchiver/secrets:/secrets:ro
+    environment:
+      - NODE_ENV=production
+      - HOME=/tmp
+      - PORT_BACKEND=4000
+      - PORT=3000
+      - PROTOCOL_HEADER=x-forwarded-proto
+      - ADDRESS_HEADER=x-forwarded-fo
+      - XFF_DEPTH=1
+      - SYNC_FREQUENCY=*/5 * * * *
+      - ALL_INCLUSIVE_ARCHIVE=false
+      - ARCHIVE_DRAFTS=false
+      - MEILI_HOST=http://plainkit-openarchiver-search:7700
+      - REDIS_HOST=plainkit-openarchiver-redis
+      - REDIS_PORT=6379
+      - REDIS_TLS_ENABLED=false
+      - STORAGE_TYPE=local
+      - STORAGE_LOCAL_ROOT_PATH=/var/data/open-archive
+      - BODY_SIZE_LIMIT=100M
+      - ENABLE_DELETION=false
+      - JWT_EXPIRES_IN=7d
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        umask 077
+        DATABASE_URL="postgresql://openarchiver:$$(cat /secrets/db_password)@plainkit-openarchiver-db:5432/open_archive"
+        REDIS_PASSWORD="$$(cat /secrets/redis_password)"
+        MEILI_MASTER_KEY="$$(cat /secrets/meili_master_key)"
+        JWT_SECRET="$$(cat /secrets/jwt_secret)"
+        ENCRYPTION_KEY="$$(cat /secrets/encryption_key)"
+        export DATABASE_URL REDIS_PASSWORD MEILI_MASTER_KEY JWT_SECRET ENCRYPTION_KEY
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          # Started in a double fork so that it is not left as a zombie.
+          ( (
+            u=http://127.0.0.1:4000/v1/auth
+            for i in $$(seq 1 120); do
+              wget -q -O /tmp/oa-status "$$u/status" 2>/dev/null && break
+              sleep 5
+            done
+            if grep -q '"needsSetup":true' /tmp/oa-status 2>/dev/null; then
+              P="Oa-$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')-9"
+              if wget -q -O /dev/null --header 'Content-Type: application/json' \
+                   --post-data "{\"email\":\"admin@openarchiver.local\",\"password\":\"$$P\",\"first_name\":\"Archive\",\"last_name\":\"Admin\"}" "$$u/setup"; then
+                (umask 022; printf 'Email: admin@openarchiver.local\nPassword: %s\n' "$$P" > "$$F.tmp" && mv "$$F.tmp" "$$F")
+                echo "PlainKit: the admin account was created, its password is in login/admin-password.txt"
+              else
+                echo "PlainKit: creating the admin account failed, Open Archiver asks for one at the first visit"
+              fi
+            else
+              echo "PlainKit: setup is already done, no admin account created"
+            fi
+            rm -f /tmp/oa-status
+          ) & )
+        fi
+        exec docker-entrypoint.sh pnpm docker-start:oss
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/signin && wget -q -O /dev/null http://127.0.0.1:4000/v1/auth/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+  # Web entry on port 18169: passes everything to Open Archiver and tells it
+  # which scheme the browser used (X-Forwarded-Proto) and the client address.
+  plainkit-openarchiver-web:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+    container_name: plainkit-openarchiver-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-openarchiver:
+        condition: service_healthy
+    ports:
+      - "18169:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr error;
+        events {}
+        http {
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          access_log off;
+          server_tokens off;
+          client_max_body_size 100m;
+          server {
+            listen 8080;
+            location / {
+              proxy_pass http://plainkit-openarchiver:3000;
+              proxy_http_version 1.1;
+              proxy_set_header Host $$http_host;
+              proxy_set_header X-Forwarded-Proto $$scheme;
+              proxy_set_header X-Forwarded-For $$remote_addr;
+              proxy_request_buffering off;
+              # SvelteKit sends long Link (preload) headers on some pages.
+              proxy_buffer_size 64k;
+              proxy_buffers 8 64k;
+              proxy_busy_buffers_size 128k;
+              proxy_read_timeout 600s;
+              proxy_send_timeout 600s;
+            }
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/signin"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18169
+    protocol: http

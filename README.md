@@ -101,6 +101,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [SonarQube Community Build](apps/plainkit-sonarqube) | [SonarSource/sonarqube](https://github.com/SonarSource/sonarqube) | LGPL-3.0 | 18166 |
 | [Dependency-Track](apps/plainkit-dependencytrack) | [DependencyTrack/dependency-track](https://github.com/DependencyTrack/dependency-track) | Apache-2.0 | 18167 |
 | [Koito](apps/plainkit-koito) | [gabehf/koito](https://github.com/gabehf/koito) | MIT | 18168 |
+| [Open Archiver](apps/plainkit-openarchiver) | [LogicLabs-OU/OpenArchiver](https://github.com/LogicLabs-OU/OpenArchiver) | AGPL-3.0 | 18169 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
