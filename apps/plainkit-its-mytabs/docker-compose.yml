@@ -1,0 +1,160 @@
+version: "3.8"
+
+services:
+  # It's MyTabs (Deno server with the web app built in, uid 1000, read-only
+  # root file system). Tabs, audio files, the SQLite database and the sign-in
+  # secret are kept in data/. The port is not published: the web service below
+  # is the way in.
+  # - The image has no lock file and resolves a few npm packages again when a
+  #   new container starts, writing them into its Deno cache. That cache is in
+  #   the image and owned by another user, so on the first start of each app
+  #   version it is copied to cache/deno-<version> and used from there with a
+  #   lock file next to it: later starts use the same package versions and need
+  #   no download.
+  plainkit-its-mytabs:
+    image: louislam/its-mytabs:1.8.0
+    container_name: plainkit-its-mytabs
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+    volumes:
+      - /Volume1/DockerAppData/plainkit-its-mytabs/data:/app/data
+      - /Volume1/DockerAppData/plainkit-its-mytabs/cache:/cache
+    environment:
+      - HOME=/tmp
+      - MYTABS_PORT=47777
+      - MYTABS_LAUNCH_BROWSER=false
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        C=/cache/deno-1.8.0
+        if [ ! -f "$$C/.copied" ]; then
+          rm -rf "$$C.new"
+          mkdir -p "$$C.new"
+          cp -R /deno-dir/. "$$C.new/"
+          touch "$$C.new/.copied"
+          rm -rf "$$C"
+          mv "$$C.new" "$$C"
+        fi
+        export DENO_DIR="$$C/"
+        cd /app
+        exec deno run --allow-all --lock="$$C/deno.lock" backend/main.ts
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/47777 && printf 'GET /api/is-finish-setup HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -c 12 <&3 | grep -q 200"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  # nginx in front of It's MyTabs.
+  # - Upstream shows a setup page to whoever opens it first, and that person
+  #   creates the only account. On the first start, before the port is open,
+  #   this service creates the account directly at the app (POST /register)
+  #   with a random password and writes it to login/admin-password.txt. If the
+  #   app already has its account it does nothing. If the account cannot be
+  #   created, nginx does not start, so the setup page is never exposed.
+  # - Sign-up addresses are refused (the app refuses them too once the account
+  #   exists).
+  plainkit-its-mytabs-web:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+    container_name: plainkit-its-mytabs-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-its-mytabs:
+        condition: service_healthy
+    ports:
+      - "18174:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-its-mytabs/login:/login
+    entrypoint:
+      - sh
+      - -c
+      - |
+        if [ ! -s /login/admin-password.txt ]; then
+          S="$$(wget -q -O - http://plainkit-its-mytabs:47777/api/is-finish-setup)"
+          if [ "$$S" = false ]; then
+            PW="Mt-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-9"
+            BODY="{\"email\":\"admin@mytabs.local\",\"name\":\"Admin\",\"password\":\"$$PW\"}"
+            if wget -q -O /dev/null --header "Content-Type: application/json" --post-data "$$BODY" \
+                http://plainkit-its-mytabs:47777/register; then
+              printf 'Email: admin@mytabs.local\nPassword: %s\n' "$$PW" > /login/admin-password.txt
+              chmod 644 /login/admin-password.txt
+            else
+              echo "could not create the account, retrying" >&2
+              sleep 5
+              exit 1
+            fi
+          elif [ "$$S" != true ]; then
+            echo "app not answering, retrying" >&2
+            sleep 5
+            exit 1
+          fi
+        fi
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr error;
+        events {}
+        http {
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          access_log off;
+          server_tokens off;
+          client_max_body_size 500m;
+          map $$http_upgrade $$conn_upgrade {
+            default upgrade;
+            "" close;
+          }
+          server {
+            listen 8080;
+            proxy_http_version 1.1;
+            proxy_set_header Host $$http_host;
+            proxy_set_header X-Real-IP $$remote_addr;
+            proxy_set_header X-Forwarded-For $$remote_addr;
+            proxy_set_header X-Forwarded-Proto $$scheme;
+            proxy_set_header Upgrade $$http_upgrade;
+            proxy_set_header Connection $$conn_upgrade;
+            proxy_request_buffering off;
+            proxy_read_timeout 600s;
+            proxy_send_timeout 600s;
+            location = /register {
+              return 403;
+            }
+            location ^~ /api/auth/sign-up {
+              return 403;
+            }
+            location / {
+              proxy_pass http://plainkit-its-mytabs:47777;
+            }
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/is-finish-setup"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18174
+    protocol: http
