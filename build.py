@@ -85,7 +85,7 @@ def build_config(meta, arch):
         "id": app_id,
         "icon": f"/images/icons/{app_id}.svg",
         "publisher": PUBLISHER,
-        "path": f"http://${{ip}}:{meta['port']}",
+        "path": f"{meta.get('scheme', 'http')}://${{ip}}:{meta['port']}",
         "exec": True,
         "open_path": True,
         "help": f"{PAGES}/{app_id}/" if CODE_HOST.match(meta["help"]) else meta["help"],
@@ -172,6 +172,7 @@ def build(app_dir):
     assert meta["image"] in compose, "image mismatch between app.json and compose"
     doc = yaml.safe_load(compose)
     assert doc["x-app-meta"]["web"]["port"] == meta["port"]
+    assert doc["x-app-meta"]["web"].get("protocol", "http") == meta.get("scheme", "http"), "scheme mismatch"
     assert meta["id"] in doc["services"], "main service must be named after the app id"
     for name, svc in doc["services"].items():
         img = svc["image"]

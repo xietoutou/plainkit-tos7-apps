@@ -1,0 +1,147 @@
+version: "3.8"
+
+services:
+  # Ultimate CA Manager (UCM): one container with the web interface and API
+  # (gunicorn, HTTPS on 18197), the scheduler process and the plain HTTP
+  # listener for the public PKI endpoints (OCSP, CRL, CA certificates, 18198).
+  # - Both ports are the same inside the container as on the NAS
+  #   (UCM_HTTPS_PORT, HTTP_PROTOCOL_PORT): UCM writes the CRL and OCSP
+  #   addresses into every certificate it issues from the address the browser
+  #   used and its own port, so with 8443/8080 inside they would point at
+  #   ports the NAS does not publish. The HTTP port field in Settings has no
+  #   effect while HTTP_PROTOCOL_PORT is set.
+  # Data: SQLite database, CA and certificate files, backups and SoftHSM
+  # tokens in data/ (/opt/ucm/data), the master key that encrypts every
+  # private key and the session key in config/ (/etc/ucm).
+  # - Runs as 1000:1000 (the image's own ucm user is uid 1000) with a
+  #   read-only root file system, all capabilities dropped and
+  #   no-new-privileges, /tmp and /run on tmpfs. /var/log/ucm stays empty in
+  #   this setup (the log is data/ucm.log), it is a tmpfs too.
+  # - HTTPS: upstream creates a self-signed certificate for the web interface
+  #   (data/https_cert.pem, one year) on the first start. The start command
+  #   below removes it when it is self-signed by that generator and expires
+  #   within a day, so upstream makes a new one. A certificate applied in
+  #   Settings (issued by your own CA) is never touched.
+  # - Sign-in. Upstream seeds the first administrator from
+  #   INITIAL_ADMIN_USERNAME / INITIAL_ADMIN_PASSWORD when no account exists
+  #   (no forced change for a given password). The start command:
+  #   - writes login/admin-password.txt (mode 644, Username admin and a random
+  #     Password) when the file is missing and passes both to upstream;
+  #   - stops with a message when a line is missing or wrong;
+  #   - when the database exists and the file differs from the last applied
+  #     one (sha256 in data/.plainkit/applied): sets the password of that
+  #     account with UCM's own hash function, unlocks it, turns off its second
+  #     factors (TOTP, backup codes, passkey as second factor) and ends its
+  #     sessions (session_version + 1). That is the way back in when the
+  #     password or the second factor is lost.
+  # - UCM_DB_ENCRYPTION_KEY (Fernet key for the integration secrets stored in
+  #   the database: SMTP, LDAP, SSO, webhook and deploy credentials) comes
+  #   from config/plainkit-db-encryption.key, created once, next to
+  #   master.key, with UCM_REQUIRE_DB_ENCRYPTION_KEY=true. Without it upstream
+  #   derives the key from data/.machine-key and a salt in its source code.
+  # - SoftHSM: its configuration in the image is readable by group softhsm
+  #   only, the start command writes the same settings (tokens in
+  #   data/softhsm/tokens) to /tmp/softhsm2.conf and sets SOFTHSM2_CONF.
+  plainkit-ultimate-ca-manager:
+    image: neyslim/ultimate-ca-manager:3.9
+    container_name: plainkit-ultimate-ca-manager
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18197:18197"
+      - "18198:18198"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ultimate-ca-manager/data:/opt/ucm/data
+      - /Volume1/DockerAppData/plainkit-ultimate-ca-manager/config:/etc/ucm
+      - /Volume1/DockerAppData/plainkit-ultimate-ca-manager/login:/login
+    tmpfs:
+      - /tmp
+      - /run
+      - /var/log/ucm
+    environment:
+      - UCM_HTTPS_PORT=18197
+      - UCM_HTTP_PORT=18198
+      - HTTP_PROTOCOL_PORT=18198
+      - UCM_BACKUP_ENABLED=true
+    stop_grace_period: 30s
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        L=/login/admin-password.txt
+        if [ ! -e "$$L" ]; then
+          P="Ucm-$$(openssl rand -hex 12)"
+          (umask 022; printf 'Ultimate CA Manager (https://NAS-IP:18197)\nUsername: admin\nPassword: %s\n\nSign in with this username and password. To change the password, edit the Password line (12 to 128 characters, no spaces) and restart the app: the account gets it, its second factors are turned off and its sessions end.\n' "$$P" > "$$L")
+          echo "PlainKit: new password in login/admin-password.txt"
+        fi
+        field() { tr -d '\r' < "$$L" | sed -n "s/^[[:space:]]*$$1[[:space:]]*:[[:space:]]*//p" | head -n 1 | sed 's/[[:space:]]*$$//'; }
+        U="$$(field Username)"
+        P="$$(field Password)"
+        if ! printf '%s' "$$U" | grep -Eq '^[A-Za-z0-9._-]{3,64}$$' || ! printf '%s' "$$P" | grep -Eq '^[^[:space:]]{12,128}$$'; then
+          echo "PlainKit: login/admin-password.txt needs a Username line (3 to 64 letters, digits or . _ -) and a Password line (12 to 128 characters, no spaces)"
+          sleep 20
+          exit 1
+        fi
+        umask 077
+        D=/opt/ucm/data
+        K=/etc/ucm/plainkit-db-encryption.key
+        if [ ! -s "$$K" ]; then
+          openssl rand 32 | base64 | tr '+/' '-_' > "$$K"
+          echo "PlainKit: new key for the stored integration secrets in config/plainkit-db-encryption.key"
+        fi
+        export UCM_DB_ENCRYPTION_KEY="$$(cat "$$K")" UCM_REQUIRE_DB_ENCRYPTION_KEY=true
+        printf 'directories.tokendir = /opt/ucm/data/softhsm/tokens/\nobjectstore.backend = file\nlog.level = ERROR\nslots.removable = false\nslots.mechanisms = ALL\nlibrary.reset_on_fork = false\n' > /tmp/softhsm2.conf
+        export SOFTHSM2_CONF=/tmp/softhsm2.conf
+        C="$$D/https_cert.pem"
+        if [ -f "$$C" ] && ! openssl x509 -in "$$C" -noout -checkend 86400 >/dev/null 2>&1; then
+          S="$$(openssl x509 -in "$$C" -noout -subject 2>/dev/null)"
+          I="$$(openssl x509 -in "$$C" -noout -issuer 2>/dev/null)"
+          if [ "$${S#subject=}" = "$${I#issuer=}" ] && printf '%s' "$$S" | grep -Eq 'O ?= ?Ultimate Certificate Manager, OU ?= ?IT'; then
+            rm -f "$$C" "$$D/https_key.pem"
+            echo "PlainKit: the self-signed HTTPS certificate expires, upstream makes a new one"
+          fi
+        fi
+        mkdir -p "$$D/.plainkit"
+        H="$$(printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -d' ' -f1)"
+        if [ -s "$$D/ucm.db" ] && [ "$$(cat "$$D/.plainkit/applied" 2>/dev/null)" != "$$H" ]; then
+          export PK_USER="$$U" PK_PASSWORD="$$P"
+          if (cd /opt/ucm/backend && python3 -c '
+        import os, sqlite3, sys
+        from utils.password_hash import hash_password
+        user, password = os.environ["PK_USER"], os.environ["PK_PASSWORD"]
+        db = sqlite3.connect("/opt/ucm/data/ucm.db", timeout=60)
+        if db.execute("select count(*) from users").fetchone()[0] == 0:
+            sys.exit(0)
+        row = db.execute("select id from users where username = ?", (user,)).fetchone()
+        if not row:
+            print("PlainKit: there is no account " + user + ", nothing changed")
+            sys.exit(3)
+        db.execute("update users set password_hash = ?, active = 1, force_password_change = 0, failed_logins = 0, locked_until = NULL, mfa_enabled = 0, totp_secret = NULL, totp_confirmed = 0, backup_codes = NULL, totp_last_step = NULL, webauthn_2fa = 0, session_version = coalesce(session_version, 0) + 1 where id = ?", (hash_password(password), row[0]))
+        db.execute("delete from user_sessions where user_id = ?", (row[0],))
+        db.commit()
+        print("PlainKit: password of " + user + " set from login/admin-password.txt, second factors off, sessions ended")
+        '); then
+            printf '%s\n' "$$H" > "$$D/.plainkit/applied"
+          fi
+          unset PK_USER PK_PASSWORD
+        elif [ ! -s "$$D/ucm.db" ]; then
+          printf '%s\n' "$$H" > "$$D/.plainkit/applied"
+        fi
+        export INITIAL_ADMIN_USERNAME="$$U" INITIAL_ADMIN_PASSWORD="$$P"
+        exec /entrypoint.sh sh -c 'cd /opt/ucm/backend && exec gunicorn -c gunicorn_config.py wsgi:app'
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsk -o /dev/null https://127.0.0.1:18197/health || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+x-app-meta:
+  web:
+    port: 18197
+    protocol: https

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f5fd0"/>
+      <stop offset="1" stop-color="#1b3a8c"/>
+    </linearGradient>
+    <linearGradient id="seal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd166"/>
+      <stop offset="1" stop-color="#f0a020"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)"/>
+  <rect x="44" y="52" width="168" height="124" rx="10" fill="#ffffff"/>
+  <rect x="54" y="62" width="148" height="104" rx="5" fill="none" stroke="#c9d6f5" stroke-width="3"/>
+  <rect x="72" y="80" width="112" height="10" rx="5" fill="#2f5fd0"/>
+  <rect x="72" y="102" width="70" height="7" rx="3.5" fill="#9fb4e6"/>
+  <rect x="72" y="118" width="58" height="7" rx="3.5" fill="#9fb4e6"/>
+  <rect x="72" y="134" width="44" height="7" rx="3.5" fill="#9fb4e6"/>
+  <path d="M150 178 L140 218 L156 208 L166 222 L172 182 Z" fill="#d9480f"/>
+  <path d="M188 178 L198 218 L182 208 L172 222 L166 182 Z" fill="#e8590c"/>
+  <path d="M169 118 L177 124 L187 122 L191 131 L200 136 L198 146 L203 155 L196 162 L195 172 L185 174 L178 182 L169 178 L160 182 L153 174 L143 172 L142 162 L135 155 L140 146 L138 136 L147 131 L151 122 L161 124 Z" fill="url(#seal)"/>
+  <circle cx="169" cy="150" r="20" fill="#ffe08a" stroke="#c77c0a" stroke-width="3"/>
+  <path d="M159 150 L166 157 L180 142" fill="none" stroke="#1b3a8c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
