@@ -1,0 +1,200 @@
+version: "3.8"
+
+services:
+  # Sign-in helper, runs before SolidPing and stays up (Python standard
+  # library only, no network use):
+  # - writes login/admin-password.txt (Email admin@solidping.io and a random
+  #   password) when the file is missing at its start, and checks it (Email:
+  #   a plain address, Password: 10 to 72 characters, otherwise it stops
+  #   with a message);
+  # - writes conf/config.local.yml (mode 600) with that email and password
+  #   as auth.admin_email and auth.admin_password, which SolidPing reads from
+  #   its working directory when it starts. SolidPing uses them for the first
+  #   account of a new database and asks for a new password at the first
+  #   sign-in;
+  # - when the file was changed after the install (a SHA-256 of email and
+  #   password is kept in data/.plainkit/applied), puts the first super admin
+  #   account back into that state: the email of the file, "must change
+  #   password" set, two-factor authentication (TOTP) off. At its next start
+  #   SolidPing's own start-up job then sets the password of the file again
+  #   (upstream recovery path for a lost first password), so the file always
+  #   gives access back. A password changed in SolidPing stays until the
+  #   file changes;
+  # - watches the file while the app runs (every 2 s) and does the above as
+  #   soon as it changes, so that config.local.yml is already new when the
+  #   app is restarted (a restart can start both containers at once).
+  plainkit-solidping-login:
+    image: python:3.15.3-alpine3.25
+    container_name: plainkit-solidping-login
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    volumes:
+      - /Volume1/DockerAppData/plainkit-solidping/data:/data
+      - /Volume1/DockerAppData/plainkit-solidping/conf:/conf
+      - /Volume1/DockerAppData/plainkit-solidping/login:/login
+    environment:
+      - PYTHONDONTWRITEBYTECODE=1
+    command:
+      - python
+      - -u
+      - -c
+      - |
+        import hashlib, os, re, secrets, signal, sqlite3, sys, time
+        signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+        L = "/login/admin-password.txt"
+        C = "/conf/config.local.yml"
+        DB = "/data/solidping.db"
+        M = "/data/.plainkit/applied"
+        class Bad(Exception):
+            pass
+        def say(msg):
+            print("PlainKit: " + msg, flush=True)
+        def read_file():
+            with open(L, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            def field(name):
+                m = re.search(r"^[ \t]*" + name + r"[ \t]*:[ \t]*(.*?)[ \t\r]*$$", text, re.M | re.I)
+                return m.group(1) if m else ""
+            email = field("Email").lower()
+            pw = field("Password")
+            if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*", email):
+                raise Bad("login/admin-password.txt needs an Email line with a plain address (like admin@solidping.io)")
+            if not 10 <= len(pw.encode()) <= 72 or any(ord(c) < 32 for c in pw):
+                raise Bad("login/admin-password.txt needs a Password line (10 to 72 characters)")
+            return email, pw
+        def q(s):
+            return "'" + s.replace("'", "''") + "'"
+        def apply(email, pw, note):
+            with open(C + ".tmp", "w") as f:
+                f.write("auth:\n  admin_email: " + q(email) + "\n  admin_password: " + q(pw) + "\n")
+            os.replace(C + ".tmp", C)
+            digest = hashlib.sha256((email + "\n" + pw).encode()).hexdigest()
+            old = open(M).read().strip() if os.path.exists(M) else ""
+            if digest == old:
+                return
+            if os.path.exists(DB):
+                con = sqlite3.connect(DB, timeout=60)
+                try:
+                    row = con.execute(
+                        "select uid from users where super_admin = 1 and deleted_at is null and demo = 0"
+                        " order by lower(email) = ? desc, created_at limit 1", (email,)).fetchone()
+                    if row is None:
+                        raise Bad("no super admin account found in the database")
+                    uid = row[0]
+                    if con.execute("select 1 from users where lower(email) = ? and uid <> ? and deleted_at is null",
+                                   (email, uid)).fetchone():
+                        raise Bad("the Email of login/admin-password.txt belongs to another account")
+                    with con:
+                        con.execute("update users set email = ?, must_change_password = 1, totp_enabled = 0,"
+                                    " totp_secret = null, totp_recovery_codes = null where uid = ?", (email, uid))
+                finally:
+                    con.close()
+                say("login/admin-password.txt applied to the super admin " + email + ", " + note)
+            with open(M + ".tmp", "w") as f:
+                f.write(digest + "\n")
+            os.replace(M + ".tmp", M)
+        os.umask(0o077)
+        os.makedirs("/data/.plainkit", exist_ok=True)
+        if not os.path.exists(L):
+            with open(L, "w") as f:
+                f.write("SolidPing (http://NAS-IP:18194)\nEmail: admin@solidping.io\nPassword: Sp-" + secrets.token_hex(9) + "-7\n")
+            say("new password in login/admin-password.txt")
+        try:
+            apply(*read_file(), "SolidPing sets the password at its start")
+        except Bad as e:
+            say(str(e))
+            time.sleep(20)
+            sys.exit(1)
+        open("/tmp/ready", "w").close()
+        def sig():
+            try:
+                st = os.stat(L)
+                return (st.st_mtime_ns, st.st_size)
+            except OSError:
+                return None
+        last = sig()
+        while True:
+            time.sleep(2)
+            now = sig()
+            if now is None or now == last:
+                continue
+            last = now
+            try:
+                apply(*read_file(), "restart the app to use the new password")
+            except Bad as e:
+                say(str(e))
+            except Exception as e:
+                say("could not read login/admin-password.txt (" + type(e).__name__ + ")")
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # SolidPing (one Go program with the web interface, SQLite in data/).
+  # - Runs as 1000:1000 with a read-only root file system, all capabilities
+  #   dropped and no-new-privileges. Ping (ICMP) checks use unprivileged ICMP
+  #   sockets, which Docker allows in containers by default.
+  # - Its working directory is conf/, where it reads config.local.yml.
+  # - The master key that encrypts stored credentials is generated on the
+  #   first start in data/encryption.key (back it up with the database).
+  # - Upstream defaults changed: no sample checks on a new install (they
+  #   check public websites), the anonymous daily usage report is off, the
+  #   one-time "How did you hear about SolidPing?" prompt (its answers go to
+  #   contact.solidping.io) is off, and the log is plain text without colour
+  #   codes.
+  # - Every 5 minutes SolidPing reads the manifest of its own image version
+  #   from ghcr.io (its built-in registry for private agents, upstream has
+  #   no switch for it). Image layers are only fetched once agents are used.
+  # - A fixed hostname, SolidPing names its check worker after it.
+  plainkit-solidping:
+    image: fclairamb/solidping:0.71.0
+    container_name: plainkit-solidping
+    hostname: plainkit-solidping
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-solidping-login:
+        condition: service_healthy
+    ports:
+      - "18194:4000"
+    working_dir: /conf
+    volumes:
+      - /Volume1/DockerAppData/plainkit-solidping/data:/data
+      - /Volume1/DockerAppData/plainkit-solidping/conf:/conf:ro
+    tmpfs:
+      - /tmp
+    environment:
+      - SP_DB_TYPE=sqlite
+      - SP_DB_DIR=/data
+      - SP_FILESTORAGE_LOCAL_ROOT=/data/files
+      - SP_ENCRYPTION_MASTER_KEY_FILE=/data/encryption.key
+      - SP_ENCRYPTION_GENERATE_KEY=true
+      - SP_SAMPLE_CHECKS=false
+      - SP_I_USE_BUT_DONT_WANT_TO_HELP=true
+      - SP_APP_ACQUISITIONPROMPT=false
+      - SP_LOG_FORMAT=text
+    healthcheck:
+      test: ["CMD", "/app/solidping", "healthcheck"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18194
+    protocol: http
