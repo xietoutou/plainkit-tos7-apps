@@ -1,0 +1,90 @@
+version: "3.8"
+
+services:
+  # PeerBanHelper (Java, SQLite), uid 1000, read-only root file system.
+  # - Port 18190 is the web interface and its API.
+  # - data/ holds config/ (config.yml, profile.yml), the SQLite database,
+  #   the downloaded IP blocklists and GeoIP databases and the logs.
+  #   login/ holds the sign-in file.
+  # - Sign-in: upstream starts with an empty token and lets the first
+  #   visitor of the web interface set it in a setup wizard. Here the start
+  #   command writes login/webui-token.txt with a random token when the file
+  #   is missing, creates config/config.yml from the defaults in the jar when
+  #   it is missing (with the anonymous statistics turned off, because the
+  #   wizard that asks for them is skipped) and, at every start, writes the
+  #   token from the file into config.yml when the two differ, before
+  #   PeerBanHelper starts. The file is the source of the token.
+  # - The Java heap is limited to 768 MB (upstream allows 85 % of the RAM).
+  plainkit-peerbanhelper:
+    image: ghostchu/peerbanhelper:v9.7.0
+    container_name: plainkit-peerbanhelper
+    restart: unless-stopped
+    stop_grace_period: 30s
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777,exec
+    ports:
+      - "18190:9898"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-peerbanhelper/data:/app/data
+      - /Volume1/DockerAppData/plainkit-peerbanhelper/login:/login
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+    working_dir: /app
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        C=/app/data/config/config.yml
+        F=/login/webui-token.txt
+        umask 022
+        mkdir -p /app/data/config
+        if [ ! -s "$$F" ]; then
+          T="pbh-$$(head -c 15 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'PeerBanHelper (http://NAS-IP:18190)\nToken: %s\n' "$$T" > "$$F.new"
+          mv "$$F.new" "$$F"
+          echo "PlainKit: new token in login/webui-token.txt"
+        fi
+        T="$$(sed -n 's/^Token: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        case "$$T" in
+          *[!A-Za-z0-9._-]*) T= ;;
+        esac
+        if [ $${#T} -lt 12 ]; then
+          echo "PlainKit: login/webui-token.txt needs a Token line (at least 12 characters: letters, digits, dot, dash, underscore)"
+          exit 1
+        fi
+        if [ ! -s "$$C" ]; then
+          unzip -p /app/PeerBanHelper.jar config.yml | sed 's/^  analytics: true/  analytics: false/' > "$$C.new"
+          mv "$$C.new" "$$C"
+          echo "PlainKit: created config/config.yml (anonymous statistics off)"
+        fi
+        CUR="$$(awk '/^[^ #]/ { s = $$1 } s == "server:" && /^  token:/ { sub(/^  token: */, ""); print; exit }' "$$C" | tr -d "\"' \r")"
+        if [ "$$CUR" != "$$T" ]; then
+          if ! awk -v t="$$T" '/^[^ #]/ { s = $$1 } s == "server:" && /^  token:/ { print "  token: \"" t "\""; n = 1; next } { print } END { if (!n) exit 3 }' "$$C" > "$$C.new"; then
+            echo "PlainKit: no token line under server: in config/config.yml"
+            exit 1
+          fi
+          mv "$$C.new" "$$C"
+          echo "PlainKit: token from login/webui-token.txt applied"
+        fi
+        unset T CUR
+        exec java -XX:-UseBASE64Intrinsics -XX:+UseCompactObjectHeaders -XX:SoftMaxHeapSize=386M -Xmx768m --enable-native-access=ALL-UNNAMED --add-opens=java.desktop/java.awt=ALL-UNNAMED -Djdk.attach.allowAttachSelf=true -Dsun.net.useExclusiveBind=false -Dpbh.release=docker -Djava.awt.headless=true -XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 -XX:MaxHeapFreeRatio=15 -XX:MinHeapFreeRatio=5 -Xss512k -XX:+UseStringDeduplication -XX:-ShrinkHeapInSteps -jar PeerBanHelper.jar
+    healthcheck:
+      # While PeerBanHelper starts, port 9898 serves a "starting" page for
+      # every path, so the check looks for the JSON answer of the API.
+      test: ["CMD-SHELL", "wget -q -O - http://plainkit-peerbanhelper:9898/api/metadata/manifest | grep -q installationId"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
+x-app-meta:
+  web:
+    port: 18190
+    protocol: http
