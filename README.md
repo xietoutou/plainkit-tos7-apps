@@ -115,6 +115,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [TradeTally](apps/plainkit-tradetally) | [GeneBO98/tradetally](https://github.com/GeneBO98/tradetally) | Apache-2.0 | 18180 |
 | [DomainMOD](apps/plainkit-domainmod) | [domainmod/domainmod](https://github.com/domainmod/domainmod) | GPL-3.0 | 18181 |
 | [RSSBox](apps/plainkit-rssbox) | [versun/rssbox](https://github.com/versun/rssbox) | GPL-3.0 | 18182 |
+| [Comigo](apps/plainkit-comigo) | [yumenaka/comigo](https://github.com/yumenaka/comigo) | MIT | 18183 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

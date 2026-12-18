@@ -1,0 +1,180 @@
+version: "3.8"
+
+services:
+  # Comigo (Go program with its web pages built in), uid 1000, read-only root
+  # file system. The image runs as root; nothing in it needs root.
+  # - The books are read from books/ (folders of pictures, zip/cbz, rar/cbr, tar,
+  #   PDF, EPUB, videos and audio). Copy them there with File Manager, or use
+  #   the upload page.
+  # - config/ holds config.toml (written when settings are saved in the web
+  #   pages), the scanned book data (metadata/) and tmp/, Comigo's temporary
+  #   folder (TMPDIR, emptied at each start): uploads are spooled there on
+  #   disk instead of in memory.
+  # - Sign-in: upstream has no password by default, so anyone who can reach
+  #   the page could read, upload and change settings. Comigo turns sign-in on
+  #   as soon as a user name and password are in config.toml. On the first
+  #   start (and whenever login/admin-password.txt is missing) the start
+  #   command writes the user (admin, or the user name already in
+  #   config.toml) with a new random password at the top of config.toml and
+  #   in login/admin-password.txt. A new password ends all sessions, as
+  #   Comigo signs its tokens with the user name and password. If
+  #   config.toml has no user or no password at a start (for example after
+  #   "Delete" in the settings' profile management, or an empty password),
+  #   the sign-in from login/admin-password.txt is written back, so Comigo
+  #   never starts without sign-in. A password changed in the settings is
+  #   kept (the file is then not updated).
+  # The port is only on plainkit-comigo-web. Comigo itself listens on 18183
+  # inside the network, the same number as on the NAS, so the reading link
+  # and QR code in the settings show the right port once the NAS address is
+  # entered as Host (Network Settings). COMIGO_PORT keeps it there even if
+  # the port is changed in the settings.
+  plainkit-comigo:
+    image: yumenaka/comigo:v1.3.9
+    container_name: plainkit-comigo
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-comigo/books:/data
+      - /Volume1/DockerAppData/plainkit-comigo/config:/config
+      - /Volume1/DockerAppData/plainkit-comigo/login:/login
+    environment:
+      - HOME=/tmp
+      - COMIGO_CONFIG_DIR=/config
+      - TMPDIR=/config/tmp
+      - COMIGO_PORT=18183
+      - COMIGO_ENABLE_UPLOAD=true
+      - COMIGO_LANGUAGE=auto
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        C=/config/config.toml
+        F=/login/admin-password.txt
+        umask 077
+        [ -f "$$C" ] || : > "$$C"
+        mkdir -p /config/tmp
+        find /config/tmp -mindepth 1 -delete
+        get() { sed -n "s/^[[:space:]]*[$$1]$$2[[:space:]]*=[[:space:]]*[\"']\([^\"']*\)[\"'].*/\1/p" "$$C" | head -n 1; }
+        put() {
+          { printf "Username = '%s'\nPassword = '%s'\n" "$$1" "$$2"
+            sed '/^[[:space:]]*[Uu]sername[[:space:]]*=/d; /^[[:space:]]*[Pp]assword[[:space:]]*=/d' "$$C"; } > "$$C.new"
+          mv "$$C.new" "$$C"
+        }
+        CU="$$(get Uu sername)"
+        CP="$$(get Pp assword)"
+        if [ ! -s "$$F" ]; then
+          PW="Cg-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-7"
+          U="$$CU"
+          [ -n "$$U" ] || U=admin
+          put "$$U" "$$PW"
+          printf 'Comigo (http://NAS-IP:18183)\nUser: %s\nPassword: %s\n' "$$U" "$$PW" > "$$F.new"
+          chmod 644 "$$F.new"
+          mv "$$F.new" "$$F"
+          echo "PlainKit: new password for $$U in login/admin-password.txt"
+          unset PW
+        elif [ -z "$$CU" ] || [ -z "$$CP" ]; then
+          U="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+          PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+          if [ -z "$$U" ] || [ $${#PW} -lt 10 ]; then
+            echo "PlainKit: login/admin-password.txt needs a User line and a Password line (at least 10 characters)"; exit 1
+          fi
+          put "$$U" "$$PW"
+          echo "PlainKit: config.toml had no user or password, restored the sign-in of $$U from login/admin-password.txt"
+          unset PW
+        fi
+        unset CP
+        exec /app/comigo --no-tui /data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:18183/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # nginx in front of Comigo, uid 1000. It passes everything to Comigo
+  # (WebSocket included, uploads up to Comigo's own limit of 5000 MB) except two paths that Comigo
+  # serves without sign-in for its install script: /get.sh and /yumenaka/,
+  # which fetch from github.com, api.github.com and *.githubusercontent.com
+  # for whoever asks. They are not needed on a NAS and return 404 here.
+  plainkit-comigo-web:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+    container_name: plainkit-comigo-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-comigo:
+        condition: service_healthy
+    ports:
+      - "18183:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr error;
+        events {}
+        http {
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          access_log off;
+          server_tokens off;
+          client_max_body_size 5001m;
+          map $$http_upgrade $$connection_upgrade {
+            default upgrade;
+            '' close;
+          }
+          server {
+            listen 8080;
+            proxy_http_version 1.1;
+            proxy_set_header Host $$http_host;
+            proxy_set_header X-Real-IP $$remote_addr;
+            proxy_set_header X-Forwarded-For $$remote_addr;
+            proxy_set_header X-Forwarded-Proto $$scheme;
+            proxy_set_header Upgrade $$http_upgrade;
+            proxy_set_header Connection $$connection_upgrade;
+            proxy_request_buffering off;
+            proxy_buffering off;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+            location / {
+              proxy_pass http://plainkit-comigo:18183;
+            }
+            location ^~ /yumenaka/ {
+              return 404;
+            }
+            location = /get.sh {
+              return 404;
+            }
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18183
+    protocol: http
