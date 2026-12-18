@@ -1,0 +1,159 @@
+version: "3.8"
+
+services:
+  # Nowen Note (Node.js server with the web app built in, uid 1000, read-only
+  # root file system). The SQLite database, attachments, backups and the
+  # sign-in key are kept in data/. The port is not published: the web service
+  # below is the way in.
+  # - Upstream creates the account admin with the password admin123 on the
+  #   first start. The start script runs the app, waits for it to answer and,
+  #   while login/admin-password.txt does not exist, sets a random password
+  #   with the upstream tool backend/dist/cli/reset-admin-password.js
+  #   (password on stdin) and writes it to the file. The health check passes
+  #   only when the file exists, and nginx starts only then, so admin123 is
+  #   never reachable from the network. On a first install a failure stops
+  #   the app. Later, deleting the file and restarting sets a new password
+  #   for the administrator (admin, or the only administrator if it was
+  #   renamed). If that is not possible the file says so and the app runs on.
+  # - Upstream lets anyone register an account until an administrator turns
+  #   it off. On the first start the same step stores the setting turned off
+  #   (INSERT OR IGNORE, so a choice made later in Settings is kept).
+  plainkit-nowen-note:
+    image: cropflre/nowen-note:v1.6.5
+    container_name: plainkit-nowen-note
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+    volumes:
+      - /Volume1/DockerAppData/plainkit-nowen-note/data:/app/data
+      - /Volume1/DockerAppData/plainkit-nowen-note/login:/login
+    environment:
+      - NODE_ENV=production
+      - DB_PATH=/app/data/nowen-note.db
+      - PORT=3001
+      - HOME=/tmp
+      - TZ=Asia/Shanghai
+    entrypoint:
+      - /sbin/tini
+      - -g
+      - --
+      - /bin/sh
+      - -c
+      - |
+        FIRST=0
+        [ -e "$$DB_PATH" ] || FIRST=1
+        /usr/local/bin/docker-entrypoint.sh node backend/dist/index.hardened.js &
+        APP=$$!
+        if [ ! -s /login/admin-password.txt ]; then
+          i=0
+          until node -e "fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; do
+            i=$$((i+1))
+            [ $$i -gt 120 ] && { echo "app did not start"; kill $$APP; exit 1; }
+            kill -0 $$APP 2>/dev/null || exit 1
+            sleep 1
+          done
+          PW="Nw-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-9"
+          node -e "const D=require('/app/backend/node_modules/better-sqlite3');const db=new D(process.env.DB_PATH);db.prepare(\"INSERT OR IGNORE INTO system_settings (key, value) VALUES ('auth_allow_registration', '0')\").run();db.close()" || true
+          R=backend/dist/cli/reset-admin-password.js
+          if printf '%s\n' "$$PW" | node $$R --username admin --password-stdin --no-force-change; then
+            printf 'User: admin\nPassword: %s\n' "$$PW" > /login/admin-password.txt
+          elif [ $$FIRST = 1 ]; then
+            echo "could not set the admin password"
+            kill $$APP
+            exit 1
+          elif printf '%s\n' "$$PW" | node $$R --password-stdin --no-force-change; then
+            printf 'User: the only administrator account (renamed)\nPassword: %s\n' "$$PW" > /login/admin-password.txt
+          else
+            printf 'No password was set: the administrator account was not found or is not the only one (see the app log). Delete this file and restart the app to try again.\n' > /login/admin-password.txt
+          fi
+          chmod 644 /login/admin-password.txt
+        fi
+        wait $$APP
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /login/admin-password.txt && node -e \"fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+
+  # nginx in front of Nowen Note.
+  # - Opens the port only after the app is healthy (password set).
+  # - Upstream reads the client address from X-Forwarded-For as sent, which a
+  #   client reaching the app directly could fake to dodge the sign-in limits.
+  #   nginx overwrites the header with the real client address.
+  # - Passes WebSocket upgrades (live collaboration).
+  plainkit-nowen-note-web:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+    container_name: plainkit-nowen-note-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-nowen-note:
+        condition: service_healthy
+    ports:
+      - "18175:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr error;
+        events {}
+        http {
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          access_log off;
+          server_tokens off;
+          client_max_body_size 200m;
+          map $$http_upgrade $$conn_upgrade {
+            default upgrade;
+            "" close;
+          }
+          server {
+            listen 8080;
+            proxy_http_version 1.1;
+            proxy_set_header Host $$http_host;
+            proxy_set_header X-Real-IP $$remote_addr;
+            proxy_set_header X-Forwarded-For $$remote_addr;
+            proxy_set_header X-Forwarded-Proto $$scheme;
+            proxy_set_header Upgrade $$http_upgrade;
+            proxy_set_header Connection $$conn_upgrade;
+            proxy_request_buffering off;
+            proxy_buffering off;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 600s;
+            location / {
+              proxy_pass http://plainkit-nowen-note:3001;
+            }
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18175
+    protocol: http

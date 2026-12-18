@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nowen Note - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Nowen Note</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-nowen-note</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Nowen Note is a self-hosted note app and personal workspace. One tree holds folders, rich text and Markdown notes, Word, Excel and PowerPoint documents, plain text and mind maps. The editor has tables, code blocks, math, Mermaid diagrams, comments, version history and two-way links. It also has tasks with list, board and calendar views, daily records and a journal, a finance ledger with budgets, an asset tracker, a file center, tags, favorites, full-text search, shared links and real-time editing together. Several users can work with their own notes. AI writing help and question answering work after you add your own AI provider (OpenAI-compatible, Ollama and others). Imports from Markdown, Word, Notion, Obsidian, SiYuan and Logseq. Automatic local backups.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18175">http://NAS-IP:18175</a> and sign in as admin with the password from DockerAppData/plainkit-nowen-note/login/admin-password.txt (open it with File Manager). You can change it under Settings, Security. Sign-up is turned off, the administrator adds people under Settings, Users, where sign-up can also be turned on. If you lose the password, delete this file and restart the app: a new password is set for the administrator and written to the file. Notes, attachments and backups are kept in the data folder. Memory use is about 80 MB.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18175</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-nowen-note/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/cropflre/nowen-note">https://github.com/cropflre/nowen-note</a> (GPL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://github.com/cropflre/nowen-note/blob/main/README.en.md">https://github.com/cropflre/nowen-note/blob/main/README.en.md</a></td></tr><tr><td>Version</td><td>1.6.5</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-nowen-note/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

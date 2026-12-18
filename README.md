@@ -107,6 +107,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Diarum](apps/plainkit-diarum) | [songtianlun/diarum](https://github.com/songtianlun/diarum) | Apache-2.0 | 18172 |
 | [Attic](apps/plainkit-attic) | [lmmendes/attic](https://github.com/lmmendes/attic) | MIT | 18173 |
 | [It's MyTabs](apps/plainkit-its-mytabs) | [louislam/its-mytabs](https://github.com/louislam/its-mytabs) | MIT | 18174 |
+| [Nowen Note](apps/plainkit-nowen-note) | [cropflre/nowen-note](https://github.com/cropflre/nowen-note) | GPL-3.0 | 18175 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
