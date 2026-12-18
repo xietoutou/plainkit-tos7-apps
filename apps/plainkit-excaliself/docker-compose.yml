@@ -1,0 +1,235 @@
+version: "3.8"
+
+services:
+  # Creates the random secrets on the first start, then idles: the PostgreSQL
+  # password and the secret that signs sessions.
+  plainkit-excaliself-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-excaliself-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-excaliself/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for n in db_password auth_secret; do
+          [ -s /secrets/$$n ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$n
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/auth_secret"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-excaliself-db:
+    image: postgres:17.12-alpine3.25
+    container_name: plainkit-excaliself-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-excaliself-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-excaliself/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-excaliself/secrets:/secrets:ro
+    environment:
+      - POSTGRES_USER=excaliself
+      - POSTGRES_DB=excaliself
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U excaliself -d excaliself"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Excaliself (web app, API and the live collaboration WebSockets, uid 1000,
+  # read-only root file system). Drawings, images and libraries are kept in
+  # PostgreSQL. The port is not published: the web service below is the way in.
+  # - Excaliself asks the first visitor to create the admin account (/setup),
+  #   so whoever opens the page first would own the instance. On the first
+  #   start a background step waits until the app is up, creates
+  #   admin@excaliself.local with a random password through the same setup
+  #   function the page uses (its id is read from the app's own server-function
+  #   table) and writes it to login/admin-password.txt. It does nothing once the
+  #   file exists, and the app refuses setup once any account exists.
+  # - BASE_URL: sign-in and live collaboration accept only pages from this
+  #   origin. It is a fixed internal name unless config/base-url.txt holds the
+  #   real address (needed only for single sign-on and MCP OAuth sign-in).
+  plainkit-excaliself:
+    image: maciekzygmunt/excaliself:0.18.0
+    container_name: plainkit-excaliself
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-excaliself-db:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+    volumes:
+      - /Volume1/DockerAppData/plainkit-excaliself/login:/login
+      - /Volume1/DockerAppData/plainkit-excaliself/config:/config
+      - /Volume1/DockerAppData/plainkit-excaliself/secrets:/secrets:ro
+    environment:
+      - NODE_ENV=production
+      - HOME=/tmp
+      - PORT=3000
+      - HOST=0.0.0.0
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        DATABASE_URL="postgresql://excaliself:$$(cat /secrets/db_password)@plainkit-excaliself-db:5432/excaliself"
+        BETTER_AUTH_SECRET="$$(cat /secrets/auth_secret)"
+        [ -e /config/base-url.txt ] || printf '' > /config/base-url.txt
+        BASE_URL="$$(tr -d ' \r\n' < /config/base-url.txt | sed 's#/*$$##')"
+        echo "$$BASE_URL" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$$' || BASE_URL=http://excaliself.internal
+        export DATABASE_URL BETTER_AUTH_SECRET BASE_URL
+        if [ ! -s /login/admin-password.txt ]; then
+          # Started in a double fork so that it is not left as a zombie.
+          ( ( node -e '
+            const fs = require("fs"), crypto = require("crypto"), path = require("path");
+            const dir = "/app/.output/server";
+            const file = fs.readdirSync(dir).find((f) => f.includes("server-fn-resolver"));
+            const src = fs.readFileSync(path.join(dir, file), "utf8");
+            const m = src.match(/"([0-9a-f]{64})"\s*:\s*\{[^}]*functionName:\s*"setupAdmin_createServerFn_handler"/);
+            if (!m) process.exit(0);
+            const base = "http://127.0.0.1:3000";
+            (async () => {
+              for (let i = 0; i < 120; i++) {
+                try { if ((await fetch(base + "/api/health")).ok) break; } catch (e) {}
+                await new Promise((r) => setTimeout(r, 5000));
+              }
+              const email = "admin@excaliself.local";
+              const pw = "Ex-" + crypto.randomBytes(9).toString("hex") + "-9";
+              const body = { t: { t: 10, i: 0, p: { k: ["data"], v: [{ t: 10, i: 1, p: { k: ["email", "password"],
+                v: [{ t: 1, s: email }, { t: 1, s: pw }] }, o: 0 }] }, o: 0 }, f: 127, m: [] };
+              const r = await fetch(base + "/_serverFn/" + m[1], { method: "POST", body: JSON.stringify(body),
+                headers: { "content-type": "application/json", "x-tsr-serverFn": "true", accept: "application/json",
+                  "sec-fetch-site": "same-origin" } });
+              const t = await r.text();
+              if (!r.ok || /error|redirect/i.test(t)) return;
+              fs.writeFileSync("/login/admin-password.txt", "Email: " + email + "\nPassword: " + pw + "\n", { mode: 0o644 });
+            })().catch(() => {});
+          ' >/dev/null 2>&1 & ) & )
+        fi
+        exec node .output/server/index.mjs
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  # nginx in front of the app, so it works at any NAS address over plain HTTP.
+  # The app checks the Origin header of sign-in requests against BASE_URL, and
+  # server functions and WebSockets by Sec-Fetch-Site, which browsers send
+  # only to https or localhost pages. For same-origin requests only (Origin
+  # equal to the address the page was opened at) nginx sets Origin to BASE_URL
+  # and Sec-Fetch-Site to same-origin. Requests from other sites keep their own
+  # headers and are still refused. Behind an https reverse proxy the scheme
+  # comes from its X-Forwarded-Proto header.
+  plainkit-excaliself-web:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+    container_name: plainkit-excaliself-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-excaliself:
+        condition: service_healthy
+    ports:
+      - "18171:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-excaliself/config:/config:ro
+    entrypoint:
+      - sh
+      - -c
+      - |
+        BASE="$$(tr -d ' \r\n' < /config/base-url.txt 2>/dev/null | sed 's#/*$$##')"
+        echo "$$BASE" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$$' || BASE=http://excaliself.internal
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr error;
+        events {}
+        http {
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          access_log off;
+          server_tokens off;
+          client_max_body_size 64m;
+          map $$http_x_forwarded_proto $$req_scheme {
+            "~^(https?)$$" $$1;
+            default $$scheme;
+          }
+          map "$$http_origin|$$req_scheme://$$http_host" $$app_origin {
+            "~^([^|]+)\|\1$$" "__BASE__";
+            default $$http_origin;
+          }
+          map "$$http_origin|$$req_scheme://$$http_host" $$app_fetch_site {
+            "~^([^|]+)\|\1$$" "same-origin";
+            default $$http_sec_fetch_site;
+          }
+          map $$http_upgrade $$connection_upgrade {
+            default upgrade;
+            "" "";
+          }
+          server {
+            listen 8080;
+            location / {
+              proxy_pass http://plainkit-excaliself:3000;
+              proxy_http_version 1.1;
+              proxy_set_header Host $$http_host;
+              proxy_set_header Origin $$app_origin;
+              proxy_set_header Sec-Fetch-Site $$app_fetch_site;
+              proxy_set_header X-Forwarded-Proto $$req_scheme;
+              proxy_set_header X-Forwarded-For $$remote_addr;
+              proxy_set_header Upgrade $$http_upgrade;
+              proxy_set_header Connection $$connection_upgrade;
+              proxy_buffer_size 64k;
+              proxy_buffers 8 64k;
+              proxy_busy_buffers_size 128k;
+              proxy_read_timeout 3600s;
+              proxy_send_timeout 600s;
+            }
+          }
+        }
+        EOF
+        sed -i "s#__BASE__#$$BASE#" /tmp/nginx.conf
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18171
+    protocol: http
