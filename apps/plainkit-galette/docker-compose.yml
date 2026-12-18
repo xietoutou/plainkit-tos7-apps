@@ -1,0 +1,237 @@
+version: "3.8"
+
+services:
+  plainkit-galette-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-galette-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-galette/secrets:/secrets
+    # Random secrets on the first start: the two database passwords and the
+    # token for the post contribution scripts of Galette.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password script_token; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /secrets/script_token"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-galette-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-galette-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-galette-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-galette/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-galette/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=galette
+      - MARIADB_USER=galette
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Galette (PHP with Apache). The image runs Apache as www-data on port 80
+  # and leaves the setup to the web installer. Here the root file system is
+  # read-only and everything runs as uid 1000:
+  # - config.inc.php (database settings and the script token) is written
+  #   from the secrets at every start, the config folder is a volume for the
+  #   optional files of upstream (behavior.inc.php, local_*.inc.php).
+  # - data/ (photos, documents, attachments, exports, logs, caches, plugin
+  #   data and the plugin on/off markers) is a volume, the program and the
+  #   bundled plugins stay in the image.
+  # - First start: Galette's own command line installer (galette:install)
+  #   with the super administrator from login/admin-password.txt, written
+  #   with user admin and a random password when the file is missing, then
+  #   the tables of the bundled plugins (galette:plugins:install-db), which
+  #   upstream leaves to the Plugins page. The web installer stays locked
+  #   (upstream needs a data/ENABLE_INSTALL file).
+  # - When the file is new or changed (a SHA-256 of user and password is
+  #   kept in data/.plainkit/applied) the next start sets user name and
+  #   password of the super administrator through Galette's own preferences
+  #   code, with its checks, and removes its second factor if it has one
+  #   (galette:twofactor:reset), so that the file always gives access back.
+  #   A password changed in Galette stays until the file changes.
+  # - Apache runs from a copy of its configuration on port 8080, errors go to
+  #   the container log, the access log is off, and the upstream test script
+  #   post_contribution_test.php (it echoes its input, with a token that is
+  #   the same everywhere) is not served. PHP sessions are kept in /tmp, so
+  #   a restart signs everybody out.
+  # - supercronic runs the upstream jobs: reminders every day at 8:30 (UTC
+  #   here) and the mailing queue every 15 minutes.
+  plainkit-galette:
+    image: galette/galette:1.3.3-20261214
+    container_name: plainkit-galette
+    hostname: plainkit-galette
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-galette-db:
+        condition: service_healthy
+    ports:
+      - "18193:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-galette/config:/var/www/galette/config
+      - /Volume1/DockerAppData/plainkit-galette/data:/var/www/galette/data
+      - /Volume1/DockerAppData/plainkit-galette/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-galette/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/lib/php/sessions:mode=1733
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - PLAINKIT_DB_HOST=plainkit-galette-db
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        G=/var/www/galette
+        F=/login/admin-password.txt
+        P=$$G/data/.plainkit
+        umask 022
+        for d in attachments cache documents exports files imports logs photos plugins tempimages templates_c .plainkit; do
+          mkdir -p "$$G/data/$$d"
+        done
+        if [ ! -s "$$F" ]; then
+          PW="Ga-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-7"
+          printf 'Galette (http://NAS-IP:18193)\nUser: admin\nPassword: %s\n' "$$PW" > "$$F.new"
+          mv "$$F.new" "$$F"
+          echo "PlainKit: new password in login/admin-password.txt"
+        fi
+        export PK_U="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        export PK_PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        case "$$PK_U" in
+          ''|?|??|???|*[!A-Za-z0-9._@-]*) echo "PlainKit: login/admin-password.txt needs a User line (at least 4 letters, digits, dot, dash, underscore or @)"; exit 1 ;;
+        esac
+        if [ $${#PK_PW} -lt 10 ]; then
+          echo "PlainKit: login/admin-password.txt needs a Password line (at least 10 characters)"
+          exit 1
+        fi
+        DBPW="$$(tr -d '\r\n' < /secrets/db_password)"
+        TOKEN="$$(tr -d '\r\n' < /secrets/script_token)"
+        (umask 077 && cat > "$$G/config/config.inc.php.new" <<EOF
+        <?php
+        // Written by the PlainKit package at every start from the secrets folder, changes here are replaced.
+        define('TYPE_DB', 'mysql');
+        define('HOST_DB', '$$PLAINKIT_DB_HOST');
+        define('PORT_DB', '3306');
+        define('USER_DB', 'galette');
+        define('PWD_DB', '$$DBPW');
+        define('NAME_DB', 'galette');
+        define('PREFIX_DB', 'galette_');
+        define('SCRIPT_AUTH_TOKEN', '$$TOKEN');
+        EOF
+        )
+        mv "$$G/config/config.inc.php.new" "$$G/config/config.inc.php"
+        cd "$$G"
+        for i in $$(seq 1 30); do
+          if php -r 'try { new PDO("mysql:host=" . getenv("PLAINKIT_DB_HOST") . ";dbname=galette", "galette", trim(file_get_contents("/secrets/db_password"))); exit(0); } catch (Throwable $$e) { exit(1); }'; then break; fi
+          sleep 2
+        done
+        INSTALLED="$$(php -r '$$p = new PDO("mysql:host=" . getenv("PLAINKIT_DB_HOST") . ";dbname=galette", "galette", trim(file_get_contents("/secrets/db_password"))); echo $$p->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = \"galette_preferences\"")->fetchColumn();')"
+        SUM="$$(printf '%s:%s' "$$PK_U" "$$PK_PW" | sha256sum | cut -c1-64)"
+        if [ "$$INSTALLED" = "0" ]; then
+          echo "PlainKit: installing Galette"
+          if ! php /var/www/bin/console galette:install -n --admin="$$PK_U" --password="$$PK_PW" > /tmp/pk-install.log 2>&1; then
+            tail -n 20 /tmp/pk-install.log; exit 1
+          fi
+          if ! php /var/www/bin/console galette:plugins:install-db --all -n > /tmp/pk-install.log 2>&1; then
+            tail -n 20 /tmp/pk-install.log; exit 1
+          fi
+          rm -f /tmp/pk-install.log
+          echo "$$SUM" > "$$P/applied"
+          echo "PlainKit: installed Galette with the super administrator from login/admin-password.txt"
+        elif [ "$$(cat "$$P/applied" 2>/dev/null || true)" != "$$SUM" ]; then
+          echo "PlainKit: applying login/admin-password.txt"
+          cat > /tmp/pk-admin.php <<'PHP'
+        <?php
+        // Sets user name and password of the super administrator through the preferences code of Galette, with its checks.
+        declare(strict_types=1);
+        $$basepath = '/var/www/galette/';
+        define('GALETTE_ENV', 'CLI');
+        define('GALETTE_ROOT', $$basepath);
+        $$logfile = 'galette_cli';
+        require_once $$basepath . 'vendor/autoload.php';
+        require_once $$basepath . 'includes/sys_config/versions.inc.php';
+        require_once $$basepath . 'includes/galette.inc.php';
+        $$_SESSION = [];
+        $$gapp = new \Galette\Core\SlimApp($$plugins);
+        $$app = $$gapp->getApp();
+        $$container = $$app->getContainer();
+        global $$preferences, $$login;
+        $$u = (string)getenv('PK_U');
+        $$pw = (string)getenv('PK_PW');
+        $$login->logAdmin($$preferences->pref_admin_login, $$preferences, challenge: false);
+        if (!$$preferences->storeAdminCredentials($$u, $$pw, $$login)) {
+            echo 'refused: ' . strip_tags(implode(' ', $$preferences->getErrors())) . "\n";
+            exit(1);
+        }
+        $$check = new \Galette\Core\Preferences($$zdb);
+        echo ($$check->pref_admin_login === $$u && password_verify($$pw, $$check->pref_admin_pass)) ? "ok\n" : "check failed\n";
+        PHP
+          RES="$$(php /tmp/pk-admin.php 2>/tmp/pk-admin.log | tail -n 1)" || true
+          rm -f /tmp/pk-admin.php
+          if [ "$$RES" != "ok" ]; then echo "PlainKit: could not apply login/admin-password.txt ($$RES)"; tail -n 5 /tmp/pk-admin.log; exit 1; fi
+          if php /var/www/bin/console galette:twofactor:reset --force -n 2>&1 | grep -q 'Two-factor authentication has been reset'; then
+            echo "PlainKit: the second factor of the super administrator was removed"
+          fi
+          echo "$$SUM" > "$$P/applied"
+          echo "PlainKit: password from login/admin-password.txt applied"
+        fi
+        unset PK_PW DBPW TOKEN
+        rm -rf /tmp/apache2 && cp -r /etc/apache2 /tmp/apache2
+        mkdir -p /tmp/apache2-run /tmp/apache2-lock
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-enabled/*.conf
+        sed -i 's#^ErrorLog .*#ErrorLog /proc/self/fd/2#' /tmp/apache2/apache2.conf
+        rm -f /tmp/apache2/conf-enabled/other-vhosts-access-log.conf
+        printf '%s\n' 'ServerName plainkit-galette' '<Files "post_contribution_test.php">' '  Require all denied' '</Files>' > /tmp/apache2/conf-enabled/plainkit.conf
+        export APACHE_RUN_USER=www-data APACHE_RUN_GROUP=www-data APACHE_RUN_DIR=/tmp/apache2-run \
+          APACHE_PID_FILE=/tmp/apache2-run/apache2.pid APACHE_LOCK_DIR=/tmp/apache2-lock APACHE_LOG_DIR=/tmp \
+          LANG=C
+        supercronic -quiet -no-reap /etc/galette-cron &
+        exec apache2 -d /tmp/apache2 -DFOREGROUND
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit(str_contains((string)@file_get_contents(\"http://127.0.0.1:8080/login\"), \"galette\") ? 0 : 1);'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18193
+    protocol: http
