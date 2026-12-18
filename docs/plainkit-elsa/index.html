@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Elsa Workflows - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Elsa Workflows</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-elsa</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Elsa Workflows is a workflow engine for .NET with a visual designer in the browser, Elsa Studio. Build workflows as flowcharts from ready-made activities such as HTTP endpoints and HTTP requests, timers and schedules, branching, loops and variables, with JavaScript, C♯, Python and Liquid expressions, and run them on the NAS. Every run is kept with its execution log so you can follow it step by step, and a dashboard shows running, finished and faulted instances. Workflows can also be edited as JSON in the code view and started through the REST API.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18186">http://NAS-IP:18186</a> and sign in with the user admin and the password from DockerAppData/plainkit-elsa/login/admin-password.txt (open it with File Manager). If you lose the password, delete this file and restart the app to set a new one, this also signs everyone out. You can also write your own password (at least 10 characters) into the file and restart. More users can be added under Identity &amp; access. Workflows that start with an HTTP Endpoint activity answer at <a href="http://NAS-IP:18186/workflows/&lt;path&gt;">http://NAS-IP:18186/workflows/&lt;path&gt;</a> without sign-in, as upstream intends, so anyone who can reach the NAS can start them. Workflows can run scripts with the rights of the app, so give accounts only to people you trust. Times are shown in UTC. First start takes about 15 seconds. Memory use is about 150 to 250 MB.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18186</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-elsa/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/elsa-workflows/elsa-core">https://github.com/elsa-workflows/elsa-core</a> (MIT license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://docs.elsaworkflows.io">https://docs.elsaworkflows.io</a></td></tr><tr><td>Version</td><td>3.11.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-elsa/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

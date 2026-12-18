@@ -1,0 +1,97 @@
+version: "3.8"
+
+services:
+  # Elsa Workflows server and Elsa Studio (ASP.NET Core, SQLite) in one
+  # container, uid 1000, read-only root file system.
+  # - data/ holds the SQLite database (workflow definitions, instances,
+  #   execution logs, users and roles), the lock files and .plainkit/ (the
+  #   token signing key and the name of the user seeded from the login file).
+  #   login/ holds the sign-in file.
+  # - Sign-in: upstream has no users unless DefaultAdminUser is configured,
+  #   and refuses to start with its published sample signing key. Here the
+  #   user and password come from login/admin-password.txt (written with a
+  #   new random password when the file is missing) and the signing key from
+  #   data/.plainkit/signing-key (random, made once, made again when a new
+  #   password is written, which signs everyone out). Upstream creates the
+  #   admin user only when it does not exist yet, so a changed password would
+  #   be ignored: before every start the user named in the file (and the one
+  #   named there before) is removed from the Users table and created again
+  #   by upstream with the password from the file. Other users made in
+  #   Identity & access are left alone.
+  plainkit-elsa:
+    image: elsaworkflows/elsa-server-and-studio-v3:3.11.1
+    container_name: plainkit-elsa
+    restart: unless-stopped
+    stop_grace_period: 30s
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777,exec
+    ports:
+      - "18186:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-elsa/data:/app/App_Data
+      - /Volume1/DockerAppData/plainkit-elsa/login:/login
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - ASPNETCORE_HTTP_PORTS=8080
+      - ConnectionStrings__Sqlite=Data Source=/app/App_Data/elsa.db;Cache=Shared
+      - DefaultAdminUser__AdminRoleName=admin
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        F=/login/admin-password.txt
+        P=/app/App_Data/.plainkit
+        umask 077
+        mkdir -p "$$P"
+        if [ ! -s "$$F" ]; then
+          PW="El-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-7"
+          printf 'Elsa Workflows (http://NAS-IP:18186)\nUser: admin\nPassword: %s\n' "$$PW" > "$$F.new"
+          chmod 644 "$$F.new"
+          mv "$$F.new" "$$F"
+          rm -f "$$P/signing-key"
+          echo "PlainKit: new password for admin in login/admin-password.txt"
+          unset PW
+        fi
+        [ -s "$$P/signing-key" ] || head -c 64 /dev/urandom | base64 -w0 > "$$P/signing-key"
+        U="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if ! printf '%s' "$$U" | grep -Eq '^[A-Za-z0-9._@-]+$$' || [ $${#PW} -lt 10 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line (letters, digits . _ @ -) and a Password line (at least 10 characters)"; exit 1
+        fi
+        OLD="$$(cat "$$P/seeded-user" 2>/dev/null || true)"
+        python3 -c '
+        import os, sqlite3, sys
+        db = "/app/App_Data/elsa.db"
+        if os.path.exists(db):
+            c = sqlite3.connect(db)
+            if c.execute("select 1 from sqlite_master where type=? and name=?", ("table", "Users")).fetchone():
+                c.execute("delete from Users where Name in (?, ?)", (sys.argv[1], sys.argv[2]))
+                c.commit()
+            c.close()
+        ' "$$U" "$${OLD:-$$U}"
+        printf '%s' "$$U" > "$$P/seeded-user"
+        export DefaultAdminUser__AdminUserName="$$U"
+        export DefaultAdminUser__AdminPassword="$$PW"
+        Identity__Tokens__SigningKey="$$(cat "$$P/signing-key")"
+        export Identity__Tokens__SigningKey
+        unset PW
+        cd /app
+        exec dotnet Elsa.ServerAndStudio.Web.dll
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/', timeout=8).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18186
+    protocol: http
