@@ -111,6 +111,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Fidus Writer](apps/plainkit-fidus-writer) | [fiduswriter/fiduswriter](https://github.com/fiduswriter/fiduswriter) | AGPL-3.0 | 18176 |
 | [DefectDojo](apps/plainkit-defectdojo) | [DefectDojo/django-DefectDojo](https://github.com/DefectDojo/django-DefectDojo) | BSD-3-Clause | 18177 |
 | [Glass Keep](apps/plainkit-glass-keep) | [nikunjsingh93/react-glass-keep](https://github.com/nikunjsingh93/react-glass-keep) | MIT | 18178 |
+| [PriceBuddy](apps/plainkit-pricebuddy) | [jez500/pricebuddy](https://github.com/jez500/pricebuddy) | GPL-3.0 | 18179 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

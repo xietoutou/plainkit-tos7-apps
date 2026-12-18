@@ -1,0 +1,375 @@
+version: "3.8"
+
+services:
+  # Random secrets on the first start: the database passwords and the Laravel
+  # application key (APP_KEY), which encrypts the API keys and passwords saved
+  # in the settings. Keep the secrets folder together with the database.
+  plainkit-pricebuddy-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-pricebuddy-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-pricebuddy/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        [ -s /secrets/db_root_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_root_password
+        if [ ! -s /secrets/app_key ]; then
+          printf 'base64:%s' "$$(head -c 32 /dev/urandom | base64)" > /secrets/app_key.new
+          mv /secrets/app_key.new /secrets/app_key
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /secrets/app_key"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # MySQL 8.4 LTS, uid 1000. Binary logs are off (--skip-log-bin, as
+  # upstream's compose file does): PriceBuddy uses no replication and they
+  # would keep 30 days of changes on disk. Performance Schema is off, which
+  # saves about 200 MB of memory on a small NAS.
+  plainkit-pricebuddy-db:
+    image: mysql:8.4.13
+    container_name: plainkit-pricebuddy-db
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-pricebuddy-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-pricebuddy/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-pricebuddy/secrets:/secrets:ro
+    environment:
+      - MYSQL_DATABASE=pricebuddy
+      - MYSQL_USER=pricebuddy
+      - MYSQL_PASSWORD_FILE=/secrets/db_password
+      - MYSQL_ROOT_PASSWORD_FILE=/secrets/db_root_password
+    command: ["--skip-log-bin", "--performance-schema=OFF"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 300s
+
+  # SeleniumBase scraper API with Chrome, used for shops that need a real
+  # browser. It has no port on the NAS and no token: only the PriceBuddy
+  # containers can reach it. uid 1000, read-only root file system.
+  # SeleniumBase copies chromedriver into its own package folder before every
+  # browser start, so that folder is a tmpfs, filled on every start with what
+  # the image has there (empty package files and the image's chromedriver).
+  # The scraper's page cache (one hour) and screenshot folders are tmpfs too.
+  # Its arm64 image has no browser (an upstream issue), so on ARM NAS models
+  # only the default HTTP scraper works.
+  plainkit-pricebuddy-scraper:
+    image: jez500/seleniumbase-scrapper:v1.0.1
+    container_name: plainkit-pricebuddy-scraper
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256m
+    tmpfs:
+      - /tmp:mode=1777
+      - /usr/local/lib/python3.10/dist-packages/seleniumbase/drivers:exec,mode=1777
+      - /SeleniumBase/api/cache:mode=1777
+      - /SeleniumBase/api/screenshots:mode=1777
+    working_dir: /tmp
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        D=/usr/local/lib/python3.10/dist-packages/seleniumbase/drivers
+        touch "$$D/__init__.py"
+        for s in atlas brave cft chs comet opera; do
+          mkdir -p "$$D/$${s}_drivers"
+          touch "$$D/$${s}_drivers/__init__.py"
+        done
+        cp /usr/local/bin/chromedriver "$$D/chromedriver"
+        exec /usr/bin/tini -- python3 /SeleniumBase/api/server.py
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=5)"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # PriceBuddy (Laravel and Filament on PHP 8.5 with Apache), uid 1000,
+  # read-only root file system. The image's start script is not used: it
+  # prints every environment variable and the first password to the log,
+  # and runs Apache, cron and the queue worker as root under supervisord.
+  # Here Apache runs from a copy of its configuration on port 8080, and the
+  # queue worker and the scheduler are the two containers below.
+  # Every start runs upstream's database setup (tables and the shop list on
+  # the first start, migrations later) and builds Laravel's caches in memory.
+  # - Account: while login/admin-password.txt does not exist, a random
+  #   password is created and written to the file. On a new install the
+  #   administrator admin@pricebuddy.local is created with it. Later the
+  #   password of that account (or of the oldest administrator) is replaced
+  #   and its sessions are signed out. Deleting the file and restarting sets
+  #   a new password. There is no sign-up page: the administrator adds users.
+  # - Upstream adds its own affiliate codes to Amazon and eBay links by
+  #   default (AFFILIATE_ENABLED). This package turns that off.
+  # - TRUSTED_PROXIES=127.0.0.1: upstream trusts X-Forwarded-For from any
+  #   client, which lets the sign-in rate limit be bypassed by sending a new
+  #   address with every attempt. Behind a reverse proxy, set its address.
+  # - Scrapers refuse private network addresses (SCRAPER_ALLOW_PRIVATE_HOSTS,
+  #   upstream default false).
+  plainkit-pricebuddy:
+    image: jez500/pricebuddy:v1.1.5
+    container_name: plainkit-pricebuddy
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-pricebuddy-db:
+        condition: service_healthy
+      plainkit-pricebuddy-scraper:
+        condition: service_started
+    ports:
+      - "18179:8080"
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/run/apache2:mode=1777
+      - /var/lock/apache2:mode=1777
+      - /app/bootstrap/cache:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-pricebuddy/storage:/app/storage
+      - /Volume1/DockerAppData/plainkit-pricebuddy/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-pricebuddy/login:/login
+    environment:
+      - HOME=/tmp
+      - APP_ENV=production
+      - APP_DEBUG=false
+      - DB_CONNECTION=mysql
+      - DB_HOST=plainkit-pricebuddy-db
+      - DB_PORT=3306
+      - DB_DATABASE=pricebuddy
+      - DB_USERNAME=pricebuddy
+      - SCRAPER_BASE_URL=http://plainkit-pricebuddy-scraper:3000
+      - AFFILIATE_ENABLED=false
+      - TRUSTED_PROXIES=127.0.0.1
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        export APP_KEY="$$(cat /secrets/app_key)"
+        export DB_PASSWORD="$$(tr -dc 0-9a-f < /secrets/db_password)"
+        cd /app
+        for d in framework/sessions framework/views framework/cache/data logs app/public; do mkdir -p storage/$$d; done
+        php artisan config:clear >/dev/null
+        php artisan buddy:init-db
+        cat > /tmp/plainkit-admin.php <<'PHP'
+        <?php
+        require '/app/vendor/autoload.php';
+        $$app = require '/app/bootstrap/app.php';
+        $$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        use App\Enums\Role;
+        use App\Models\User;
+        use Illuminate\Support\Facades\DB;
+        use Illuminate\Support\Str;
+        $$email = getenv('PLAINKIT_USER');
+        $$password = getenv('PLAINKIT_PW');
+        if (User::count() === 0) {
+            User::create(['name' => 'Admin', 'email' => $$email, 'password' => $$password, 'role' => Role::Admin]);
+            echo "RESULT:FRESH\n";
+            exit(0);
+        }
+        if (getenv('PLAINKIT_RESET') !== '1') {
+            echo "RESULT:KEEP\n";
+            exit(0);
+        }
+        $$user = User::where('email', $$email)->first()
+            ?: User::where('role', Role::Admin->value)->orderBy('id')->first();
+        if (!$$user) {
+            echo "RESULT:NONE\n";
+            exit(1);
+        }
+        $$user->password = $$password;
+        $$user->setRememberToken(Str::random(60));
+        $$user->save();
+        DB::table('sessions')->where('user_id', $$user->id)->delete();
+        echo 'RESULT:' . $$user->email . "\n";
+        PHP
+        F=/login/admin-password.txt
+        if [ -s "$$F" ]; then
+          export PLAINKIT_USER="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+          export PLAINKIT_PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+          if [ -z "$$PLAINKIT_USER" ] || [ $${#PLAINKIT_PW} -lt 8 ]; then
+            echo "PlainKit: login/admin-password.txt needs a User line (e-mail) and a Password line (at least 8 characters)"; exit 1
+          fi
+          export PLAINKIT_RESET=0
+          R="$$(php /tmp/plainkit-admin.php | sed -n 's/^RESULT://p')"
+          [ "$$R" = FRESH ] && echo "PlainKit: created the administrator $$PLAINKIT_USER with the password from login/admin-password.txt"
+        else
+          export PLAINKIT_USER=admin@pricebuddy.local
+          export PLAINKIT_PW="Pb-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-7"
+          export PLAINKIT_RESET=1
+          R="$$(php /tmp/plainkit-admin.php | sed -n 's/^RESULT://p')"
+          case "$$R" in
+            FRESH) U=admin@pricebuddy.local; echo "PlainKit: created the administrator $$U, password in login/admin-password.txt" ;;
+            ""|NONE) echo "PlainKit: no administrator account found"; exit 1 ;;
+            *) U="$$R"; echo "PlainKit: new password for $$U in login/admin-password.txt" ;;
+          esac
+          printf 'PriceBuddy (http://NAS-IP:18179)\nUser: %s\nPassword: %s\n' "$$U" "$$PLAINKIT_PW" > "$$F.new"
+          chmod 644 "$$F.new"
+          mv "$$F.new" "$$F"
+        fi
+        rm -f /tmp/plainkit-admin.php
+        unset PLAINKIT_USER PLAINKIT_PW PLAINKIT_RESET
+        php artisan optimize >/dev/null
+        php artisan icons:cache >/dev/null
+        php artisan buddy:regenerate-price-cache >/dev/null || true
+        rm -rf /tmp/apache2 && cp -r /etc/apache2 /tmp/apache2
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-available/000-default.conf
+        echo 'ServerName localhost' >> /tmp/apache2/apache2.conf
+        exec apache2-foreground -d /tmp/apache2
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/up"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 900s
+
+  # Queue worker: price checks, notifications and the other background jobs.
+  plainkit-pricebuddy-worker:
+    image: jez500/pricebuddy:v1.1.5
+    container_name: plainkit-pricebuddy-worker
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-pricebuddy:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-pricebuddy/storage:/app/storage
+      - /Volume1/DockerAppData/plainkit-pricebuddy/secrets:/secrets:ro
+    environment:
+      - HOME=/tmp
+      - APP_ENV=production
+      - APP_DEBUG=false
+      - DB_CONNECTION=mysql
+      - DB_HOST=plainkit-pricebuddy-db
+      - DB_PORT=3306
+      - DB_DATABASE=pricebuddy
+      - DB_USERNAME=pricebuddy
+      - SCRAPER_BASE_URL=http://plainkit-pricebuddy-scraper:3000
+      - AFFILIATE_ENABLED=false
+      - TRUSTED_PROXIES=127.0.0.1
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        export APP_KEY="$$(cat /secrets/app_key)"
+        export DB_PASSWORD="$$(tr -dc 0-9a-f < /secrets/db_password)"
+        cd /app
+        # The image's stop signal is SIGWINCH (Apache's graceful stop), which php
+        # ignores: stop_signal is SIGTERM here, and bash passes it on to php so
+        # a running job can finish and the container stops at once.
+        php artisan queue:work --sleep=3 &
+        child=$$!
+        echo $$child > /tmp/worker.pid
+        trap 'kill -TERM $$child 2>/dev/null' TERM INT
+        wait $$child
+        trap - TERM INT
+        wait $$child
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 \"$$(cat /tmp/worker.pid)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # Scheduler: starts the due price checks and the cleanup jobs every minute
+  # (Laravel's schedule:work instead of upstream's cron).
+  plainkit-pricebuddy-scheduler:
+    image: jez500/pricebuddy:v1.1.5
+    container_name: plainkit-pricebuddy-scheduler
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-pricebuddy:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-pricebuddy/storage:/app/storage
+      - /Volume1/DockerAppData/plainkit-pricebuddy/secrets:/secrets:ro
+    environment:
+      - HOME=/tmp
+      - APP_ENV=production
+      - APP_DEBUG=false
+      - DB_CONNECTION=mysql
+      - DB_HOST=plainkit-pricebuddy-db
+      - DB_PORT=3306
+      - DB_DATABASE=pricebuddy
+      - DB_USERNAME=pricebuddy
+      - SCRAPER_BASE_URL=http://plainkit-pricebuddy-scraper:3000
+      - AFFILIATE_ENABLED=false
+      - TRUSTED_PROXIES=127.0.0.1
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        export APP_KEY="$$(cat /secrets/app_key)"
+        export DB_PASSWORD="$$(tr -dc 0-9a-f < /secrets/db_password)"
+        cd /app
+        # The image's stop signal is SIGWINCH (Apache's graceful stop), which php
+        # ignores: stop_signal is SIGTERM here, and bash passes it on to php so
+        # a running job can finish and the container stops at once.
+        php artisan schedule:work &
+        child=$$!
+        echo $$child > /tmp/scheduler.pid
+        trap 'kill -TERM $$child 2>/dev/null' TERM INT
+        wait $$child
+        trap - TERM INT
+        wait $$child
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 \"$$(cat /tmp/scheduler.pid)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18179
+    protocol: http
