@@ -1,0 +1,327 @@
+version: "3.8"
+
+services:
+  # Creates the secrets of this install on the first start, then idles: the
+  # Django SECRET_KEY, the key that encrypts stored tool credentials and the
+  # database password. Upstream's compose file has fixed defaults for all
+  # three. They reach the other containers through upstream's *_FILE support.
+  plainkit-defectdojo-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-defectdojo-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-defectdojo/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        gen() { tr -dc 'A-Za-z0-9' < /dev/urandom | head -c "$$1"; }
+        cd /secrets
+        [ -s secret-key ] || { gen 50 > secret-key.new && mv secret-key.new secret-key; }
+        [ -s aes-key ] || { gen 32 > aes-key.new && mv aes-key.new aes-key; }
+        [ -s db-password ] || { gen 32 > db-password.new && mv db-password.new db-password; }
+        printf 'postgresql://defectdojo:%s@plainkit-defectdojo-postgres:5432/defectdojo' "$$(cat db-password)" > db-url.new
+        mv db-url.new db-url
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/secret-key && test -s /secrets/aes-key && test -s /secrets/db-url"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-defectdojo-postgres:
+    image: postgres:18.6-alpine
+    container_name: plainkit-defectdojo-postgres
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /var/run/postgresql:uid=1000,gid=1000,mode=0700
+      - /tmp:uid=1000,gid=1000,mode=0700
+    depends_on:
+      plainkit-defectdojo-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-defectdojo/postgres:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-defectdojo/secrets:/secrets:ro
+    environment:
+      - PGDATA=/var/lib/postgresql/data/pgdata
+      - POSTGRES_DB=defectdojo
+      - POSTGRES_USER=defectdojo
+      - POSTGRES_PASSWORD_FILE=/secrets/db-password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U defectdojo -d defectdojo -h 127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # Task queue and cache for the Celery workers.
+  plainkit-defectdojo-valkey:
+    image: valkey/valkey:9.1.2-alpine
+    container_name: plainkit-defectdojo-valkey
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-defectdojo/valkey:/data
+    command: ["valkey-server", "--save", "60", "1", "--dir", "/data", "--ignore-warnings", "ARM64-COW-BUG"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # The web application (uWSGI). Before it starts, the start script runs
+  # upstream's initializer (migrations and first-boot setup) and sets the
+  # administrator password.
+  # - Upstream creates the administrator admin with a random password and
+  #   prints it in the log. Here a throwaway random password is passed (not
+  #   printed) and, while login/admin-password.txt does not exist, a new random
+  #   password is set for admin (or the only superuser) and written to that
+  #   file. Deleting the file and restarting sets a new one.
+  # - Uploaded files (finding images, report files) are kept in media/ and
+  #   served only through the app, which checks the permissions.
+  plainkit-defectdojo:
+    image: defectdojo/defectdojo-django:3.6.100
+    container_name: plainkit-defectdojo
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+      - /var/run/defectdojo:uid=1000,gid=1000,mode=0700
+    depends_on:
+      plainkit-defectdojo-postgres:
+        condition: service_healthy
+      plainkit-defectdojo-valkey:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-defectdojo/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-defectdojo/media:/app/media
+      - /Volume1/DockerAppData/plainkit-defectdojo/login:/login
+    environment:
+      - DD_DATABASE_URL_FILE=/secrets/db-url
+      - DD_SECRET_KEY_FILE=/secrets/secret-key
+      - DD_CREDENTIAL_AES_256_KEY_FILE=/secrets/aes-key
+      - DD_CELERY_BROKER_URL=redis://plainkit-defectdojo-valkey:6379/0
+      - DD_CACHE_URL=redis://plainkit-defectdojo-valkey:6379/1
+      - DD_ALLOWED_HOSTS=*
+      - DD_DEBUG=False
+      - DD_DATABASE_READINESS_TIMEOUT=60
+      - DD_OS_MESSAGE_ENABLED=False
+      - DD_FORGOT_PASSWORD=False
+      - DD_FORGOT_USERNAME=False
+      - DD_RATE_LIMITER_BLOCK=True
+      - DD_RATE_LIMITER_RATE=5/m
+      - HOME=/tmp
+      - DD_INITIALIZE=true
+      - DD_ADMIN_USER=admin
+      - DD_ADMIN_MAIL=admin@defectdojo.local
+      - DD_UWSGI_NUM_OF_PROCESSES=2
+      - DD_UWSGI_NUM_OF_THREADS=4
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        . /secret-file-loader.sh
+        export DD_ADMIN_PASSWORD="$$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+        export DD_JIRA_WEBHOOK_SECRET="$$(python3 -c 'import uuid; print(uuid.uuid4())')"
+        /entrypoint-initializer.sh true
+        unset DD_ADMIN_PASSWORD DD_JIRA_WEBHOOK_SECRET
+        F=/login/admin-password.txt
+        if [ ! -e "$$F" ]; then
+          cd /app
+          export NEWPW="Dd-$$(python3 -c 'import secrets; print(secrets.token_hex(9))')-9"
+          R=$$(python3 manage.py shell -c '
+        import os
+        from django.contrib.auth import get_user_model
+        U = get_user_model()
+        u = U.objects.filter(username="admin", is_superuser=True).first()
+        if u is None:
+            su = list(U.objects.filter(is_superuser=True))
+            u = su[0] if len(su) == 1 else None
+        if u is None:
+            print("RESULT:NONE")
+        else:
+            u.set_password(os.environ["NEWPW"])
+            u.is_active = True
+            u.save()
+            print("RESULT:" + u.username)
+        ' | sed -n 's/^RESULT://p' | tail -n 1)
+          if [ -z "$$R" ]; then
+            echo "Setting the administrator password failed, retrying on the next start." >&2
+            exit 1
+          fi
+          (
+            umask 022
+            if [ "$$R" != NONE ]; then
+              printf 'User: %s\nPassword: %s\n' "$$R" "$$NEWPW" > "$$F.new"
+              mv "$$F.new" "$$F"
+            else
+              printf '%s\n' "No password was set: there is no account named admin and not exactly one superuser." "Sign in with a superuser and change passwords under Users." "Delete this file and restart the app to try again." > "$$F"
+            fi
+            chmod 644 "$$F"
+          )
+          unset NEWPW
+        fi
+        cd /app
+        exec /entrypoint-uwsgi.sh
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/login', timeout=8)"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+      # The first start runs all database migrations, which can take many
+      # minutes on a slow NAS. Failed checks in this period do not count.
+      start_period: 1800s
+
+  # Runs imports, deduplication and other background jobs.
+  plainkit-defectdojo-celeryworker:
+    image: defectdojo/defectdojo-django:3.6.100
+    container_name: plainkit-defectdojo-celeryworker
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+      - /var/run/defectdojo:uid=1000,gid=1000,mode=0700
+    depends_on:
+      plainkit-defectdojo:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-defectdojo/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-defectdojo/media:/app/media
+    environment:
+      - DD_DATABASE_URL_FILE=/secrets/db-url
+      - DD_SECRET_KEY_FILE=/secrets/secret-key
+      - DD_CREDENTIAL_AES_256_KEY_FILE=/secrets/aes-key
+      - DD_CELERY_BROKER_URL=redis://plainkit-defectdojo-valkey:6379/0
+      - DD_CACHE_URL=redis://plainkit-defectdojo-valkey:6379/1
+      - DD_ALLOWED_HOSTS=*
+      - DD_DEBUG=False
+      - DD_DATABASE_READINESS_TIMEOUT=60
+      - DD_OS_MESSAGE_ENABLED=False
+      - DD_FORGOT_PASSWORD=False
+      - DD_FORGOT_USERNAME=False
+      - DD_RATE_LIMITER_BLOCK=True
+      - DD_RATE_LIMITER_RATE=5/m
+      - HOME=/tmp
+    entrypoint: ["/entrypoint-celery-worker.sh"]
+    # Healthy while the worker runs and holds its connection to Valkey (the
+    # job queue), read from /proc without starting another Celery process.
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import os,sys; c=open('/proc/1/cmdline','rb').read(); t=''.join(open(f).read() for f in ('/proc/net/tcp','/proc/net/tcp6') if os.path.exists(f)); sys.exit(0 if b'worker' in c and any(len(x)>3 and x[2].endswith(':18EB') and x[3]=='01' for x in (l.split() for l in t.splitlines())) else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 1800s
+
+  # Starts scheduled jobs (SLA checks, cleanups).
+  plainkit-defectdojo-celerybeat:
+    image: defectdojo/defectdojo-django:3.6.100
+    container_name: plainkit-defectdojo-celerybeat
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+      - /var/run/defectdojo:uid=1000,gid=1000,mode=0700
+    depends_on:
+      plainkit-defectdojo:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-defectdojo/secrets:/secrets:ro
+    environment:
+      - DD_DATABASE_URL_FILE=/secrets/db-url
+      - DD_SECRET_KEY_FILE=/secrets/secret-key
+      - DD_CREDENTIAL_AES_256_KEY_FILE=/secrets/aes-key
+      - DD_CELERY_BROKER_URL=redis://plainkit-defectdojo-valkey:6379/0
+      - DD_CACHE_URL=redis://plainkit-defectdojo-valkey:6379/1
+      - DD_ALLOWED_HOSTS=*
+      - DD_DEBUG=False
+      - DD_DATABASE_READINESS_TIMEOUT=60
+      - DD_OS_MESSAGE_ENABLED=False
+      - DD_FORGOT_PASSWORD=False
+      - DD_FORGOT_USERNAME=False
+      - DD_RATE_LIMITER_BLOCK=True
+      - DD_RATE_LIMITER_RATE=5/m
+      - HOME=/tmp
+    entrypoint: ["/entrypoint-celery-beat.sh"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import sys; sys.exit(0 if b'beat' in open('/proc/1/cmdline','rb').read() else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # nginx from the DefectDojo image with the static files. Upstream's start
+  # script edits its config in place, which a read-only file system does not
+  # allow, so the two include files it writes are written here and nginx is
+  # started with the unchanged upstream config.
+  plainkit-defectdojo-nginx:
+    image: defectdojo/defectdojo-nginx:3.6.100
+    container_name: plainkit-defectdojo-nginx
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+      - /run/defectdojo:uid=1000,gid=1000,mode=0700
+      - /var/cache/nginx:uid=1000,gid=1000,mode=0700
+    depends_on:
+      plainkit-defectdojo:
+        condition: service_healthy
+    ports:
+      - "18177:8080"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        echo "uwsgi_pass uwsgi_server;" > /run/defectdojo/uwsgi_pass
+        echo "server plainkit-defectdojo:3031;" > /run/defectdojo/uwsgi_server
+        exec nginx -c /etc/nginx/nginx.conf -g "daemon off;"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/nginx_health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+x-app-meta:
+  web:
+    port: 18177
+    protocol: http

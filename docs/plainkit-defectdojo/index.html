@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DefectDojo - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>DefectDojo</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-defectdojo</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>DefectDojo is an open-source vulnerability management platform for security and DevSecOps teams. Import the results of more than 200 security tools, such as ZAP, Trivy, Semgrep, Burp, Nessus, SonarQube or Dependency-Check, or a generic CSV or JSON file, and DefectDojo merges duplicate findings and tracks them per product, engagement and test. Set severity and SLA deadlines, mark false positives, accept risks, follow every finding until it is fixed, and see the state of all products on dashboards and in reports. The REST API lets build pipelines upload scan results automatically.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18177">http://NAS-IP:18177</a> and sign in as admin with the password from DockerAppData/plainkit-defectdojo/login/admin-password.txt (open it with File Manager). The first start sets up the database and takes about a minute, on ARM NAS several minutes. Self sign-up is off: the administrator adds people on the Users page in the side menu. If you lose the password, delete this file and restart the app to set a new one. After 5 sign-in attempts within a minute, further attempts are refused until the minute is over. Forgot-password links are turned off and no e-mails are sent. Memory use is about 750 MB.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18177</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-defectdojo/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/DefectDojo/django-DefectDojo">https://github.com/DefectDojo/django-DefectDojo</a> (BSD-3-Clause license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://documentation.defectdojo.com">https://documentation.defectdojo.com</a></td></tr><tr><td>Version</td><td>3.6.100</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-defectdojo/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>
