@@ -1,0 +1,117 @@
+version: "3.8"
+
+services:
+  # Apache HertzBeat (Java, embedded H2 database and DuckDB history store),
+  # uid 1000, read-only root file system. The image runs as root and writes
+  # its database and logs inside /opt/hertzbeat; here the same program is
+  # started as uid 1000 with its working folder on the data volume, so
+  # nothing in the image is written to.
+  # - data/ holds the H2 database (monitors, alerts, settings) and the metric
+  #   history (history.duckdb), logs/ the log files (50 MB per file, 7 days),
+  #   ext-lib/ optional extra JDBC drivers (for example for MySQL or Oracle
+  #   monitoring) that upstream asks users to add, login/ the sign-in file.
+  # - Sign-in: upstream ships the account admin / hertzbeat in sureness.yml
+  #   and a JWT signing secret that is the same in every install, so anyone
+  #   could sign in or make their own tokens. Here the configuration is built
+  #   at every start in /tmp (memory) from the image's own files: the account
+  #   block of sureness.yml gets the user and password from
+  #   login/admin-password.txt (written with a new random password when the
+  #   file is missing), and the JWT secret comes from data/.plainkit/jwt-secret
+  #   (random, made once). When a new password is written, a new JWT secret is
+  #   made too, which signs everyone out. A password written into the file by
+  #   hand (at least 10 characters) takes effect after a restart.
+  plainkit-hertzbeat:
+    image: apache/hertzbeat:1.9.1
+    container_name: plainkit-hertzbeat
+    # Log file names start with the host name.
+    hostname: plainkit-hertzbeat
+    restart: unless-stopped
+    stop_grace_period: 60s
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777,exec
+    ports:
+      - "18185:1157"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-hertzbeat/data:/hertzbeat/data
+      - /Volume1/DockerAppData/plainkit-hertzbeat/logs:/hertzbeat/logs
+      - /Volume1/DockerAppData/plainkit-hertzbeat/ext-lib:/hertzbeat/ext-lib
+      - /Volume1/DockerAppData/plainkit-hertzbeat/login:/login
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - LANG=en_US.UTF-8
+      # Spring waits up to 30 s per shutdown phase by default, which made a
+      # stop take over 40 s. The databases are closed before that.
+      - SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE=5s
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        F=/login/admin-password.txt
+        S=/hertzbeat/data/.plainkit/jwt-secret
+        W=/tmp/hertzbeat
+        C=$$W/config
+        umask 077
+        mkdir -p /hertzbeat/data/.plainkit "$$C"
+        if [ ! -s "$$F" ]; then
+          PW="Hb-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-7"
+          printf 'Apache HertzBeat (http://NAS-IP:18185)\nUser: admin\nPassword: %s\n' "$$PW" > "$$F.new"
+          chmod 644 "$$F.new"
+          mv "$$F.new" "$$F"
+          rm -f "$$S"
+          echo "PlainKit: new password for admin in login/admin-password.txt"
+          unset PW
+        fi
+        [ -s "$$S" ] || head -c 64 /dev/urandom | base64 -w0 > "$$S"
+        U="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        case "$$U$$PW" in *"'"*) echo "PlainKit: no ' in the user or password of login/admin-password.txt"; exit 1;; esac
+        if ! printf '%s' "$$U" | grep -Eq '^[A-Za-z0-9._@-]+$$' || [ $${#PW} -lt 10 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line (letters, digits . _ @ -) and a Password line (at least 10 characters)"; exit 1
+        fi
+        cp /opt/hertzbeat/config/application.yml /opt/hertzbeat/config/logback-spring.xml "$$C/"
+        sed '/^account:/,$$d' /opt/hertzbeat/config/sureness.yml > "$$C/sureness.yml"
+        printf "account:\n  - appId: '%s'\n    credential: '%s'\n    role: [admin]\n" "$$U" "$$PW" >> "$$C/sureness.yml"
+        unset PW
+        # Web pages: the same files as upstream, except that index.html is
+        # served without its Matomo block, which sends every page view to
+        # analytics.apache.org. The other files are links to the image's.
+        mkdir -p /tmp/dist
+        for f in /opt/hertzbeat/dist/*; do [ "$${f##*/}" = index.html ] || ln -sfn "$$f" /tmp/dist/; done
+        sed '/<!-- Matomo/,/<!-- End Matomo Code -->/d' /opt/hertzbeat/dist/index.html > /tmp/dist/index.html
+        if grep -q analytics.apache.org /tmp/dist/index.html; then echo "PlainKit: could not remove the Matomo block"; exit 1; fi
+        export SPRING_WEB_RESOURCES_STATIC_LOCATIONS=file:/tmp/dist/
+        SURENESS_JWT_SECRET="$$(cat "$$S")"
+        export SURENESS_JWT_SECRET
+        # Upstream keeps data/ and logs/ relative to the working folder
+        # (linked to the volumes). Sureness looks for config/sureness.yml on the class path
+        # before the jar's own sureness.yml (the default account), so the
+        # working folder is the first class path entry.
+        ln -sfn /hertzbeat/data "$$W/data"
+        ln -sfn /hertzbeat/logs "$$W/logs"
+        cd "$$W"
+        exec java -Xms128m -Xmx512m \
+          -Dfile.encoding=UTF-8 -Doracle.jdbc.timezoneAsRegion=false \
+          --add-opens=java.base/java.nio=org.apache.arrow.memory.core,ALL-UNNAMED \
+          -server -XX:SurvivorRatio=6 -XX:+UseParallelGC -XX:+ExitOnOutOfMemoryError \
+          -Djava.io.tmpdir=/tmp -Dlogging.path=/hertzbeat/logs \
+          -Dlogging.config=$$C/logback-spring.xml -Dspring.config.location=$$C/ \
+          -cp "$$W:/opt/hertzbeat/apache-hertzbeat-1.9.1.jar:/opt/hertzbeat/lib/*:/hertzbeat/ext-lib/*" \
+          org.apache.hertzbeat.startup.HertzBeatApplication --spring.profiles.active=prod
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/1157 && printf 'GET / HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -c 12 <&3 | grep -q ' 200'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+x-app-meta:
+  web:
+    port: 18185
+    protocol: http
