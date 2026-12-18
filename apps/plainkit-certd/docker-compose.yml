@@ -1,0 +1,126 @@
+version: "3.8"
+
+services:
+  # Certd (Node.js, SQLite database), uid 1000, read-only root file system.
+  # - Port 18189 is the web interface. The extra HTTPS port of the image
+  #   (self-signed certificate) is turned off.
+  # - data/ holds the database, the files Certd keeps (certificates and
+  #   pipeline output), .runtime-deps/ (cloud SDKs Certd downloads from the
+  #   npm registry when a plugin first needs one) and .plainkit/ (the
+  #   applied-password marker). logs/ holds the app logs, login/ the sign-in
+  #   file.
+  # - Sign-in: upstream creates the admin user with the password 123456. Here
+  #   the start command writes login/admin-password.txt with a random password
+  #   when the file is missing and applies the password from the file whenever
+  #   it changed, before Certd is reachable: Certd is started twice with its
+  #   web port bound to 127.0.0.1 (not reachable from outside), first in the
+  #   upstream reset mode (user 1 gets 123456, its two-factor setting is
+  #   removed, the login captcha is turned off), then normally to set the
+  #   password from the file through the API. Then Certd is started normally.
+  plainkit-certd:
+    image: greper/certd:1.48.0
+    container_name: plainkit-certd
+    hostname: plainkit-certd
+    restart: unless-stopped
+    stop_grace_period: 30s
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    ports:
+      - "18189:7001"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-certd/data:/app/data
+      - /Volume1/DockerAppData/plainkit-certd/logs:/app/logs
+      - /Volume1/DockerAppData/plainkit-certd/login:/login
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - certd_https_enabled=false
+    working_dir: /app
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        P=/app/data/.plainkit
+        F=/login/admin-password.txt
+        umask 077
+        mkdir -p "$$P"
+        if [ ! -s "$$F" ]; then
+          PW="Cd-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-7"
+          printf 'Certd (http://NAS-IP:18189)\nUser: admin\nPassword: %s\n' "$$PW" > "$$F.new"
+          chmod 644 "$$F.new"
+          mv "$$F.new" "$$F"
+          echo "PlainKit: new password for admin in login/admin-password.txt"
+        fi
+        U="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if [ -z "$$U" ] || [ $${#PW} -lt 10 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line and a Password line (at least 10 characters)"; exit 1
+        fi
+        SUM="$$(printf '%s:%s' "$$U" "$$PW" | sha256sum | cut -c1-64)"
+        if [ "$$(cat "$$P/applied" 2>/dev/null || true)" != "$$SUM" ]; then
+          # 1) Upstream reset mode, listening on 127.0.0.1 only.
+          certd_koa_hostname=127.0.0.1 certd_system_resetAdminPasswd=true node ./bootstrap.js > /tmp/pk-reset.log 2>&1 &
+          J=$$!
+          i=0
+          until grep -q 2FA /tmp/pk-reset.log || [ $$i -ge 900 ]; do
+            kill -0 "$$J" 2>/dev/null || break
+            sleep 1; i=$$((i+1))
+          done
+          kill "$$J" 2>/dev/null || true
+          wait "$$J" || true
+          if ! grep -q 2FA /tmp/pk-reset.log; then
+            echo "PlainKit: the reset of user 1 did not finish"; tail -n 20 /tmp/pk-reset.log; exit 1
+          fi
+          # 2) Set the password from the file, listening on 127.0.0.1 only.
+          certd_koa_hostname=127.0.0.1 node ./bootstrap.js > /tmp/pk-apply.log 2>&1 &
+          J=$$!
+          i=0
+          until wget -q -O /dev/null http://127.0.0.1:7001/health/readiness || [ $$i -ge 900 ]; do
+            kill -0 "$$J" 2>/dev/null || break
+            sleep 1; i=$$((i+1))
+          done
+          R="$$(PK_U="$$U" PK_PW="$$PW" node -e '
+            const b = "http://127.0.0.1:7001";
+            const post = (p, body, t) => fetch(b + p, { method: "POST",
+              headers: Object.assign({ "Content-Type": "application/json" }, t ? { Authorization: "Bearer " + t } : {}),
+              body: JSON.stringify(body) }).then(r => r.json());
+            (async () => {
+              const u = process.env.PK_U, pw = process.env.PK_PW;
+              const l = await post("/api/login", { username: u, password: "123456" });
+              if (l.code !== 0) throw new Error("sign-in after the reset: " + l.message);
+              const c = await post("/api/mine/changePassword", { password: "123456", newPassword: pw, confirmNewPassword: pw }, l.data.token);
+              if (c.code !== 0) throw new Error("password change: " + c.message);
+              const v = await post("/api/login", { username: u, password: pw });
+              console.log(v.code === 0 ? "ok" : "check failed: " + v.message);
+            })().catch(e => console.log("error " + e.message));
+          ' || true)"
+          kill "$$J" 2>/dev/null || true
+          wait "$$J" || true
+          if [ "$$R" = ok ]; then
+            echo "$$SUM" > "$$P/applied"
+            echo "PlainKit: password from login/admin-password.txt applied"
+          else
+            echo "PlainKit: could not set the password of $$U ($$R)"; exit 1
+          fi
+        fi
+        unset PW SUM R
+        exec node --optimize-for-size ./bootstrap.js
+    healthcheck:
+      # By host name (the container's address): while the password is applied
+      # Certd listens on 127.0.0.1 only, so the check stays unhealthy then.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://plainkit-certd:7001/health/readiness"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
+x-app-meta:
+  web:
+    port: 18189
+    protocol: http
