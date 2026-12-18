@@ -51,6 +51,11 @@ def create(app_id, arch):
 
 
 def submit(app_id, arch, note=""):
+    # A failed $(...) in the shell yields an empty note: refuse instead of submitting without one.
+    if not note.strip():
+        sys.exit("refused: empty note")
+    if len(note) > 500:
+        sys.exit(f"refused: note is {len(note)} characters, the limit is 500")
     uuid = state()[f"{app_id}|{arch}"]
     m = meta(app_id)
     tag = f"{app_id}-v{m['version']}"
@@ -76,7 +81,7 @@ def submit(app_id, arch, note=""):
     r.pop("icon", None)
     print("parse result:", json.dumps(r, ensure_ascii=False))
     assert r["version_number"] == m["version"] and r["platform"] == arch, "parse result mismatch"
-    body = {"comments": note[:500]} if note else {}
+    body = {"comments": note}
     att = attachment(app_id, uuid, task)
     if att:
         body["attachment"] = att
