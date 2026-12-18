@@ -1,0 +1,112 @@
+version: "3.8"
+
+services:
+  # Fast Note Sync Service (Go, SQLite, web admin panel built in), uid 1000,
+  # read-only root file system.
+  # - config/ holds config.yaml (written by the app with its defaults at the
+  #   first start), storage/ the database, search index, uploads, logs and
+  #   .plainkit/, login/ the sign-in file.
+  # - Sign-in: upstream lets the first visitor register, leaves registration
+  #   open and makes every user an administrator (admin-uid 0). Here, at the
+  #   first start, the account admin is registered (with a throwaway random
+  #   password) through the app's own API on a private port inside the
+  #   container, before the app is reachable.
+  #   At every start the start command then sets in config.yaml:
+  #   register-is-enable false, admin-uid 1 (the account admin), and a random
+  #   share-token-key instead of upstream's fixed "fns". The password of admin
+  #   comes from login/admin-password.txt (written with a new random password
+  #   when the file is missing) and is applied with the app's reset-password
+  #   command. When a new password is written, a new auth-token-key is set
+  #   too, which signs everyone out.
+  plainkit-fast-note-sync:
+    image: haierkeys/fast-note-sync-service:3.7.0
+    container_name: plainkit-fast-note-sync
+    restart: unless-stopped
+    stop_grace_period: 30s
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    ports:
+      - "18187:9000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-fast-note-sync/config:/fast-note-sync/config
+      - /Volume1/DockerAppData/plainkit-fast-note-sync/storage:/fast-note-sync/storage
+      - /Volume1/DockerAppData/plainkit-fast-note-sync/login:/login
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+    working_dir: /fast-note-sync
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        F=/login/admin-password.txt
+        C=config/config.yaml
+        P=storage/.plainkit
+        B=./fast-note-sync-service
+        umask 077
+        mkdir -p "$$P" storage/logs
+        rnd() { head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | head -c 32; }
+        setkey() { sed -i "s|^\(  *$$1:\).*|\1 $$2|" "$$C"; }
+        wait_up() { i=0; until curl -fs -o /dev/null http://127.0.0.1:9101/ || [ $$i -ge 60 ]; do sleep 1; i=$$((i+1)); done; }
+        if [ ! -s "$$C" ]; then
+          # Let the app write its default config.yaml (random auth-token-key)
+          # in a throwaway folder on /tmp, so nothing reaches the real data.
+          G="$$(mktemp -d /tmp/gen.XXXXXX)"
+          (cd "$$G" && exec /fast-note-sync/fast-note-sync-service run >/dev/null 2>&1) &
+          i=0; until [ -s "$$G/config/config.yaml" ] || [ $$i -ge 60 ]; do sleep 1; i=$$((i+1)); done
+          sleep 1; kill $$! 2>/dev/null || true; wait $$! || true
+          [ -s "$$G/config/config.yaml" ] || { echo "PlainKit: the app did not write a default config"; exit 1; }
+          cp "$$G/config/config.yaml" "$$C"
+        fi
+        if [ ! -s "$$F" ]; then
+          PW="Fn-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-7"
+          printf 'Fast Note Sync (http://NAS-IP:18187)\nUser: admin\nPassword: %s\n' "$$PW" > "$$F.new"
+          chmod 644 "$$F.new"
+          mv "$$F.new" "$$F"
+          setkey auth-token-key "$$(rnd)"
+          echo "PlainKit: new password for admin in login/admin-password.txt"
+        fi
+        PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if [ $${#PW} -lt 10 ]; then
+          echo "PlainKit: login/admin-password.txt needs a Password line (at least 10 characters)"; exit 1
+        fi
+        grep -q '^  *share-token-key: fns *$$' "$$C" && setkey share-token-key "$$(rnd)"
+        if [ ! -f "$$P/admin-created" ]; then
+          # Register admin (uid 1) on a private port with registration on.
+          sed -e 's|^\(  *register-is-enable:\).*|\1 true|' \
+            -e 's|^\(  *http-port:\).*|\1 "127.0.0.1:9101"|' "$$C" > /tmp/boot.yaml
+          grep -q '^  *http-port: "127.0.0.1:9101"' /tmp/boot.yaml || { echo "PlainKit: unexpected config layout"; exit 1; }
+          $$B run -c /tmp/boot.yaml >/dev/null 2>&1 &
+          wait_up
+          T="$$(rnd)"
+          R="$$(curl -s -X POST http://127.0.0.1:9101/api/user/register -H 'Content-Type: application/json' -H 'X-Client: WebGui' -H 'X-Client-Name: Web' -H 'X-Client-Version: 1.0.0' \
+            --data-binary @- <<JSON
+        {"email":"admin@nas.local","username":"admin","password":"$$T","confirmPassword":"$$T"}
+        JSON
+          )" || true
+          kill $$!; wait $$! || true
+          rm -f /tmp/boot.yaml
+          case "$$R" in *'"uid":1'*) touch "$$P/admin-created";; *) echo "PlainKit: could not register admin"; exit 1;; esac
+        fi
+        setkey register-is-enable false
+        setkey admin-uid 1
+        $$B reset-password -u admin -p "$$PW" -c "$$C" >/dev/null
+        unset PW
+        exec $$B run -c "$$C"
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "-o", "/dev/null", "http://127.0.0.1:9000/webgui/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18187
+    protocol: http
