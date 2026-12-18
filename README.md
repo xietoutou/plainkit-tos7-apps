@@ -105,6 +105,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Tianji](apps/plainkit-tianji) | [msgbyte/tianji](https://github.com/msgbyte/tianji) | Apache-2.0 | 18170 |
 | [Excaliself](apps/plainkit-excaliself) | [maciekzygmunt/excaliself](https://github.com/maciekzygmunt/excaliself) | MIT | 18171 |
 | [Diarum](apps/plainkit-diarum) | [songtianlun/diarum](https://github.com/songtianlun/diarum) | Apache-2.0 | 18172 |
+| [Attic](apps/plainkit-attic) | [lmmendes/attic](https://github.com/lmmendes/attic) | MIT | 18173 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

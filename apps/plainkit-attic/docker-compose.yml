@@ -1,0 +1,208 @@
+version: "3.8"
+
+services:
+  # Creates the random secrets on the first start, then idles: the PostgreSQL
+  # password, the session secret and the first admin password. The admin
+  # password is also written to login/admin-password.txt (mode 644) when it is
+  # created. Attic uses it only while the database has no users.
+  plainkit-attic-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-attic-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-attic/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-attic/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for n in db_password session_secret; do
+          [ -s /secrets/$$n ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$n
+        done
+        if [ ! -s /secrets/admin_password ]; then
+          PW="At-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-9"
+          printf '%s' "$$PW" > /secrets/admin_password
+          umask 022
+          printf 'Email: admin@attic.local\nPassword: %s\n' "$$PW" > /login/admin-password.txt
+          chmod 644 /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/session_secret && test -s /secrets/admin_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-attic-db:
+    image: postgres:17.12-alpine3.25
+    container_name: plainkit-attic-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-attic-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-attic/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-attic/secrets:/secrets:ro
+    environment:
+      - POSTGRES_USER=attic
+      - POSTGRES_DB=attic
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U attic -d attic"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Attic (web app and API, uid 1000, read-only root file system). Inventory
+  # data is in PostgreSQL, photos and attachments in uploads/. The port is not
+  # published: the web service below is the way in.
+  # - ATTIC_BASE_URL is a fixed internal name (single sign-on is off in this
+  #   package). Attic writes it into the address of every uploaded file, nginx
+  #   turns those into relative addresses so files load at any NAS address.
+  # - config/api-keys.txt (created empty) may hold the optional keys of the
+  #   import sources as NAME=value lines, only the names listed below are read.
+  plainkit-attic:
+    image: lmmendes/attic:2.8.1
+    container_name: plainkit-attic
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-attic-db:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+    volumes:
+      - /Volume1/DockerAppData/plainkit-attic/uploads:/data/uploads
+      - /Volume1/DockerAppData/plainkit-attic/config:/config
+      - /Volume1/DockerAppData/plainkit-attic/secrets:/secrets:ro
+    environment:
+      - ATTIC_PORT=8080
+      - ATTIC_LOCAL_STORAGE_PATH=/data/uploads
+      - ATTIC_ADMIN_EMAIL=admin@attic.local
+      - ATTIC_BASE_URL=http://attic.internal
+      - ATTIC_CORS_ORIGINS=http://attic.internal
+      - ATTIC_OIDC_ENABLED=false
+      - ATTIC_AUTH_DISABLED=false
+      - HOME=/tmp
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        ATTIC_DATABASE_URL="postgres://attic:$$(cat /secrets/db_password)@plainkit-attic-db:5432/attic?sslmode=disable"
+        ATTIC_SESSION_SECRET="$$(cat /secrets/session_secret)"
+        ATTIC_ADMIN_PASSWORD="$$(cat /secrets/admin_password)"
+        export ATTIC_DATABASE_URL ATTIC_SESSION_SECRET ATTIC_ADMIN_PASSWORD
+        [ -e /config/api-keys.txt ] || printf '' > /config/api-keys.txt
+        for k in ATTIC_GOOGLE_BOOKS_API_KEY ATTIC_TMDB_API_KEY ATTIC_BGG_API_KEY ATTIC_REBRICKABLE_API_KEY ATTIC_IGDB_CLIENT_ID ATTIC_IGDB_CLIENT_SECRET; do
+          v="$$(tr -d '\r' < /config/api-keys.txt | sed -n "s/^[[:space:]]*$$k[[:space:]]*=[[:space:]]*\([A-Za-z0-9._-]*\)[[:space:]]*$$/\1/p" | tail -n 1)"
+          [ -n "$$v" ] && export "$$k=$$v"
+        done
+        exec /app/docker-entrypoint.sh /app/attic
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # nginx in front of Attic:
+  # - rewrites the absolute file addresses in API answers (built from
+  #   ATTIC_BASE_URL) into relative ones,
+  # - upstream serves uploads under /files/ without sign-in and lists the
+  #   folders: here /files/ needs a signed-in session or API key (checked with
+  #   GET /api/me) and folder listings are refused,
+  # - passes the client address on.
+  plainkit-attic-web:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+    container_name: plainkit-attic-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-attic:
+        condition: service_healthy
+    ports:
+      - "18173:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr error;
+        events {}
+        http {
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          access_log off;
+          server_tokens off;
+          client_max_body_size 80m;
+          server {
+            listen 8080;
+            proxy_http_version 1.1;
+            proxy_set_header Host $$http_host;
+            proxy_set_header X-Real-IP $$remote_addr;
+            proxy_set_header X-Forwarded-For $$remote_addr;
+            proxy_set_header X-Forwarded-Proto $$scheme;
+            proxy_set_header Accept-Encoding "";
+            proxy_read_timeout 300s;
+            proxy_send_timeout 300s;
+            sub_filter_types application/json;
+            sub_filter_once off;
+            sub_filter "http://attic.internal/files/" "/files/";
+            location / {
+              proxy_pass http://plainkit-attic:8080;
+            }
+            location /files/ {
+              auth_request /__signed_in;
+              location ~ /$$ {
+                return 404;
+              }
+              proxy_pass http://plainkit-attic:8080;
+            }
+            location = /__signed_in {
+              internal;
+              proxy_pass http://plainkit-attic:8080/api/me;
+              proxy_pass_request_body off;
+              proxy_set_header Content-Length "";
+            }
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18173
+    protocol: http
