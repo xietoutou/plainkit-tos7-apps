@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Diarum - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Diarum</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-diarum</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Diarum is a self-hosted diary with one entry per day: open it and today&#x27;s page is ready, write in Markdown and it saves on its own. Add photos and files (iPhone Live Photos and Android motion photos keep their motion, HEIC becomes JPEG), pick a mood and the weather, and jump through days with the calendar and the contents outline. It has full-text search, a media library, saved versions of each entry, Days to count down to or up from important dates, a picture card to share an entry, and it installs as an app on phones and works offline. Optional: an AI assistant that answers from your own entries with your own OpenAI-compatible key, an API and MCP access, Memos sync, Chevereto image hosting and backups to S3. Several people can each keep a private diary, and the admin console shows users and an audit log.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18172">http://NAS-IP:18172</a> and sign in as admin with the password from DockerAppData/plainkit-diarum/login/admin-password.txt (open it with File Manager). Diarum has no way to change a password, so keep this file or note the password in a password manager. Sign-up is off: to let family members create their own private diary, write on into DockerAppData/plainkit-diarum/config/registration.txt and restart the app, then write off into the file again. The package removes the Google Analytics and Plausible counters that the upstream pages load, so no visit data is sent to them. The AI assistant, S3 backups and Chevereto send data only to the services you set up. It uses about 30 MB of memory.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18172</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-diarum/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/songtianlun/diarum">https://github.com/songtianlun/diarum</a> (Apache-2.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://docs.diarum.app/en/">https://docs.diarum.app/en/</a></td></tr><tr><td>Version</td><td>0.10.5</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-diarum/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>
