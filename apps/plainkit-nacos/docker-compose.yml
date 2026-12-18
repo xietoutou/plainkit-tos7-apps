@@ -1,0 +1,123 @@
+version: "3.8"
+
+services:
+  # Nacos server and console (Java, embedded Derby database), standalone mode,
+  # uid 1000, read-only root file system.
+  # - Ports: 18188 the web console, 18848 the server API for applications,
+  #   19848 the gRPC port that Nacos clients use (always API port + 1000).
+  # - data/ holds the Derby database, naming and raft state and .plainkit/
+  #   (signing key, server identity, applied-password marker), logs/ the app
+  #   logs, login/ the sign-in file.
+  # - Sign-in: upstream needs NACOS_AUTH_TOKEN and the server identity set by
+  #   hand and lets the first visitor choose the password of the admin user
+  #   nacos. Here the start command keeps a random token key and identity in
+  #   data/.plainkit, writes login/admin-password.txt with a random password
+  #   when the file is missing (and then also makes a new token key, which
+  #   signs everyone out), and applies the password from the file whenever it
+  #   changed: Nacos is started once with its web ports bound to 127.0.0.1
+  #   (not reachable from outside), the admin is created (first start) or its
+  #   password is set through the server identity, then Nacos is stopped and
+  #   started normally.
+  # - hostname and PREFER_HOST_MODE=hostname keep the Raft member name the
+  #   same when the container is recreated (its IP may change).
+  plainkit-nacos:
+    image: nacos/nacos-server:v3.3.1-slim
+    container_name: plainkit-nacos
+    hostname: plainkit-nacos
+    restart: unless-stopped
+    stop_grace_period: 30s
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777,exec
+    ports:
+      - "18188:8080"
+      - "18848:8848"
+      - "19848:9848"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-nacos/data:/home/nacos/data
+      - /Volume1/DockerAppData/plainkit-nacos/logs:/home/nacos/logs
+      - /Volume1/DockerAppData/plainkit-nacos/login:/login
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - MODE=standalone
+      - PREFER_HOST_MODE=hostname
+      - JVM_XMS=256m
+      - JVM_XMX=512m
+      - JVM_XMN=128m
+      - JAVA_OPT=-Djava.io.tmpdir=/tmp -Dderby.stream.error.file=/home/nacos/logs/derby.log -XX:MaxMetaspaceSize=320m -XX:ReservedCodeCacheSize=96m -XX:MaxDirectMemorySize=128m
+      - JAVA_OPT_EXT=--server.tomcat.basedir=/tmp/tomcat
+    working_dir: /home/nacos
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        P=/home/nacos/data/.plainkit
+        F=/login/admin-password.txt
+        umask 077
+        mkdir -p "$$P"
+        rnd() { head -c "$$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+        [ -s "$$P/identity" ] || rnd 24 > "$$P/identity"
+        NEW=0
+        if [ ! -s "$$F" ]; then
+          PW="Nc-$$(rnd 9)-7"
+          printf 'Nacos (http://NAS-IP:18188)\nUser: nacos\nPassword: %s\n' "$$PW" > "$$F.new"
+          chmod 644 "$$F.new"
+          mv "$$F.new" "$$F"
+          NEW=1
+          echo "PlainKit: new password for nacos in login/admin-password.txt"
+        fi
+        if [ ! -s "$$P/token-key" ] || [ "$$NEW" = 1 ]; then
+          head -c 48 /dev/urandom | base64 | tr -d '\n' > "$$P/token-key"
+        fi
+        PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if [ $${#PW} -lt 10 ]; then
+          echo "PlainKit: login/admin-password.txt needs a Password line (at least 10 characters)"; exit 1
+        fi
+        export NACOS_AUTH_TOKEN="$$(cat "$$P/token-key")"
+        export NACOS_AUTH_IDENTITY_KEY=plainkit-identity
+        export NACOS_AUTH_IDENTITY_VALUE="$$(cat "$$P/identity")"
+        SUM="$$(printf '%s:%s' "$$NACOS_AUTH_IDENTITY_VALUE" "$$PW" | sha256sum | cut -c1-64)"
+        if [ "$$(cat "$$P/applied" 2>/dev/null || true)" != "$$SUM" ]; then
+          # Apply the password with Nacos listening on 127.0.0.1 only.
+          JAVA_OPT_EXT="$$JAVA_OPT_EXT --server.address=127.0.0.1 --nacos.console.address=127.0.0.1" \
+            bash bin/docker-startup.sh >/dev/null 2>&1 &
+          J=$$!
+          i=0
+          until curl -fs -o /dev/null http://127.0.0.1:8080/v3/console/health/readiness || [ $$i -ge 1800 ]; do
+            kill -0 "$$J" 2>/dev/null || break
+            sleep 1; i=$$((i+1))
+          done
+          R="$$(curl -s -X POST http://127.0.0.1:8848/nacos/v3/auth/user/admin --data-urlencode "password=$$PW" || true)"
+          case "$$R" in
+            *'"code":0'*) ;;
+            *) R="$$(curl -s -X PUT http://127.0.0.1:8848/nacos/v3/auth/user -H "plainkit-identity: $$NACOS_AUTH_IDENTITY_VALUE" \
+                 --data-urlencode username=nacos --data-urlencode "newPassword=$$PW" || true)" ;;
+          esac
+          kill "$$J" 2>/dev/null || true
+          wait "$$J" || true
+          case "$$R" in
+            *'"code":0'*) echo "$$SUM" > "$$P/applied"; echo "PlainKit: password from login/admin-password.txt applied" ;;
+            *) echo "PlainKit: could not set the password of nacos"; exit 1 ;;
+          esac
+        fi
+        unset PW SUM R
+        exec bash bin/docker-startup.sh
+    healthcheck:
+      # By host name (the container's address): while the password is applied
+      # Nacos listens on 127.0.0.1 only, so the check stays unhealthy then.
+      test: ["CMD", "curl", "-fs", "-o", "/dev/null", "http://plainkit-nacos:8080/v3/console/health/readiness"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 600s
+
+x-app-meta:
+  web:
+    port: 18188
+    protocol: http
