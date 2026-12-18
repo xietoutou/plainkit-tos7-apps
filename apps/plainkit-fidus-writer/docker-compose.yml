@@ -1,0 +1,183 @@
+version: "3.8"
+
+services:
+  # Fidus Writer (Django app served by Granian, uid 1000, read-only root file
+  # system). The SQLite database, uploaded images, the built web app and the
+  # settings are kept in data/.
+  # - Upstream keeps a fixed SECRET_KEY in its base settings. The start script
+  #   creates a random key once (data/secret-key.txt) and writes
+  #   data/configuration.py on every start with that key and the settings of
+  #   this package: plain HTTP on any host name, sign-up closed (upstream only
+  #   checks REGISTRATION_OPEN in its own sign-up view, the allauth view at
+  #   /api/account/signup/ still created accounts, so an account adapter in
+  #   data/plainkit_signup.py closes every sign-up path), e-mail
+  #   confirmation optional (there is no mail server), the brute-force lock
+  #   keyed on the real client address (upstream trusts X-Forwarded-For first,
+  #   so a forged header would get round it), and the plugins Books, Citation
+  #   import and Pandoc export. Own settings (for example SMTP) can be added in
+  #   data/custom-settings.py, which is read last.
+  # - The image ships no built web app. On the first start of each app version
+  #   Fidus Writer installs its JavaScript packages from the npm registry into
+  #   data/ and builds the app (about 30 seconds on a fast machine, longer on
+  #   small NAS models). Meanwhile the port shows upstream's maintenance page.
+  #   Later starts use the build and need no download.
+  # - Account: before the server starts, while login/admin-password.txt does
+  #   not exist, a random password is set for the administrator admin (created
+  #   if there are no accounts yet, else admin or the only superuser) and
+  #   written to the file. Deleting the file and restarting sets a new one
+  #   and clears a sign-in lock of that account.
+  plainkit-fidus-writer:
+    image: fiduswriter/fiduswriter:4.1.23
+    container_name: plainkit-fidus-writer
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700,exec
+    ports:
+      - "18176:4386"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-fidus-writer/data:/data
+      - /Volume1/DockerAppData/plainkit-fidus-writer/login:/login
+    environment:
+      - HOME=/tmp
+      - PROJECT_PATH=/data
+      - PYTHONDONTWRITEBYTECODE=1
+    working_dir: /data
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        export PATH="/fiduswriter/venv/bin:$$PATH"
+        cd /data
+        if [ ! -s secret-key.txt ]; then
+          python3 -c "import secrets; print(secrets.token_urlsafe(50))" > secret-key.txt.new
+          mv secret-key.txt.new secret-key.txt
+          chmod 600 secret-key.txt
+        fi
+        # Upstream hashes the package.json files of its plugins in set order,
+        # which changes with every Python process, so each start reinstalled
+        # and rebuilt the JavaScript (and needed the npm registry). A random
+        # hash seed is created once per install and kept, so the order and the
+        # hash stay the same between starts.
+        if [ ! -s hash-seed.txt ]; then
+          python3 -c "import secrets; print(secrets.randbelow(4294967294) + 1)" > hash-seed.txt.new
+          mv hash-seed.txt.new hash-seed.txt
+          chmod 600 hash-seed.txt
+        fi
+        export PYTHONHASHSEED="$$(cat hash-seed.txt)"
+        cat > plainkit_signup.py.new <<'EOF'
+        # Written by the PlainKit package on every start.
+        from django.conf import settings
+        from user.adapter import AccountAdapter
+
+
+        class SignupAdapter(AccountAdapter):
+            def is_open_for_signup(self, request):
+                return bool(getattr(settings, "REGISTRATION_OPEN", False))
+        EOF
+        cat > configuration.py.new <<'EOF'
+        # Written by the PlainKit package on every start. Put your own
+        # settings in custom-settings.py next to this file.
+        import os
+
+        _HERE = os.path.dirname(os.path.abspath(__file__))
+        DEBUG = False
+        SECRET_KEY = open(os.path.join(_HERE, "secret-key.txt")).read().strip()
+        PORTS = [4386]
+        LISTEN_TO_ALL_INTERFACES = True
+        ALLOWED_HOSTS = ["*"]
+        TEST_SERVER = False
+        IS_FREE = False
+        REGISTRATION_OPEN = False
+        SOCIALACCOUNT_OPEN = False
+        ACCOUNT_EMAIL_VERIFICATION = "optional"
+        ACCOUNT_ADAPTER = "plainkit_signup.SignupAdapter"
+        CONTACT_EMAIL = "admin@fidus.local"
+        ADMINS = ()
+        MANAGERS = ()
+        AXES_IPWARE_META_PRECEDENCE_ORDER = ["REMOTE_ADDR"]
+        INSTALLED_APPS = [
+            "user_template_manager",
+            "book",
+            "citation_api_import",
+            "pandoc",
+        ]
+        MEDIA_MAX_SIZE = False
+        E2EE_MODE = "disabled"
+
+        _CUSTOM = os.path.join(_HERE, "custom-settings.py")
+        if os.path.exists(_CUSTOM):
+            exec(open(_CUSTOM).read())
+        EOF
+        # Replace the files only when they changed: Fidus Writer reinstalls
+        # and rebuilds its JavaScript when a settings file is newer than the
+        # last build.
+        for f in plainkit_signup.py configuration.py; do
+          if cmp -s "$$f.new" "$$f"; then rm -f "$$f.new"; else mv "$$f.new" "$$f"; fi
+        done
+        fiduswriter migrate --noinput
+        F=/login/admin-password.txt
+        if [ ! -e "$$F" ]; then
+          export NEWPW="Fw-$$(python3 -c 'import secrets; print(secrets.token_hex(9))')-9"
+          R=$$(fiduswriter shell -c '
+        import os
+        from django.contrib.auth import get_user_model
+        from allauth.account.models import EmailAddress
+        U = get_user_model()
+        pw = os.environ["NEWPW"]
+        u = U.objects.filter(username="admin", is_superuser=True).first()
+        if u is None and U.objects.count() == 0:
+            u = U.objects.create_superuser(username="admin", email="admin@fidus.local", password=pw)
+            EmailAddress.objects.create(user=u, email="admin@fidus.local", verified=True, primary=True)
+        elif u is None:
+            su = list(U.objects.filter(is_superuser=True))
+            u = su[0] if len(su) == 1 else None
+        if u is None:
+            print("RESULT:NONE")
+        else:
+            u.set_password(pw)
+            u.is_active = True
+            u.save()
+            try:
+                from axes.utils import reset
+                reset(username=u.username)
+            except Exception:
+                pass
+            print("RESULT:" + u.username)
+        ' | sed -n 's/^RESULT://p' | tail -n 1)
+          if [ -z "$$R" ]; then
+            echo "Setting the administrator password failed, retrying on the next start." >&2
+            exit 1
+          fi
+          umask 022
+          if [ "$$R" != NONE ]; then
+            printf 'User: %s\nPassword: %s\n' "$$R" "$$NEWPW" > "$$F.new"
+            mv "$$F.new" "$$F"
+          else
+            printf '%s\n' "No password was set: there is no account named admin and not exactly one administrator (superuser)." "Sign in with an administrator account and change passwords under Admin, Users." "Delete this file and restart the app to try again." > "$$F"
+          fi
+          unset NEWPW
+          chmod 644 "$$F"
+        fi
+        fiduswriter runserver &
+        P=$$!
+        trap 'kill -INT $$P 2>/dev/null' TERM INT
+        wait $$P || true
+        wait $$P || true
+    healthcheck:
+      test: ["CMD", "/fiduswriter/venv/bin/python3", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:4386/api/user/signup/', timeout=5); sys.exit(0 if b'Sign Up' in r.read() else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18176
+    protocol: http
