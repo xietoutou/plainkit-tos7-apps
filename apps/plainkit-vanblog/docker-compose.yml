@@ -1,0 +1,157 @@
+version: "3.8"
+
+services:
+  # VanBlog (Node.js server, Next.js website, Caddy in front), SQLite mode,
+  # one container, uid 1000, read-only root file system.
+  # - Port 18191 is Caddy, which serves the blog, the admin at /admin and the
+  #   API. Caddy listens on 8080 here (the image uses 80 and 443), its admin
+  #   API on 127.0.0.1 only. The server keeps its upstream ports inside the
+  #   container (3000 API, 3001 website).
+  # - data/ holds the SQLite database and .plainkit/ (the applied-password
+  #   marker), static/ the uploaded images and files, log/ the logs and the
+  #   upstream restore.key. login/ holds the sign-in file.
+  # - The website writes into its .next folder at start and while it renders
+  #   pages, which is not writable in the image for uid 1000. The start command
+  #   builds the app folder in /tmp from links to the image and a copy of .next
+  #   (about 9 MB) and points VAN_BLOG_BASE_APP_DIR there.
+  # - Sign-in: upstream lets the first visitor of the admin create the
+  #   administrator. Here the start command writes login/admin-password.txt
+  #   with the user admin and a random password when the file is missing, and
+  #   when the file is new or changed it starts VanBlog without Caddy (so
+  #   nothing is reachable from outside), creates the administrator with these
+  #   credentials through the upstream init API, or sets them with the upstream
+  #   restore key when the blog exists already, checks that they sign in, stops
+  #   every process of that run, waits until ports 3000 and 3001 are free and
+  #   then starts Caddy and VanBlog normally.
+  # - Updates over the air (VanBlog downloads newer versions into data/ota)
+  #   are turned off, the package pins the version of the image.
+  plainkit-vanblog:
+    image: mereith/van-blog:v2.8.2
+    container_name: plainkit-vanblog
+    hostname: plainkit-vanblog
+    restart: unless-stopped
+    stop_grace_period: 30s
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    ports:
+      - "18191:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-vanblog/data:/app/data
+      - /Volume1/DockerAppData/plainkit-vanblog/static:/app/static
+      - /Volume1/DockerAppData/plainkit-vanblog/log:/var/log
+      - /Volume1/DockerAppData/plainkit-vanblog/login:/login
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - VAN_BLOG_DATABASE_DRIVER=sqlite
+      - VAN_BLOG_SQLITE_PATH=/app/data/vanblog.db
+      - VAN_BLOG_DISABLE_OTA=true
+      - VAN_BLOG_BASE_APP_DIR=/tmp/app
+      - EMAIL=vanblog@localhost.invalid
+    working_dir: /app
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        F=/login/admin-password.txt
+        P=/app/data/.plainkit
+        umask 022
+        mkdir -p "$$P"
+        if [ ! -s "$$F" ]; then
+          PW="Vb-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-7"
+          printf 'VanBlog (http://NAS-IP:18191/admin)\nUser: admin\nPassword: %s\n' "$$PW" > "$$F.new"
+          mv "$$F.new" "$$F"
+          echo "PlainKit: new password in login/admin-password.txt"
+        fi
+        U="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        case "$$U" in
+          ''|*[!a-z0-9._-]*) echo "PlainKit: login/admin-password.txt needs a User line (lower-case letters, digits, dot, dash, underscore)"; exit 1 ;;
+        esac
+        if [ $${#PW} -lt 10 ]; then
+          echo "PlainKit: login/admin-password.txt needs a Password line (at least 10 characters)"
+          exit 1
+        fi
+        R=/tmp/app
+        W=/app/website/packages/website
+        mkdir -p "$$R/website/packages/website"
+        ln -sfn /app/server "$$R/server"
+        ln -sfn /app/admin "$$R/admin"
+        ln -sfn /app/website/node_modules "$$R/website/node_modules"
+        ln -sfn /app/website/package.json "$$R/website/package.json"
+        for e in components next.config.js node_modules package.json pages public; do
+          ln -sfn "$$W/$$e" "$$R/website/packages/website/$$e"
+        done
+        cp "$$W/server.js" "$$R/website/packages/website/server.js"
+        if [ ! -d "$$R/website/packages/website/.next" ]; then cp -R "$$W/.next" "$$R/website/packages/website/.next"; fi
+        node -e 'const fs = require("fs"); const c = JSON.parse(fs.readFileSync("/app/caddyTemplate.json", "utf8")); c.admin = { listen: "127.0.0.1:2019" }; delete c.apps.http.servers.srv0; c.apps.http.servers.srv1.listen = [":8080"]; fs.writeFileSync("/tmp/caddy.json", JSON.stringify(c).split("VAN_BLOG_EMAIL").join("vanblog@localhost.invalid"))'
+        SUM="$$(printf '%s:%s' "$$U" "$$PW" | sha256sum | cut -c1-64)"
+        if [ "$$(cat "$$P/applied" 2>/dev/null || true)" != "$$SUM" ]; then
+          echo "PlainKit: applying login/admin-password.txt"
+          node start.js > /tmp/pk-boot.log 2>&1 &
+          BP=$$!
+          i=0
+          until wget -q -O /dev/null http://127.0.0.1:3000/api/public/meta 2>/dev/null; do
+            i=$$((i + 1))
+            if [ $$i -gt 600 ] || ! kill -0 $$BP 2>/dev/null; then echo "PlainKit: VanBlog did not start"; tail -n 20 /tmp/pk-boot.log; exit 1; fi
+            sleep 1
+          done
+          RES="$$(U="$$U" PW="$$PW" node -e '
+            const c = require("crypto"); const fs = require("fs");
+            const H = (s) => c.createHash("sha256").update(s).digest("hex");
+            const u = process.env.U; const pw = process.env.PW;
+            const bh = H(u + H(H(H(H(pw))) + H(u)));
+            const k = require("/app/server/utils/crypto.js");
+            if (k.washPassword(u, pw, "check") !== k.encryptPassword(u, bh, "check")) { console.log("fail hash"); process.exit(0); }
+            const B = "http://127.0.0.1:3000";
+            const post = (p, b) => fetch(B + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
+            (async () => {
+              const m = await fetch(B + "/api/admin/meta").then((r) => r.json());
+              let r;
+              if (m.statusCode === 233) {
+                r = await post("/api/admin/init", { user: { username: u, password: bh, nickname: u }, siteInfo: { siteName: "VanBlog", siteDesc: "", author: u, authDesc: "", authorLogo: "", siteLogo: "", favicon: "", baseUrl: "", since: new Date().toISOString() } });
+              } else {
+                const key = fs.readFileSync("/var/log/restore.key", "utf8").trim();
+                r = await post("/api/admin/auth/restore", { key: key, name: u, password: bh });
+              }
+              const l = await post("/api/admin/auth/login", { username: u, password: bh });
+              console.log(l.statusCode === 200 && l.data && l.data.token ? "ok" : "fail " + JSON.stringify(r).slice(0, 200));
+            })().catch((e) => console.log("fail " + e.message));
+          ')"
+          kill $$BP 2>/dev/null || true
+          wait $$BP 2>/dev/null || true
+          for s in TERM KILL; do
+            for d in /proc/[0-9]*; do
+              p="$${d#/proc/}"
+              [ "$$p" = 1 ] || [ "$$p" = "$$$$" ] || kill -s $$s "$$p" 2>/dev/null || true
+            done
+            i=0
+            while [ $$i -lt 30 ] && grep -qiE ':0BB[89] [0-9A-F]+:[0-9A-F]+ 0A' /proc/net/tcp /proc/net/tcp6 2>/dev/null; do
+              i=$$((i + 1))
+              sleep 1
+            done
+          done
+          if [ "$$RES" != "ok" ]; then echo "PlainKit: could not apply login/admin-password.txt ($$RES)"; exit 1; fi
+          echo "$$SUM" > "$$P/applied"
+          echo "PlainKit: password from login/admin-password.txt applied"
+        fi
+        unset PW RES
+        caddy start --config /tmp/caddy.json > /dev/null 2>&1
+        exec node start.js
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://plainkit-vanblog:8080/api/public/meta && wget -q -O /dev/null http://plainkit-vanblog:8080/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+
+x-app-meta:
+  web:
+    port: 18191
+    protocol: http
