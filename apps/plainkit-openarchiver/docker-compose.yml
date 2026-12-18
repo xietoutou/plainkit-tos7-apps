@@ -1,7 +1,7 @@
 version: "3.8"
 
 services:
-  # Creates the random secrets on the first start, then idles: passwords fo
+  # Creates the random secrets on the first start, then idles: passwords for
   # PostgreSQL and Valkey, the Meilisearch master key, the JWT signing secret
   # and the key that encrypts stored mailbox credentials.
   plainkit-openarchiver-secrets:
@@ -44,7 +44,7 @@ services:
       - /Volume1/DockerAppData/plainkit-openarchiver/db:/var/lib/postgresql/data
       - /Volume1/DockerAppData/plainkit-openarchiver/secrets:/secrets:ro
     environment:
-      - POSTGRES_USER=openarchive
+      - POSTGRES_USER=openarchiver
       - POSTGRES_DB=open_archive
       - POSTGRES_PASSWORD_FILE=/secrets/db_password
       - PGDATA=/var/lib/postgresql/data/pgdata
@@ -139,7 +139,7 @@ services:
   #   extractor (PDF, Office, text, up to 50 MB each).
   plainkit-openarchiver:
     image: logiclabshq/open-archiver:v0.7.0
-    container_name: plainkit-openarchive
+    container_name: plainkit-openarchiver
     restart: unless-stopped
     user: "1000:1000"
     cap_drop:
@@ -154,7 +154,7 @@ services:
       plainkit-openarchiver-search:
         condition: service_healthy
     volumes:
-      - /Volume1/DockerAppData/plainkit-openarchiver/data:/var/data/open-archive
+      - /Volume1/DockerAppData/plainkit-openarchiver/data:/var/data/open-archiver
       - /Volume1/DockerAppData/plainkit-openarchiver/login:/login
       - /Volume1/DockerAppData/plainkit-openarchiver/secrets:/secrets:ro
     environment:
@@ -163,7 +163,7 @@ services:
       - PORT_BACKEND=4000
       - PORT=3000
       - PROTOCOL_HEADER=x-forwarded-proto
-      - ADDRESS_HEADER=x-forwarded-fo
+      - ADDRESS_HEADER=x-forwarded-for
       - XFF_DEPTH=1
       - SYNC_FREQUENCY=*/5 * * * *
       - ALL_INCLUSIVE_ARCHIVE=false
@@ -173,7 +173,7 @@ services:
       - REDIS_PORT=6379
       - REDIS_TLS_ENABLED=false
       - STORAGE_TYPE=local
-      - STORAGE_LOCAL_ROOT_PATH=/var/data/open-archive
+      - STORAGE_LOCAL_ROOT_PATH=/var/data/open-archiver
       - BODY_SIZE_LIMIT=100M
       - ENABLE_DELETION=false
       - JWT_EXPIRES_IN=7d

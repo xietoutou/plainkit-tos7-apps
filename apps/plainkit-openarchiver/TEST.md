@@ -23,7 +23,7 @@ attachment).
 - First account: upstream asks the first visitor to create the admin account (`/setup`), so whoever opens the page
   first would own the archive. On first start a background step (double fork) waits for `/v1/auth/status`, and
   while `needsSetup` is true it creates `admin@openarchiver.local` with a random password through
-  `/v1/auth/setup` and writes it to `login/admin-password.txt` (mode 644). It does nothing once the file exists o
+  `/v1/auth/setup` and writes it to `login/admin-password.txt` (mode 644). It does nothing once the file exists or
   setup is done.
 - Plain HTTP on any address: no `ORIGIN` or `APP_URL` is set. Without `ORIGIN`, the SvelteKit server assumes https,
   so its own cross-site form check refused every upload and form post made over http (403 "Cross-site POST form
@@ -70,7 +70,7 @@ sources. The web server asks api.github.com for the latest release at most once 
 
 ## Notes for users
 
-- Sign in as admin@openarchiver.local with the password from `login/admin-password.txt`. Change it unde
+- Sign in as admin@openarchiver.local with the password from `login/admin-password.txt`. Change it under
   Settings > Account. The file keeps the first password.
 - Add mail on the Ingestion Sources page (Archive menu) > Create New: IMAP or JMAP accounts, or PST, EML and Mbox
   files of up to 100 MB per upload.

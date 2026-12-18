@@ -1,7 +1,7 @@
 {
   "id": "plainkit-openarchiver",
   "app_version": "0.7.0",
-  "pkg_rev": "",
+  "pkg_rev": "1",
   "image": "logiclabshq/open-archiver:v0.7.0",
   "images": [
     "logiclabshq/open-archiver:v0.7.0",
