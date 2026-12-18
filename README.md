@@ -116,6 +116,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [DomainMOD](apps/plainkit-domainmod) | [domainmod/domainmod](https://github.com/domainmod/domainmod) | GPL-3.0 | 18181 |
 | [RSSBox](apps/plainkit-rssbox) | [versun/rssbox](https://github.com/versun/rssbox) | GPL-3.0 | 18182 |
 | [Comigo](apps/plainkit-comigo) | [yumenaka/comigo](https://github.com/yumenaka/comigo) | MIT | 18183 |
+| [mkcert Web UI](apps/plainkit-mkcertweb) | [jeffcaldwellca/mkcertWeb](https://github.com/jeffcaldwellca/mkcertWeb) | GPL-3.0 | 18184 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

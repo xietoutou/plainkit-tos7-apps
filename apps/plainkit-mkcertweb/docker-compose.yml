@@ -1,0 +1,170 @@
+version: "3.8"
+
+services:
+  # mkcert Web UI (Node.js with the mkcert program), uid 1000, read-only root
+  # file system. Nothing in it needs root.
+  # - certificates/ holds the certificates and keys made or uploaded here,
+  #   data/ the app's own records, config/ settings.json (written by the
+  #   Settings page), ca/ the root CA of this install (rootCA.pem and
+  #   rootCA-key.pem; it is made with "Generate CA" on the Root CA page, as
+  #   the image ships no CA).
+  # - Sign-in: upstream has no sign-in unless ENABLE_AUTH=true, and with it
+  #   prints a random password in the log at every start unless one is set.
+  #   Here sign-in is always on (the environment wins over settings.json).
+  #   On the first start, and whenever login/admin-password.txt is missing,
+  #   the start command writes a new random password for admin to that
+  #   file. At every start the user and password are read from the file, so
+  #   the password can also be changed there (at least 10 characters) and
+  #   takes effect after a restart. Upstream keeps sessions in memory, so a
+  #   restart ends every session. The password is handed to the app in the
+  #   environment of its own process only, never in the container settings
+  #   or the log. The app hashes it with bcrypt when it starts.
+  # - The root CA cannot be added to the NAS's own trust store from here (the
+  #   "install" button on the Root CA page reports that); download
+  #   mkcert-rootCA.pem there and install it on the devices that should
+  #   trust the certificates.
+  # The port is only on plainkit-mkcertweb-web.
+  plainkit-mkcertweb:
+    image: jeffcaldwellca/mkcertweb:5.0.1
+    container_name: plainkit-mkcertweb
+    # mkcert names the root CA after the user and host (node@plainkit-mkcertweb),
+    # so the CA is easy to recognise in a device's list of trusted certificates.
+    hostname: plainkit-mkcertweb
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mkcertweb/certificates:/app/certificates
+      - /Volume1/DockerAppData/plainkit-mkcertweb/data:/app/data
+      - /Volume1/DockerAppData/plainkit-mkcertweb/config:/app/config
+      - /Volume1/DockerAppData/plainkit-mkcertweb/ca:/home/nodejs/.local/share/mkcert
+      - /Volume1/DockerAppData/plainkit-mkcertweb/login:/login
+    environment:
+      - HOME=/tmp
+      - CAROOT=/home/nodejs/.local/share/mkcert
+      - PORT=3000
+      - ENABLE_HTTPS=false
+      - FORCE_HTTPS=false
+      - ENABLE_AUTH=true
+      # Only plainkit-mkcertweb-web talks to the app; it sets X-Forwarded-For
+      # to the address it was reached from (one hop), so the sign-in rate limit
+      # counts each client and nobody can choose the address it is counted as.
+      - TRUST_PROXY=1
+      - THEME_MODE=light
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        F=/login/admin-password.txt
+        umask 077
+        if [ ! -s "$$F" ]; then
+          PW="Mk-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-7"
+          printf 'mkcert Web UI (http://NAS-IP:18184)\nUser: admin\nPassword: %s\n' "$$PW" > "$$F.new"
+          chmod 644 "$$F.new"
+          mv "$$F.new" "$$F"
+          echo "PlainKit: new password for admin in login/admin-password.txt"
+          unset PW
+        fi
+        AUTH_USERNAME="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        AUTH_PASSWORD="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        if [ -z "$$AUTH_USERNAME" ] || [ $${#AUTH_PASSWORD} -lt 10 ]; then
+          echo "PlainKit: login/admin-password.txt needs a User line and a Password line (at least 10 characters)"; exit 1
+        fi
+        SESSION_SECRET="$$(head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+        export AUTH_USERNAME AUTH_PASSWORD SESSION_SECRET
+        # Node as process 1 would ignore the stop signal (upstream sets no
+        # handler), so the shell stays process 1 and passes it on.
+        node server.js &
+        NODE=$$!
+        unset AUTH_PASSWORD SESSION_SECRET
+        trap 'kill -TERM $$NODE 2>/dev/null' TERM INT
+        set +e
+        wait $$NODE
+        RC=$$?
+        if kill -0 $$NODE 2>/dev/null; then wait $$NODE; RC=$$?; fi
+        exit $$RC
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # nginx in front of the app, uid 1000. Upstream's Content-Security-Policy
+  # ends in upgrade-insecure-requests, which makes the browser load the
+  # page's styles and scripts over https when the page is opened over plain
+  # http at the NAS address, so the page would show up unstyled and dead.
+  # nginx passes the same policy without that one directive. Everything else
+  # is passed unchanged.
+  plainkit-mkcertweb-web:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+    container_name: plainkit-mkcertweb-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-mkcertweb:
+        condition: service_healthy
+    ports:
+      - "18184:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr error;
+        events {}
+        http {
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          access_log off;
+          server_tokens off;
+          client_max_body_size 20m;
+          map $$upstream_http_content_security_policy $$plainkit_csp {
+            "~^(?<a>.*?);?upgrade-insecure-requests(?<b>.*)$$" "$$a$$b";
+            default $$upstream_http_content_security_policy;
+          }
+          server {
+            listen 8080;
+            proxy_http_version 1.1;
+            proxy_set_header Host $$http_host;
+            proxy_set_header X-Real-IP $$remote_addr;
+            proxy_set_header X-Forwarded-For $$remote_addr;
+            proxy_set_header X-Forwarded-Proto $$scheme;
+            proxy_read_timeout 300s;
+            location / {
+              proxy_pass http://plainkit-mkcertweb:3000;
+              proxy_hide_header Content-Security-Policy;
+              add_header Content-Security-Policy $$plainkit_csp always;
+            }
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18184
+    protocol: http
