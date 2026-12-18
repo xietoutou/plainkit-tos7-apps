@@ -124,6 +124,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Nacos](apps/plainkit-nacos) | [alibaba/nacos](https://github.com/alibaba/nacos) | Apache-2.0 | 18188 |
 | [PeerBanHelper](apps/plainkit-peerbanhelper) | [PBH-BTN/PeerBanHelper](https://github.com/PBH-BTN/PeerBanHelper) | GPL-3.0 | 18190 |
 | [VanBlog](apps/plainkit-vanblog) | [Mereithhh/vanblog](https://github.com/Mereithhh/vanblog) | GPL-3.0 | 18191 |
+| [Domain Admin](apps/plainkit-domain-admin) | [dromara/domain-admin](https://github.com/dromara/domain-admin) | MIT | 18192 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

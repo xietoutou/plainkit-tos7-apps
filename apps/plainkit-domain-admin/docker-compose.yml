@@ -1,0 +1,110 @@
+version: "3.8"
+
+services:
+  # Domain Admin (Flask with gunicorn, SQLite), one container, uid 1000,
+  # read-only root file system.
+  # - database/ holds the SQLite database, the ACME account data, the cache
+  #   and .plainkit/ (secret key and the applied-password marker), logs/ the
+  #   logs. temp/ (exports and uploads for imports) is a tmpfs.
+  # - SECRET_KEY: upstream picks a random one at every start when none is set,
+  #   so every restart signed everybody out. The start command keeps one in
+  #   database/.plainkit/secret-key.
+  # - Sign-in: upstream creates the administrator admin with the password
+  #   123456. Here the start command writes login/admin-password.txt with the
+  #   user admin and a random password when the file is missing, and when the
+  #   file is new or changed it sets user name and password of the first
+  #   administrator in the database (with the upstream models and bcrypt)
+  #   before gunicorn starts. Self-registration stays off (upstream default).
+  plainkit-domain-admin:
+    image: mouday/domain-admin:v1.6.80
+    container_name: plainkit-domain-admin
+    hostname: plainkit-domain-admin
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+      - /app/temp:mode=1777
+    ports:
+      - "18192:8000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-domain-admin/database:/app/database
+      - /Volume1/DockerAppData/plainkit-domain-admin/logs:/app/logs
+      - /Volume1/DockerAppData/plainkit-domain-admin/login:/login
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - PYTHONDONTWRITEBYTECODE=1
+      - APP_MODE=production
+    working_dir: /app
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        F=/login/admin-password.txt
+        P=/app/database/.plainkit
+        umask 022
+        mkdir -p "$$P"
+        if [ ! -s "$$F" ]; then
+          PW="Da-$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')-7"
+          printf 'Domain Admin (http://NAS-IP:18192)\nUser: admin\nPassword: %s\n' "$$PW" > "$$F.new"
+          mv "$$F.new" "$$F"
+          echo "PlainKit: new password in login/admin-password.txt"
+        fi
+        U="$$(sed -n 's/^User: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        PW="$$(sed -n 's/^Password: *//p' "$$F" | head -n 1 | tr -d '\r')"
+        case "$$U" in
+          ''|*[!A-Za-z0-9._@-]*) echo "PlainKit: login/admin-password.txt needs a User line (letters, digits, dot, dash, underscore, @)"; exit 1 ;;
+        esac
+        if [ $${#PW} -lt 10 ]; then
+          echo "PlainKit: login/admin-password.txt needs a Password line (at least 10 characters)"
+          exit 1
+        fi
+        if [ ! -s "$$P/secret-key" ]; then
+          (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$$P/secret-key")
+        fi
+        SECRET_KEY="$$(cat "$$P/secret-key")"
+        export SECRET_KEY
+        SUM="$$(printf '%s:%s' "$$U" "$$PW" | sha256sum | cut -c1-64)"
+        if [ "$$(cat "$$P/applied" 2>/dev/null || true)" != "$$SUM" ]; then
+          echo "PlainKit: applying login/admin-password.txt"
+          RES="$$(U="$$U" PW="$$PW" ADMIN_USERNAME="$$U" ADMIN_PASSWORD="$$PW" python -c '
+        import os
+        from domain_admin.model.database import init_database
+        init_database()
+        from domain_admin.model.user_model import UserModel
+        from domain_admin.enums.role_enum import RoleEnum
+        from domain_admin.utils import bcrypt_util
+        u, pw = os.environ["U"], os.environ["PW"]
+        a = UserModel.select().where(UserModel.role == RoleEnum.ADMIN).order_by(UserModel.id).first()
+        o = UserModel.get_or_none(UserModel.username == u)
+        if a is None:
+            a = o or UserModel.create(username=u, password="-", role=RoleEnum.ADMIN)
+        if o is not None and o.id != a.id:
+            print("the user name belongs to another account")
+        else:
+            UserModel.update(username=u, password=bcrypt_util.encode_password(pw), role=RoleEnum.ADMIN, status=True).where(UserModel.id == a.id).execute()
+            r = UserModel.get_by_id(a.id)
+            print("ok" if r.username == u and bcrypt_util.check_password(pw, r.password) else "check failed")
+        ' 2>/tmp/pk-apply.log | tail -n 1)"
+          if [ "$$RES" != "ok" ]; then echo "PlainKit: could not apply login/admin-password.txt ($$RES)"; tail -n 5 /tmp/pk-apply.log; exit 1; fi
+          echo "$$SUM" > "$$P/applied"
+          echo "PlainKit: password from login/admin-password.txt applied"
+        fi
+        unset PW RES
+        exec gunicorn --bind 0.0.0.0:8000 --timeout 120 domain_admin.main:app
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://plainkit-domain-admin:8000/api/getSystemVersion | grep -q version"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18192
+    protocol: http
