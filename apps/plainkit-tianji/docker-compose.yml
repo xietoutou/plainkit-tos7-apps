@@ -1,0 +1,143 @@
+version: "3.8"
+
+services:
+  # Creates the random secrets on the first start, then idles: the PostgreSQL
+  # password and the secret that signs sign-in tokens.
+  plainkit-tianji-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-tianji-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tianji/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for n in db_password jwt_secret; do
+          [ -s /secrets/$$n ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$n
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/jwt_secret"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-tianji-db:
+    image: postgres:17.12-alpine3.25
+    container_name: plainkit-tianji-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-tianji-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tianji/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-tianji/secrets:/secrets:ro
+    environment:
+      - POSTGRES_USER=tianji
+      - POSTGRES_DB=tianji
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tianji -d tianji"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Tianji (web interface, API, monitors and the bundled server-status
+  # reporter in one container, uid 1000, read-only root file system).
+  # - Upstream creates the account admin with the password admin. On the first
+  #   start a background step waits until Tianji is up, signs in with that
+  #   password, changes it to a random one and writes it to
+  #   login/admin-password.txt. It does nothing once the file exists or when
+  #   admin/admin no longer signs in.
+  # - Open registration is off and anonymous usage telemetry is turned off.
+  #   config/registration.txt (created with "off") turns sign-up on when it
+  #   reads "on" after a restart, so other people can create their accounts
+  #   and be added to the workspace by User ID. Set it back to "off" after.
+  # - ALLOW_PRIVATE_NETWORK_REQUESTS=true: monitors (and webhooks) may reach
+  #   addresses on the local network, such as the NAS itself, the router or
+  #   other devices at home. Upstream blocks them by default because it is
+  #   written for public servers. Only signed-in members can add monitors.
+  plainkit-tianji:
+    image: moonrailgun/tianji:2.2.5
+    container_name: plainkit-tianji
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-tianji-db:
+        condition: service_healthy
+    ports:
+      - "18170:12345"
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+    volumes:
+      - /Volume1/DockerAppData/plainkit-tianji/login:/login
+      - /Volume1/DockerAppData/plainkit-tianji/config:/config
+      - /Volume1/DockerAppData/plainkit-tianji/secrets:/secrets:ro
+    environment:
+      - HOME=/tmp
+      - PORT=12345
+      - ALLOW_OPENAPI=true
+      - DISABLE_ANONYMOUS_TELEMETRY=true
+      - ALLOW_PRIVATE_NETWORK_REQUESTS=true
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        DATABASE_URL="postgresql://tianji:$$(cat /secrets/db_password)@plainkit-tianji-db:5432/tianji"
+        JWT_SECRET="$$(cat /secrets/jwt_secret)"
+        export DATABASE_URL JWT_SECRET
+        [ -s /config/registration.txt ] || printf 'off\n' > /config/registration.txt
+        if grep -qix 'on' /config/registration.txt; then ALLOW_REGISTER=true; else ALLOW_REGISTER=false; fi
+        export ALLOW_REGISTER
+        if [ ! -s /login/admin-password.txt ]; then
+          # Started in a double fork so that it is not left as a zombie.
+          ( ( node -e '
+            const fs = require("fs"), crypto = require("crypto");
+            const base = "http://127.0.0.1:12345";
+            const call = (p, body, tok) => fetch(base + "/trpc/" + p, { method: "POST",
+              headers: Object.assign({ "Content-Type": "application/json" }, tok ? { Authorization: "Bearer " + tok } : {}),
+              body: JSON.stringify(body) });
+            (async () => {
+              for (let i = 0; i < 120; i++) {
+                try { if ((await fetch(base + "/health?db")).ok) break; } catch (e) {}
+                await new Promise((r) => setTimeout(r, 5000));
+              }
+              const login = await call("user.login", { username: "admin", password: "admin" });
+              if (!login.ok) return;
+              const token = (await login.json()).result.data.token;
+              const pw = "Tj-" + crypto.randomBytes(9).toString("hex") + "-9";
+              const ch = await call("user.changePassword", { oldPassword: "admin", newPassword: pw }, token);
+              if (!ch.ok) return;
+              fs.writeFileSync("/login/admin-password.txt", "User: admin\nPassword: " + pw + "\n", { mode: 0o644 });
+            })().catch(() => {});
+          ' >/dev/null 2>&1 & ) & )
+        fi
+        exec sh ./scripts/start-tianji-container.sh
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- 'http://127.0.0.1:12345/health?db' > /dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18170
+    protocol: http
