@@ -15,10 +15,10 @@ services:
   #   file is new or changed it sets user name and password of the first
   #   administrator in the database (with the upstream models and bcrypt)
   #   before gunicorn starts. Self-registration stays off (upstream default).
-  plainkit-domain-admin:
+  plainkit-domain-monitor:
     image: mouday/domain-admin:v1.6.80
-    container_name: plainkit-domain-admin
-    hostname: plainkit-domain-admin
+    container_name: plainkit-domain-monitor
+    hostname: plainkit-domain-monitor
     restart: unless-stopped
     user: "1000:1000"
     read_only: true
@@ -32,9 +32,9 @@ services:
     ports:
       - "18192:8000"
     volumes:
-      - /Volume1/DockerAppData/plainkit-domain-admin/database:/app/database
-      - /Volume1/DockerAppData/plainkit-domain-admin/logs:/app/logs
-      - /Volume1/DockerAppData/plainkit-domain-admin/login:/login
+      - /Volume1/DockerAppData/plainkit-domain-monitor/database:/app/database
+      - /Volume1/DockerAppData/plainkit-domain-monitor/logs:/app/logs
+      - /Volume1/DockerAppData/plainkit-domain-monitor/login:/login
     environment:
       - HOME=/tmp
       - TZ=UTC
@@ -98,7 +98,7 @@ services:
         unset PW RES
         exec gunicorn --bind 0.0.0.0:8000 --timeout 120 domain_admin.main:app
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O - http://plainkit-domain-admin:8000/api/getSystemVersion | grep -q version"]
+      test: ["CMD-SHELL", "wget -q -O - http://plainkit-domain-monitor:8000/api/getSystemVersion | grep -q version"]
       interval: 30s
       timeout: 10s
       retries: 5

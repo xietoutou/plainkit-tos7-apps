@@ -1,6 +1,6 @@
 # Domain Admin 1.6.80 for TOS 7: test report
 
-Package: `plainkit-domain-admin` (x86_64 and aarch64). Image, used unmodified and pulled from Docker Hub for amd64
+Package: `plainkit-domain-monitor` (x86_64 and aarch64). Image, used unmodified and pulled from Docker Hub for amd64
 and arm64:
 
 - `mouday/domain-admin:v1.6.80`: the Docker image of Domain Admin (MIT), published by the author of the project
@@ -15,7 +15,7 @@ was added for this test.
 
 ## Packaging notes
 
-- One container, `plainkit-domain-admin`. Port 18192 to 8000, where gunicorn serves the API and the web pages.
+- One container, `plainkit-domain-monitor`. Port 18192 to 8000, where gunicorn serves the API and the web pages.
 - It runs as `1000:1000` with all capabilities dropped, `no-new-privileges` and a read-only root file system.
   `/tmp` and `/app/temp` (exports, uploads for imports) are tmpfs. The image runs as root by default, nothing in
   the app needs it. `TZ=UTC`, `APP_MODE=production`.

@@ -18,13 +18,13 @@ Packaged by PlainKit. Support and feedback: https://github.com/xietoutou/plainki
 | Permission | Justification |
 |---|---|
 | Network: Port `18192` | Web UI access (container port mapped to host port 18192) |
-| File System: `DockerAppData/plainkit-domain-admin/` | Runtime data storage |
+| File System: `DockerAppData/plainkit-domain-monitor/` | Runtime data storage |
 | User: `1000:1000` (non-root) | Isolated service execution |
 | Shared Folder: None | No user data access required |
 
 ## Runtime files
 
-All runtime data is written under `/Volume<N>/DockerAppData/plainkit-domain-admin/`:
+All runtime data is written under `/Volume<N>/DockerAppData/plainkit-domain-monitor/`:
 
 - `database -> /app/database (the SQLite database database.db, the ACME account and cache, and .plainkit with the secret key for sign-in tokens and the checksum of the applied credentials)`
 - `logs -> /app/logs (Domain Admin logs)`
