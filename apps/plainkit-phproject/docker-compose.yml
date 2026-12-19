@@ -1,0 +1,267 @@
+version: "3.8"
+
+services:
+  plainkit-phproject-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-phproject-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-phproject/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-phproject/login:/login
+    # Random database passwords on the first start, and the admin login file
+    # when it is missing.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        umask 022
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Phproject (http://NAS-IP:18202)\nUsername: admin\nPassword: Ph-%s\n' "$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt.new
+          mv /login/admin-password.txt.new /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-phproject-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-phproject-db
+    restart: unless-stopped
+    user: "1000:1000"
+    stop_grace_period: 1m
+    depends_on:
+      plainkit-phproject-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-phproject/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-phproject/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=phproject
+      - MARIADB_USER=phproject
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+
+  # Runs before the app, from the app image, as uid 1000:
+  # - Phproject keeps its settings file (config.php), uploads, cache and log
+  #   inside its program folder. That folder is the app/ volume: the program
+  #   is copied in from the image when the image's files differ from the last
+  #   copy (first start or a new image); config.php, uploads/ and log/ stay.
+  # - On the first start the upstream command line installer creates the
+  #   tables and the account admin, with public sign-up turned off.
+  # - config.php is then written at every start from the secrets. Its address
+  #   (site.url, used in links and e-mails) is taken from each request, so the
+  #   app works under any IP or name of the NAS.
+  # - When the Password line of login/admin-password.txt was changed, it
+  #   becomes the password of admin (bcrypt, as the app stores it). A password
+  #   changed in Phproject stays until the file changes.
+  plainkit-phproject-init:
+    image: alanaktion/phproject:apache-1.8.10
+    container_name: plainkit-phproject-init
+    restart: unless-stopped
+    # The image stops Apache with SIGWINCH, this container is a shell.
+    stop_signal: SIGTERM
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-phproject-db:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-phproject/app:/pk/app
+      - /Volume1/DockerAppData/plainkit-phproject/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-phproject/login:/login:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        # Program, settings and uploads are for uid 1000 only.
+        umask 077
+        A=/var/www/html
+        P=/pk/app
+        SUM="$$(cd $$A && find . -type f ! -path './uploads/*' ! -path './tmp/*' ! -path './log/*' -exec md5sum {} + | sort | md5sum | cut -c1-32)"
+        if [ "$$SUM" != "$$(cat $$P/.plainkit-copied 2>/dev/null)" ]; then
+          find $$P -mindepth 1 -maxdepth 1 ! -name config.php ! -name uploads ! -name log ! -name tmp -exec rm -rf {} +
+          find $$P/tmp -mindepth 1 -exec rm -rf {} + 2>/dev/null || true
+          cp -R $$A/. $$P/
+          # Upstream bug (1.8.9, 1.8.10): the page of a task without an assignee fails with
+          # "Undefined variable $$owner_id" (a warning under PHP 8, which the framework turns into an
+          # error). The template gets a default for the missing variable.
+          sed -i 's/?? @owner_id\([) ]\)/?? (@owner_id ?? null)\1/g' $$P/app/view/issues/edit-form.html
+          # The themes load their fonts from Google Fonts at every page view; the lines are removed so
+          # nothing goes to Google and the pages use the fonts of the device (Helvetica, Arial).
+          sed -i 's#@import url("https://fonts\.googleapis\.com/[^"]*");##g' $$P/css/*.css
+          echo "$$SUM" > $$P/.plainkit-copied
+          echo "PlainKit: program files copied from the image"
+        fi
+        mkdir -p $$P/uploads $$P/log $$P/tmp/cache
+        DBPW="$$(tr -d '\r\n' < /secrets/db_password)"
+        cd $$P
+        if [ ! -s config.php ]; then
+          for i in $$(seq 1 60); do
+            php -r 'try { new PDO("mysql:host=plainkit-phproject-db;port=3306;dbname=phproject", "phproject", trim(file_get_contents("/secrets/db_password"))); } catch (Throwable $$e) { exit(1); }' && break
+            sleep 5
+          done
+          # The admin password given here is replaced right after from the login file.
+          php install.php --site-url=http://localhost:18202/ --site-name=Phproject --timezone=Etc/UTC \
+            --disable-registration --db-host=plainkit-phproject-db --db-port=3306 --db-user=phproject \
+            --db-password="$$DBPW" --db-name=phproject --admin-username=admin --admin-email=admin@example.com \
+            --admin-password="$$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; }
+          test -s config.php
+          # The installer's --disable-registration flag is read as "off" (PHP getopt gives false for a
+          # flag), so public sign-up would stay open: turn it off here once. It can be turned on again
+          # under Administration.
+          cat > /tmp/no-signup.php <<'EOF'
+        <?php
+        $$db = new PDO('mysql:host=plainkit-phproject-db;port=3306;dbname=phproject', 'phproject',
+            trim(file_get_contents('/secrets/db_password')), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $$db->exec("UPDATE config SET value = '0' WHERE attribute = 'site.public_registration'");
+        exit($$db->query("SELECT value FROM config WHERE attribute = 'site.public_registration'")->fetchColumn() === '0' ? 0 : 1);
+        EOF
+          php /tmp/no-signup.php
+          echo "PlainKit: Phproject installed, public sign-up turned off"
+        fi
+        cat > config.php.new <<EOF
+        <?php
+        // Written by the PlainKit package at every start, changes here are replaced.
+        \$$plainkitHost = (string) (\$$_SERVER['HTTP_HOST'] ?? '');
+        return [
+            'db.engine' => 'mysql',
+            'db.host' => 'plainkit-phproject-db',
+            'db.port' => 3306,
+            'db.user' => 'phproject',
+            'db.pass' => '$$DBPW',
+            'db.name' => 'phproject',
+            // The address the browser used, so the app works under any IP or name of the NAS.
+            'site.url' => preg_match('/^([A-Za-z0-9-]+\.)*[A-Za-z0-9-]+(:[0-9]{1,5})?\$$|^\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?\$$/', \$$plainkitHost)
+                ? ((((\$$_SERVER['HTTPS'] ?? '') === 'on' || (\$$_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') ? 'https://' : 'http://') . \$$plainkitHost . '/')
+                : 'http://localhost:18202/',
+        ];
+        EOF
+        mv config.php.new config.php
+        cat > /tmp/admin-password.php <<'EOF'
+        <?php
+        $$f = @file_get_contents('/login/admin-password.txt');
+        if ($$f === false || !preg_match('/^Password: *(.*?)\r?$$/m', $$f, $$m) || strlen($$m[1]) < 8) {
+            echo "PlainKit: login/admin-password.txt needs a Password line with at least 8 characters\n";
+            exit(0);
+        }
+        $$pw = $$m[1];
+        $$state = '/pk/app/uploads/.plainkit-admin-password';
+        $$h = hash('sha256', $$pw);
+        if (@file_get_contents($$state) === $$h) {
+            exit(0);
+        }
+        try {
+            $$db = new PDO('mysql:host=plainkit-phproject-db;port=3306;dbname=phproject;charset=utf8mb4', 'phproject',
+                trim(file_get_contents('/secrets/db_password')), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $$row = $$db->query('SELECT password, salt FROM user WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
+        } catch (Throwable $$e) {
+            exit(2);
+        }
+        if ($$row === false) {
+            exit(2);
+        }
+        if (!($$row['salt'] === 'bcrypt' && password_verify($$pw, (string) $$row['password']))) {
+            $$db->prepare("UPDATE user SET password = ?, salt = 'bcrypt', reset_token = NULL WHERE id = 1")
+                ->execute([password_hash($$pw, PASSWORD_BCRYPT)]);
+            echo "PlainKit: the admin password was set from login/admin-password.txt\n";
+        }
+        file_put_contents($$state, $$h);
+        echo "PlainKit: admin account ready\n";
+        EOF
+        for i in $$(seq 1 60); do
+          if php /tmp/admin-password.php; then break; fi
+          sleep 5
+        done
+        touch /tmp/done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /tmp/done"]
+      interval: 5s
+      timeout: 5s
+      retries: 120
+      start_period: 10s
+
+  # Phproject (PHP with Apache). Runs as uid 1000 on a read-only root file
+  # system. A non-root Apache cannot listen on port 80, so a copy of the
+  # Apache configuration is made in /tmp with port 8080. PHP takes uploads up
+  # to 128 MB (the size allowed for attachments is set in the app's
+  # Administration page).
+  plainkit-phproject:
+    image: alanaktion/phproject:apache-1.8.10
+    container_name: plainkit-phproject
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-phproject-init:
+        condition: service_healthy
+    ports:
+      - "18202:8080"
+    tmpfs:
+      - /tmp:mode=1777
+      - /run/apache2:mode=1777
+      - /var/lock/apache2:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-phproject/app:/var/www/html
+    environment:
+      - PHP_INI_SCAN_DIR=:/tmp/php-conf.d
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        rm -rf /tmp/apache2 && cp -a /etc/apache2 /tmp/apache2
+        sed -i 's/^Listen 80$$/Listen 8080/' /tmp/apache2/ports.conf
+        sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-available/000-default.conf
+        echo 'ServerName localhost' >> /tmp/apache2/apache2.conf
+        mkdir -p /tmp/php-conf.d
+        printf 'upload_max_filesize = 128M\npost_max_size = 130M\nexpose_php = Off\n' > /tmp/php-conf.d/zz-plainkit.ini
+        # Uploaded files and the cache are for uid 1000 only.
+        umask 077
+        exec docker-php-entrypoint apache2-foreground -d /tmp/apache2
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/login"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18202
+    protocol: http
