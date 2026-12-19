@@ -1,0 +1,167 @@
+version: "3.8"
+
+services:
+  plainkit-thunderdome-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-thunderdome-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-thunderdome/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-thunderdome/tools:/tools
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for s in db_password cookie_hashkey aes_hashkey; do
+          [ -s /secrets/$$s ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$s
+        done
+        cat > /secrets/config.yaml.new <<YAML
+        http:
+          domain: ""
+          cookie_hashkey: "$$(cat /secrets/cookie_hashkey)"
+        config:
+          aes_hashkey: "$$(cat /secrets/aes_hashkey)"
+        db:
+          pass: "$$(cat /secrets/db_password)"
+        YAML
+        mv /secrets/config.yaml.new /secrets/config.yaml
+        umask 022
+        cp /bin/busybox /tools/busybox.new && chmod 755 /tools/busybox.new && mv /tools/busybox.new /tools/busybox
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/config.yaml && test -x /tools/busybox"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-thunderdome-db:
+    image: postgres:17.12-alpine3.25
+    container_name: plainkit-thunderdome-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-thunderdome-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-thunderdome/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-thunderdome/secrets:/secrets:ro
+    environment:
+      - POSTGRES_USER=thunderdome
+      - POSTGRES_DB=thunderdome
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+      - PGDATA=/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U thunderdome -d thunderdome"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-thunderdome:
+    image: stevenweathers/thunderdome-planning-poker:v5.49.1
+    container_name: plainkit-thunderdome
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-thunderdome-db:
+        condition: service_healthy
+    ports:
+      - "18199:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-thunderdome/secrets:/etc/thunderdome:ro
+      - /Volume1/DockerAppData/plainkit-thunderdome/tools:/tools:ro
+    environment:
+      - DB_HOST=plainkit-thunderdome-db
+      - DB_USER=thunderdome
+      - DB_NAME=thunderdome
+      - COOKIE_SECURE=false
+      - HTTP_SECURE_PROTOCOL=false
+      - SMTP_ENABLED=false
+      - CONFIG_AVATAR_SERVICE=goadorable
+      - CONFIG_ALLOW_REGISTRATION=false
+      - CONFIG_ALLOW_GUESTS=false
+    healthcheck:
+      test: ["CMD", "/tools/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  plainkit-thunderdome-init:
+    image: postgres:17.12-alpine3.25
+    container_name: plainkit-thunderdome-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-thunderdome:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-thunderdome/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-thunderdome/login:/login
+    environment:
+      - PGHOST=plainkit-thunderdome-db
+      - PGUSER=thunderdome
+      - PGDATABASE=thunderdome
+    command:
+      - sh
+      - -c
+      - |
+        PGPASSWORD="$$(cat /secrets/db_password)"
+        export PGPASSWORD
+        until psql -qtA -c 'SELECT 1 FROM thunderdome.auth_credential LIMIT 0' >/dev/null 2>&1; do sleep 5; done
+        while [ ! -s /login/admin-password.txt ]; do
+          PW="Td-$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          if psql -qtA -v ON_ERROR_STOP=1 -v email=admin@thunderdome.lan -v pw="$$PW" >/dev/null <<'SQL'
+        SET client_min_messages = warning;
+        CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;
+        BEGIN;
+        SELECT thunderdome.user_register('Admin', :'email', public.crypt(:'pw', public.gen_salt('bf', 10)), 'ADMIN')
+          WHERE NOT EXISTS (SELECT 1 FROM thunderdome.users WHERE lower(email) = lower(:'email'));
+        UPDATE thunderdome.users SET type = 'ADMIN', verified = true, disabled = false, updated_date = NOW()
+          WHERE lower(email) = lower(:'email');
+        UPDATE thunderdome.auth_credential SET password = public.crypt(:'pw', public.gen_salt('bf', 10)),
+          verified = true, mfa_enabled = false, updated_date = NOW() WHERE lower(email) = lower(:'email');
+        DELETE FROM thunderdome.user_mfa WHERE user_id IN (SELECT id FROM thunderdome.users WHERE lower(email) = lower(:'email'));
+        DELETE FROM thunderdome.user_session WHERE user_id IN (SELECT id FROM thunderdome.users WHERE lower(email) = lower(:'email'));
+        COMMIT;
+        SQL
+          then
+            printf 'Thunderdome (http://NAS-IP:18199)\nEmail: admin@thunderdome.lan\nPassword: %s\n' "$$PW" > /login/admin-password.txt.new
+            chmod 644 /login/admin-password.txt.new && mv /login/admin-password.txt.new /login/admin-password.txt
+            echo "Admin account ready, see login/admin-password.txt"
+          else
+            echo "Could not set up the admin account, trying again in 30 seconds" >&2
+            sleep 30
+          fi
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18199
+    protocol: http
