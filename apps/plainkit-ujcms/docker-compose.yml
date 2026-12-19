@@ -1,0 +1,158 @@
+version: "3.8"
+
+services:
+  # On the first start: the database passwords, the keys of this install and
+  # the first admin password. They are written once into keys/, one file per
+  # setting (UJCMS reads that folder as /run/secrets), and are never changed
+  # afterwards: ujcms.data-secret-key encrypts stored data and
+  # ujcms.password-pepper is part of every password hash, so both must stay
+  # the same for the life of the site. The login file is written when it is
+  # missing.
+  plainkit-ujcms-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-ujcms-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ujcms/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-ujcms/keys:/keys
+      - /Volume1/DockerAppData/plainkit-ujcms/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        rnd() { head -c "$$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+        [ -s /secrets/db_password ] || rnd 24 > /secrets/db_password
+        [ -s /secrets/db_root_password ] || rnd 24 > /secrets/db_root_password
+        [ -s /keys/spring.datasource.password ] || cat /secrets/db_password > /keys/spring.datasource.password
+        [ -s /keys/ujcms.data-secret-key ] || rnd 8 > /keys/ujcms.data-secret-key
+        [ -s /keys/ujcms.password-pepper ] || rnd 24 > /keys/ujcms.password-pepper
+        [ -s /keys/jwt.secret ] || rnd 32 > /keys/jwt.secret
+        [ -s /keys/captcha.secret ] || rnd 16 > /keys/captcha.secret
+        [ -s /keys/ujcms.download-secret ] || rnd 16 > /keys/ujcms.download-secret
+        [ -s /keys/ujcms.install.admin.password ] || printf 'Uj-%s' "$$(rnd 10)" > /keys/ujcms.install.admin.password
+        umask 022
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'UJCMS console (http://NAS-IP:18207/cp/)\nUsername: admin\nPassword: %s\n' "$$(cat /keys/ujcms.install.admin.password)" > /login/admin-password.txt.new
+          mv /login/admin-password.txt.new /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /keys/ujcms.install.admin.password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-ujcms-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-ujcms-db
+    restart: unless-stopped
+    user: "1000:1000"
+    stop_grace_period: 1m
+    depends_on:
+      plainkit-ujcms-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ujcms/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-ujcms/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=ujcms
+      - MARIADB_USER=ujcms
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+      # The same time zone as the app (the UJCMS image uses Asia/Shanghai).
+      - TZ=Asia/Shanghai
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+
+  # UJCMS (Java, port 8080). Runs as uid 1000 on a read-only root file
+  # system with the upstream entrypoint: on the first start it copies the
+  # web files (themes, console, uploads, search index) into static/, and
+  # after an image update it replaces only the console files there.
+  # An empty database is installed without the setup wizard
+  # (UJCMS_INSTALL_AUTO): a sample site and the admin account with the
+  # password from keys/. The Java heap is limited to 512 MB. The class
+  # data archive in cds/ (written when the app stops) makes later starts
+  # about three times faster.
+  plainkit-ujcms:
+    image: dromara/ujcms:13.3.1
+    container_name: plainkit-ujcms
+    restart: unless-stopped
+    # On stop Java writes the class data archive, which can take more than the
+    # default 10 s on a slow NAS.
+    stop_grace_period: 1m
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-ujcms-db:
+        condition: service_healthy
+    ports:
+      - "18207:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ujcms/static:/ujcms/static
+      - /Volume1/DockerAppData/plainkit-ujcms/cds:/ujcms/cds
+      - /Volume1/DockerAppData/plainkit-ujcms/keys:/run/secrets:ro
+    environment:
+      - UJCMS_DB_HOST=plainkit-ujcms-db
+      - UJCMS_DB_PORT=3306
+      - UJCMS_DB_NAME=ujcms
+      - UJCMS_DB_USER=ujcms
+      - UJCMS_INSTALL_AUTO=true
+      - UJCMS_INSTALL_ADMIN_USERNAME=admin
+      - UJCMS_INSTALL_SITES_0_NAME=我的网站
+      # The port of the site address (sitemap, feeds, links in mails). The
+      # host name stays localhost until you enter the address of your NAS
+      # (Settings, Site settings, Domain).
+      - UJCMS_INSTALL_SITES_0_PORT=18207
+      - JAVA_TOOL_OPTIONS=-Xmx512m -XX:+UseSerialGC
+    # Runs after the upstream entrypoint has copied the web files. Once, on
+    # the first start: the footer settings of the bundled theme come with the
+    # company name and the ICP and police filing numbers of the UJCMS
+    # developer (and an image from beian.gov.cn on every page). Their
+    # defaults are emptied, so the footer shows the site name and no filing
+    # line until you enter your own (Design, Theme, Settings). Then the
+    # command of the image is started.
+    command:
+      - sh
+      - -c
+      - |
+        M=static/themes/1/default/theme.manifest.json
+        if [ -f "$$M" ] && [ ! -e static/.plainkit-footer-cleared ]; then
+          sed -i -e 's/"default": "南昌蓝智科技有限公司"/"default": ""/' -e 's/"default": "赣ICP备12001124号"/"default": ""/' -e 's/"default": "赣公网安备 36010402000389号"/"default": ""/' -e 's/"default": "36010402000389"/"default": ""/' "$$M"
+          touch static/.plainkit-footer-cleared
+          echo "PlainKit: sample footer settings of the theme cleared"
+        fi
+        exec java -XX:+UseCompactObjectHeaders -XX:+ExitOnOutOfMemoryError -XX:+AutoCreateSharedArchive -XX:SharedArchiveFile=/ujcms/cds/ujcms.jsa -cp 'ujcms.jar:ext/*' com.ujcms.cms.starter.Application
+    healthcheck:
+      # Healthy when the app is up and the first install has finished (the
+      # install token file is removed when it is done).
+      test: ["CMD-SHELL", "test ! -e /ujcms/static/WEB-INF/install-token.txt && curl -fsS -o /dev/null http://127.0.0.1:8080/actuator/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 40
+      start_period: 300s
+
+x-app-meta:
+  web:
+    port: 18207
+    protocol: http
