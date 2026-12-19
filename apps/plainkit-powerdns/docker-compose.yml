@@ -1,0 +1,156 @@
+version: "3.8"
+
+services:
+  # Creates the session key and the first admin password on the first start,
+  # writes the login file when it is missing, then idles.
+  plainkit-powerdns-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-powerdns-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-powerdns/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-powerdns/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/session_key ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/session_key
+        [ -s /secrets/admin_password ] || printf 'Pd-%s' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /secrets/admin_password
+        umask 022
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Poweradmin (http://NAS-IP:18204)\nUsername: admin\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt.new
+          mv /login/admin-password.txt.new /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/session_key && test -s /secrets/admin_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # Poweradmin web interface. On the first start it creates the SQLite
+  # database with the PowerDNS and Poweradmin tables. The admin account is
+  # created only while the database has no user at all, so a renamed or
+  # deleted admin is never brought back.
+  plainkit-powerdns:
+    image: poweradmin/poweradmin:4.5.1
+    container_name: plainkit-powerdns
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-powerdns-secrets:
+        condition: service_healthy
+    ports:
+      - "18204:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-powerdns/db:/db
+      - /Volume1/DockerAppData/plainkit-powerdns/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+      - /var/caddy:uid=1000,gid=1000,mode=0700
+    environment:
+      - DB_TYPE=sqlite
+      - DB_FILE=/db/pdns.db
+      - PDNS_VERSION=50
+      - PA_CONFIG_PATH=/tmp/config/settings.php
+      - SERVER_PORT=8080
+      - PA_SESSION_KEY__FILE=/secrets/session_key
+      - PA_MAIL_ENABLED=false
+      - DNS_NS1=ns1.home.arpa
+      - DNS_NS2=ns2.home.arpa
+      - DNS_HOSTMASTER=hostmaster.home.arpa
+      - PA_DNS_TTL=3600
+      - PA_DNS_SOA_MINIMUM=3600
+      - PA_DNS_ZONE_TYPE_DEFAULT=NATIVE
+    entrypoint:
+      - sh
+      - -c
+      - |
+        umask 077
+        n=0
+        if [ -s /db/pdns.db ]; then
+          n=$$(sqlite3 /db/pdns.db 'SELECT COUNT(*) FROM users;' 2>/dev/null || echo 0)
+        fi
+        if [ "$$n" = 0 ]; then
+          export PA_CREATE_ADMIN=1
+          export PA_ADMIN_PASSWORD="$$(cat /secrets/admin_password)"
+        fi
+        exec /usr/local/bin/docker-entrypoint.sh frankenphp run --config /etc/caddy/Caddyfile
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/ && test -s /db/pdns.db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # PowerDNS Authoritative Server, reading the zones from the same SQLite
+  # database. DNS is served on port 18205 TCP and UDP of the NAS.
+  # - The zone cache is off and the caches last 10 s, so a zone or record
+  #   added in Poweradmin is answered within seconds (Poweradmin writes to
+  #   the database, the zone cache would only see new zones after 5 minutes).
+  # - security-poll-suffix is empty: no version check query to powerdns.com.
+  plainkit-powerdns-dns:
+    image: powerdns/pdns-auth-50:5.0.11
+    container_name: plainkit-powerdns-dns
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-powerdns:
+        condition: service_healthy
+    ports:
+      - "18205:5300/tcp"
+      - "18205:5300/udp"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-powerdns/db:/db
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+    entrypoint:
+      - /usr/bin/tini
+      - --
+      - /usr/local/sbin/pdns_server
+    command:
+      - --disable-syslog
+      - --guardian=no
+      - --write-pid=no
+      - --socket-dir=/tmp
+      - --launch=gsqlite3
+      - --gsqlite3-database=/db/pdns.db
+      - --gsqlite3-dnssec=yes
+      - --local-address=0.0.0.0
+      - --local-port=5300
+      - --loglevel=4
+      - --security-poll-suffix=
+      - --zone-cache-refresh-interval=0
+      - --cache-ttl=10
+      - --query-cache-ttl=10
+      - --negquery-cache-ttl=10
+    healthcheck:
+      test: ["CMD", "pdns_control", "--socket-dir=/tmp", "rping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+x-app-meta:
+  web:
+    port: 18204
+    protocol: http
