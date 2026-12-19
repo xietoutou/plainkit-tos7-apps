@@ -1,0 +1,159 @@
+version: "3.8"
+
+services:
+  plainkit-pixtale-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-pixtale-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-pixtale/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-pixtale/login:/login
+    # A random key for the sign-in tokens on the first start, and the admin
+    # login file when it is missing.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/jwt_secret ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/jwt_secret
+        umask 022
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Pixtale (http://NAS-IP:18203)\nUsername: admin\nPassword: Px-%s\n' "$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt.new
+          mv /login/admin-password.txt.new /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/jwt_secret && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # Runs before the app, from the app image, as uid 1000. Pixtale creates the
+  # account from ADMIN and PASSWORD only when it does not exist yet. So when
+  # the Password line of login/admin-password.txt was changed, this step sets
+  # it on that account in the database (salted SHA-256, the way Pixtale stores
+  # passwords). A password changed in Pixtale stays until the file changes.
+  plainkit-pixtale-init:
+    image: aslost/pixtale:2.2.2
+    container_name: plainkit-pixtale-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-pixtale-secrets:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-pixtale/data:/app/data
+      - /Volume1/DockerAppData/plainkit-pixtale/login:/login:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        cat > /tmp/admin-password.js <<'EOF'
+        const fs = require('fs');
+        const crypto = require('crypto');
+        const f = fs.readFileSync('/login/admin-password.txt', 'utf8');
+        const user = (f.match(/^Username: *(.*?)\r?$$/m) || [])[1];
+        const pw = (f.match(/^Password: *(.*?)\r?$$/m) || [])[1];
+        if (!user || !pw || pw.length < 8) {
+          console.log('PlainKit: login/admin-password.txt needs a Username line and a Password line with at least 8 characters');
+          process.exit(0);
+        }
+        const dbFile = '/app/data/pixtale.sqlite';
+        const state = '/app/data/.plainkit-admin-password';
+        const h = crypto.createHash('sha256').update(user + '\n' + pw).digest('hex');
+        if (!fs.existsSync(dbFile)) {
+          console.log('PlainKit: first start, Pixtale creates the account ' + user + ' from the login file');
+          process.exit(0);
+        }
+        if (fs.existsSync(state) && fs.readFileSync(state, 'utf8') === h) process.exit(0);
+        const Database = require('/app/node_modules/better-sqlite3');
+        const db = new Database(dbFile);
+        db.pragma('busy_timeout = 10000');
+        const row = db.prepare('SELECT user_id, password, salt FROM user WHERE username = ?').get(user);
+        const hashOf = (salt) => crypto.createHash('sha256').update(salt + pw).digest('base64');
+        if (row && hashOf(row.salt) !== row.password) {
+          const salt = crypto.randomBytes(16).toString('base64');
+          db.prepare('UPDATE user SET password = ?, salt = ? WHERE user_id = ?').run(hashOf(salt), salt, row.user_id);
+          console.log('PlainKit: the password of ' + user + ' was set from login/admin-password.txt');
+        }
+        db.close();
+        fs.writeFileSync(state, h, { mode: 0o600 });
+        console.log('PlainKit: account ' + user + ' ready');
+        EOF
+        node /tmp/admin-password.js || echo "PlainKit: setting the password from the login file failed"
+        touch /tmp/done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /tmp/done"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  # Pixtale (Next.js, port 8082). Runs as uid 1000 (node) on a read-only root
+  # file system. The sign-in key and the account come from the secrets and the
+  # login file, read by a shell line right before the app starts, so they are
+  # not in the container settings. HOSTNAME=0.0.0.0 makes the Next.js server
+  # listen on all addresses (Docker sets HOSTNAME to the container name).
+  plainkit-pixtale:
+    image: aslost/pixtale:2.2.2
+    container_name: plainkit-pixtale
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-pixtale-init:
+        condition: service_healthy
+    ports:
+      - "18203:8082"
+    tmpfs:
+      - /tmp:mode=1777
+      - /app/.next/cache:uid=1000,gid=1000,mode=700
+    volumes:
+      - /Volume1/DockerAppData/plainkit-pixtale/data:/app/data
+      - /Volume1/DockerAppData/plainkit-pixtale/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-pixtale/login:/login:ro
+    environment:
+      - HOSTNAME=0.0.0.0
+      - NEXT_TELEMETRY_DISABLED=1
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        JWT_SECRET="$$(tr -d '\r\n' < /secrets/jwt_secret)"
+        ADMIN="$$(sed -n 's/^Username: *//p' /login/admin-password.txt | head -n 1 | tr -d '\r')"
+        PASSWORD="$$(sed -n 's/^Password: *//p' /login/admin-password.txt | head -n 1 | tr -d '\r')"
+        export JWT_SECRET ADMIN PASSWORD
+        umask 077
+        exec docker-entrypoint.sh node server.js
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8082/auth || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18203
+    protocol: http
