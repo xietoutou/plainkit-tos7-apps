@@ -131,6 +131,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [beancount-gs](apps/plainkit-beancount-gs) | [BaoXuebin/beancount-gs](https://github.com/BaoXuebin/beancount-gs) | MIT | 18196 |
 | [Ultimate CA Manager](apps/plainkit-ultimate-ca-manager) | [NeySlim/ultimate-ca-manager](https://github.com/NeySlim/ultimate-ca-manager) | AGPL-3.0 | 18197 |
 | [Thunderdome](apps/plainkit-thunderdome) | [StevenWeathers/thunderdome-planning-poker](https://github.com/StevenWeathers/thunderdome-planning-poker) | Apache-2.0 | 18199 |
+| [GROWI](apps/plainkit-growi) | [growilabs/growi](https://github.com/growilabs/growi) | MIT | 18200 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

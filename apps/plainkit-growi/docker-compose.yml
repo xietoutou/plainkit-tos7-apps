@@ -1,0 +1,194 @@
+version: "3.8"
+
+services:
+  plainkit-growi-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-growi-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-growi/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-growi/login:/login
+      - /Volume1/DockerAppData/plainkit-growi/tools:/tools
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/mongo_password ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/mongo_password
+        [ -s /secrets/mongo_keyfile ] || head -c 600 /dev/urandom | base64 | tr -d '\n' > /secrets/mongo_keyfile
+        [ -s /secrets/password_seed ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/password_seed
+        umask 022
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'GROWI (http://NAS-IP:18200)\nUsername: admin\nPassword: Gw-%s\n' "$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt.new
+          mv /login/admin-password.txt.new /login/admin-password.txt
+        fi
+        umask 077
+        PW="$$(sed -n 's/^Password: *//p' /login/admin-password.txt | tr -d '\r')"
+        {
+          echo "MONGO_URI=mongodb://growi:$$(cat /secrets/mongo_password)@plainkit-growi-db:27017/growi?authSource=admin&replicaSet=rs0"
+          echo "PASSWORD_SEED=$$(cat /secrets/password_seed)"
+          echo "AUTO_INSTALL_ADMIN_USERNAME=admin"
+          echo "AUTO_INSTALL_ADMIN_NAME=Admin"
+          echo "AUTO_INSTALL_ADMIN_EMAIL=admin@growi.lan"
+          echo "AUTO_INSTALL_ADMIN_PASSWORD=$$PW"
+        } > /secrets/growi.env.new
+        mv /secrets/growi.env.new /secrets/growi.env
+        umask 022
+        cp /bin/busybox /tools/busybox.new && chmod 755 /tools/busybox.new && mv /tools/busybox.new /tools/busybox
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/growi.env && test -s /secrets/mongo_keyfile && test -x /tools/busybox"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # GROWI needs MongoDB as a replica set (it uses change streams). This is a
+  # single-member set; the health check initiates it on the first start.
+  plainkit-growi-db:
+    image: mongo:8.0.40-noble
+    container_name: plainkit-growi-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-growi-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-growi/db:/data/db
+      - /Volume1/DockerAppData/plainkit-growi/configdb:/data/configdb
+      - /Volume1/DockerAppData/plainkit-growi/secrets:/secrets:ro
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=growi
+      - MONGO_INITDB_ROOT_PASSWORD_FILE=/secrets/mongo_password
+    command: ["mongod", "--quiet", "--replSet", "rs0", "--keyFile", "/secrets/mongo_keyfile", "--bind_ip_all"]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet -u growi -p \"$$(cat /secrets/mongo_password)\" --authenticationDatabase admin --eval \"try { rs.status().ok } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'plainkit-growi-db:27017'}]}).ok }\" | grep -q 1"]
+      interval: 15s
+      timeout: 15s
+      retries: 10
+      start_period: 40s
+
+  plainkit-growi-init:
+    image: mongo:8.0.40-noble
+    container_name: plainkit-growi-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-growi-db:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-growi/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-growi/login:/login:ro
+    environment:
+      - HOME=/tmp
+    command:
+      - bash
+      - -c
+      - |
+        CONNECT='
+          const fs = require("fs"), crypto = require("crypto");
+          const pw = fs.readFileSync("/secrets/mongo_password", "utf8").trim();
+          const g = connect("mongodb://growi:" + pw + "@plainkit-growi-db:27017/growi?authSource=admin&replicaSet=rs0");
+        '
+        # Before the app starts: sign-up is closed on a new install (an admin
+        # can open it later), and the admin password follows
+        # login/admin-password.txt when the file was changed.
+        until mongosh --nodb --quiet --eval "$$CONNECT"'
+          const seed = fs.readFileSync("/secrets/password_seed", "utf8").trim();
+          const m = fs.readFileSync("/login/admin-password.txt", "utf8").match(/^Password: *(.*?)\r?$$/m);
+          g.configs.updateOne({ key: "security:registrationMode" },
+            { $$setOnInsert: { key: "security:registrationMode", value: JSON.stringify("Closed") } }, { upsert: true });
+          if (m && m[1].length >= 8) {
+            const h = crypto.createHash("sha256").update(seed + m[1]).digest("hex");
+            const st = g.plainkit_state.findOne({ _id: "admin-password" });
+            const u = g.users.findOne({ username: "admin" });
+            if (!st || st.hash !== h) {
+              if (u && u.password !== h) {
+                g.users.updateOne({ _id: u._id }, { $$set: { password: h, status: 2 } });
+                g.sessions.deleteMany({ session: { $$regex: u._id.toString() } });
+                print("PlainKit: the admin password was set from login/admin-password.txt");
+              }
+              g.plainkit_state.updateOne({ _id: "admin-password" }, { $$set: { hash: h } }, { upsert: true });
+            }
+          } else {
+            print("PlainKit: login/admin-password.txt needs a Password line with at least 8 characters");
+          }
+          undefined;
+        '; do sleep 10; done
+        touch /tmp/done
+        # On a new install the app creates the admin as waiting for approval,
+        # because sign-up is closed: activate it once.
+        for i in $$(seq 1 120); do
+          r="$$(mongosh --nodb --quiet --eval "$$CONNECT"'
+            if (g.plainkit_state.findOne({ _id: "admin-activated" })) { print("done") } else {
+              const u = g.users.findOne({ username: "admin" });
+              if (!u) { print("wait") } else {
+                if (u.status !== 2) g.users.updateOne({ _id: u._id }, { $$set: { status: 2 } });
+                g.plainkit_state.updateOne({ _id: "admin-activated" }, { $$set: { at: new Date() } }, { upsert: true });
+                print("PlainKit: admin account ready"); print("done");
+              }
+            }
+          ' 2>/dev/null)"
+          echo "$$r" | grep -v -x -e done -e wait
+          echo "$$r" | grep -q -x done && break
+          sleep 5
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /tmp/done"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  plainkit-growi:
+    image: growilabs/growi:8.0.14
+    container_name: plainkit-growi
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-growi-init:
+        condition: service_healthy
+    ports:
+      - "18200:3000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-growi/data:/data
+      - /Volume1/DockerAppData/plainkit-growi/export:/tmp/page-bulk-export
+      - /Volume1/DockerAppData/plainkit-growi/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-growi/tools:/tools:ro
+    environment:
+      - FILE_UPLOAD=local
+      - OPENTELEMETRY_ENABLED=false
+      - AUTO_INSTALL_GLOBAL_LANG=en_US
+      - DEFAULT_EMAIL_PUBLISHED=false
+      - LOCAL_STRATEGY_PASSWORD_RESET_ENABLED=false
+    entrypoint: ["node", "--env-file=/secrets/growi.env", "/docker-entrypoint.ts"]
+    healthcheck:
+      test: ["CMD", "/tools/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/_api/v3/healthcheck"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18200
+    protocol: http
