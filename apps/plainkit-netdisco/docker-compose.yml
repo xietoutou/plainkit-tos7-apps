@@ -1,0 +1,193 @@
+version: "3.8"
+
+services:
+  # On the first start: the database password, the first admin password, the
+  # Netdisco configuration file (sign-in required) and the login file. Files
+  # that exist are never rewritten, so changes made to them are kept.
+  plainkit-netdisco-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-netdisco-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-netdisco/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-netdisco/config:/config
+      - /Volume1/DockerAppData/plainkit-netdisco/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        [ -s /secrets/admin_password ] || printf 'Nd-%s' "$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /secrets/admin_password
+        if [ ! -s /config/deployment.yml ]; then
+          cat > /config/deployment.yml.new <<EOF
+        # Netdisco settings. Netdisco restarts by itself when this file is saved.
+        # All settings: https://github.com/netdisco/netdisco/wiki/Configuration
+        database:
+          name: 'netdisco'
+          user: 'netdisco'
+          pass: '$$(cat /secrets/db_password)'
+          host: 'plainkit-netdisco-db'
+        # sign-in is required, passwords are stored as salted hashes
+        no_auth: false
+        safe_password_store: true
+        health_path: '/health'
+        # SNMP communities or SNMPv3 users of your switches and routers
+        device_auth:
+          - tag: 'default_v2_readonly'
+            community: 'public'
+            read: true
+            write: false
+        EOF
+          mv /config/deployment.yml.new /config/deployment.yml
+        fi
+        umask 022
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'Netdisco (http://NAS-IP:18206)\nUsername: admin\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt.new
+          mv /login/admin-password.txt.new /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /config/deployment.yml && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-netdisco-db:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-netdisco-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-netdisco-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-netdisco/db:/var/lib/postgresql
+      - /Volume1/DockerAppData/plainkit-netdisco/secrets:/secrets:ro
+    environment:
+      - POSTGRES_USER=netdisco
+      - POSTGRES_DB=netdisco
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netdisco -d netdisco"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # Web interface on port 18206.
+  # Netdisco writes its pid file and web sessions into its home directory,
+  # which is read-only here. NETDISCO_HOME points to /tmp/nd (tmpfs), where
+  # links to the program, MIB, settings and plugin folders of the image are
+  # made, so Netdisco finds everything where it expects it.
+  plainkit-netdisco:
+    image: netdisco/netdisco:2.122001-web
+    container_name: plainkit-netdisco
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-netdisco-backend:
+        condition: service_healthy
+    ports:
+      - "18206:5000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-netdisco/config:/home/netdisco/environments
+    # The web image lacks the empty perl5/lib/perl5/5.44.0/<arch> directories
+    # that local::lib checks for at start-up; it creates them in this tmpfs.
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+      - /home/netdisco/perl5/lib/perl5/5.44.0:uid=1000,gid=1000,mode=0755
+    environment:
+      - NETDISCO_HOME=/tmp/nd
+      # listen on IPv4 only, so a NAS with IPv6 turned off can start it
+      - IPV=4
+    # Two web workers are plenty for a home network and keep memory low.
+    entrypoint:
+      - sh
+      - -c
+      - mkdir -p /tmp/nd && for d in perl5 netdisco-mibs environments nd-site-local; do ln -sfn /home/netdisco/$$d /tmp/nd/$$d; done && exec /home/netdisco/bin/netdisco-web foreground --workers=2
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:5000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Backend: discovers devices over SNMP and runs the scheduled jobs.
+  # On every start it first brings the database schema up to date, loads the
+  # MAC vendor table, and creates the admin account only while no admin
+  # exists yet (the upstream netdisco-updatedb.sh steps).
+  plainkit-netdisco-backend:
+    image: netdisco/netdisco:2.122001-backend
+    container_name: plainkit-netdisco-backend
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-netdisco-db:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-netdisco/config:/home/netdisco/environments
+      - /Volume1/DockerAppData/plainkit-netdisco/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:uid=1000,gid=1000,mode=0700
+    environment:
+      - NETDISCO_HOME=/tmp/nd
+      # four job workers instead of two per CPU core, to keep memory low
+      - NETDISCO_WORKERS_TASKS=4
+      - PGHOST=plainkit-netdisco-db
+      - PGUSER=netdisco
+      - PGDATABASE=netdisco
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        mkdir -p /tmp/nd
+        for d in perl5 netdisco-mibs environments nd-site-local; do ln -sfn /home/netdisco/$$d /tmp/nd/$$d; done
+        export PGPASSWORD="$$(cat /secrets/db_password)"
+        /home/netdisco/bin/netdisco-env /home/netdisco/bin/netdisco-db-deploy
+        psql -X -q -o /dev/null -f /var/lib/postgresql/netdisco-sql/netdisco-lookup-tables.sql
+        if [ -z "$$(psql -X -Atc 'SELECT 1 FROM users WHERE admin LIMIT 1')" ]; then
+          # bcrypt with cost 12, the hash Netdisco itself stores
+          h=$$(/home/netdisco/bin/netdisco-env perl -MDancer::Plugin::Passphrase -e 'local $$/; print passphrase(<STDIN>)->generate({algorithm => q(Bcrypt), cost => 12})->rfc2307' < /secrets/admin_password | tail -n 1)
+          case "$$h" in '{CRYPT}$$2a$$12$$'*) ;; *) echo "PlainKit: could not hash the admin password" >&2; exit 1;; esac
+          psql -X -q -c "INSERT INTO users (username, password, fullname, port_control, admin) VALUES ('admin', '$$h', 'Administrator', true, true)"
+          echo "PlainKit: admin account created"
+        fi
+        if [ -z "$$(psql -X -Atc "SELECT 1 FROM sessions WHERE id = 'dancer_session_cookie_key'")" ]; then
+          psql -X -q -c "INSERT INTO sessions (id, a_session) VALUES ('dancer_session_cookie_key', md5(random()::text))"
+        fi
+        echo "PlainKit: database ready"
+        unset PGPASSWORD
+        exec /home/netdisco/bin/netdisco-backend foreground
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f '^nd2: master' >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18206
+    protocol: http
