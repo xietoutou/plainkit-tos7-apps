@@ -1,0 +1,247 @@
+version: "3.8"
+
+services:
+  plainkit-churchcrm-secrets:
+    image: busybox:1.37.0-musl
+    container_name: plainkit-churchcrm-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-churchcrm/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-churchcrm/login:/login
+    # Random database passwords on the first start, and the admin login file
+    # when it is missing.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        umask 022
+        if [ ! -s /login/admin-password.txt ]; then
+          printf 'ChurchCRM (http://NAS-IP:18201)\nUsername: Admin\nPassword: Cc-%s\n' "$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt.new
+          mv /login/admin-password.txt.new /login/admin-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password && test -s /login/admin-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-churchcrm-db:
+    image: mariadb:11.8.10-noble
+    container_name: plainkit-churchcrm-db
+    restart: unless-stopped
+    user: "1000:1000"
+    stop_grace_period: 1m
+    depends_on:
+      plainkit-churchcrm-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-churchcrm/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-churchcrm/secrets:/secrets:ro
+    environment:
+      - MARIADB_DATABASE=churchcrm
+      - MARIADB_USER=churchcrm
+      - MARIADB_PASSWORD_FILE=/secrets/db_password
+      - MARIADB_ROOT_PASSWORD_FILE=/secrets/db_root_password
+      - MARIADB_AUTO_UPGRADE=1
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+
+  # Runs before the app, from the app image, as uid 1000:
+  # - The app writes to Include/ (Config.php, SystemID.php, cache/) and to
+  #   Images/ (photos, church logo), which are part of the program in the
+  #   image. Both folders are volumes here: the program files are copied in
+  #   from the image at every start (so an update brings the new ones), the
+  #   files the app made stay. The .htaccess files of the other volumes are
+  #   copied too, so Apache keeps denying direct access to them.
+  # - Include/Config.php is written from the secrets at every start. Its
+  #   address ($URL[0], used in links, the portal and PDFs) is taken from each
+  #   request, so the app works under any IP or name of the NAS.
+  # After the app is up: when the Password line of login/admin-password.txt
+  # was changed, it becomes the password of the Admin account (bcrypt, as
+  # the app stores it), its two-factor sign-in is removed and the sign-in
+  # lockouts are cleared. A password changed in ChurchCRM stays until the
+  # file changes.
+  plainkit-churchcrm-init:
+    image: churchcrm/crm:7.9.0-php8-apache
+    container_name: plainkit-churchcrm-init
+    restart: unless-stopped
+    # The image stops Apache with SIGWINCH, this container is a shell.
+    stop_signal: SIGTERM
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-churchcrm-db:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-churchcrm/include:/pk/include
+      - /Volume1/DockerAppData/plainkit-churchcrm/images:/pk/images
+      - /Volume1/DockerAppData/plainkit-churchcrm/logs:/pk/logs
+      - /Volume1/DockerAppData/plainkit-churchcrm/plugins:/pk/plugins
+      - /Volume1/DockerAppData/plainkit-churchcrm/data:/var/lib/churchcrm
+      - /Volume1/DockerAppData/plainkit-churchcrm/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-churchcrm/login:/login:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        A=/var/www/html
+        # Copy only when the program files differ from the last copy (a new
+        # image), so a restart never changes files the running app may read.
+        SUM="$$(find $$A/Include $$A/Images $$A/logs/.htaccess $$A/plugins/community -type f -exec md5sum {} + | sort | md5sum | cut -c1-32)"
+        if [ "$$SUM" != "$$(cat /pk/include/.plainkit-copied 2>/dev/null)" ]; then
+          find /pk/include -mindepth 1 -maxdepth 1 ! -name Config.php ! -name SystemID.php ! -name cache -exec rm -rf {} +
+          cp -R $$A/Include/. /pk/include/
+          cp -R $$A/Images/. /pk/images/
+          cp $$A/logs/.htaccess /pk/logs/.htaccess
+          cp $$A/plugins/community/.htaccess $$A/plugins/community/README.md /pk/plugins/
+          echo "$$SUM" > /pk/include/.plainkit-copied
+          echo "PlainKit: program files copied from the image"
+        fi
+        DBPW="$$(tr -d '\r\n' < /secrets/db_password)"
+        umask 077
+        cat > /pk/include/Config.php.new <<EOF
+        <?php
+        // Written by the PlainKit package at every start, changes here are replaced.
+        \$$sSERVERNAME = 'plainkit-churchcrm-db';
+        \$$dbPort = '3306';
+        \$$sUSER = 'churchcrm';
+        \$$sPASSWORD = '$$DBPW';
+        \$$sDATABASE = 'churchcrm';
+        \$$sRootPath = '';
+        // The address the browser used, so the app works under any IP or name of the NAS.
+        \$$plainkitHost = (string) (\$$_SERVER['HTTP_HOST'] ?? '');
+        \$$URL[0] = preg_match('/^([A-Za-z0-9-]+\.)*[A-Za-z0-9-]+(:[0-9]{1,5})?\$$|^\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?\$$/', \$$plainkitHost)
+            ? ((((\$$_SERVER['HTTPS'] ?? '') === 'on' || (\$$_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') ? 'https://' : 'http://') . \$$plainkitHost . '/')
+            : 'http://localhost:18201/';
+        unset(\$$plainkitHost);
+        error_reporting(E_ERROR);
+        require_once dirname(__FILE__) . DIRECTORY_SEPARATOR . 'LoadConfigs.php';
+        EOF
+        mv /pk/include/Config.php.new /pk/include/Config.php
+        umask 022
+        cat > /tmp/admin-password.php <<'EOF'
+        <?php
+        $$f = @file_get_contents('/login/admin-password.txt');
+        if ($$f === false || !preg_match('/^Password: *(.*?)\r?$$/m', $$f, $$m) || strlen($$m[1]) < 8) {
+            echo "PlainKit: login/admin-password.txt needs a Password line with at least 8 characters\n";
+            exit(0);
+        }
+        $$pw = $$m[1];
+        $$state = '/var/lib/churchcrm/.plainkit-admin-password';
+        $$h = hash('sha256', $$pw);
+        if (@file_get_contents($$state) === $$h) {
+            exit(0);
+        }
+        try {
+            $$db = new PDO('mysql:host=plainkit-churchcrm-db;port=3306;dbname=churchcrm;charset=utf8mb4', 'churchcrm',
+                trim(file_get_contents('/secrets/db_password')), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $$cur = $$db->query('SELECT usr_Password FROM user_usr WHERE usr_per_ID = 1')->fetchColumn();
+        } catch (Throwable $$e) {
+            exit(2);
+        }
+        if ($$cur === false) {
+            exit(2);
+        }
+        if (!password_verify($$pw, $$cur)) {
+            $$db->beginTransaction();
+            $$db->prepare('UPDATE user_usr SET usr_Password = ?, usr_NeedPasswordChange = 0, usr_FailedLogins = 0, usr_TwoFactorAuthSecret = NULL, usr_TwoFactorAuthRecoveryCodes = NULL, usr_TwoFactorAuthLastKeyTimestamp = NULL WHERE usr_per_ID = 1')
+                ->execute([password_hash($$pw, PASSWORD_DEFAULT)]);
+            $$db->exec("DELETE FROM rate_limit_rlm WHERE rlm_Bucket LIKE 'signin.%'");
+            $$db->commit();
+            echo "PlainKit: the Admin password was set from login/admin-password.txt\n";
+        }
+        file_put_contents($$state, $$h);
+        echo "PlainKit: Admin account ready\n";
+        EOF
+        touch /tmp/done
+        for i in $$(seq 1 120); do
+          if php /tmp/admin-password.php; then break; fi
+          sleep 5
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /tmp/done"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+
+  # ChurchCRM (PHP with Apache on port 8080). Runs as uid 1000 on a
+  # read-only root file system. The upstream entrypoint is used; the Admin
+  # password from the login file is handed to it for the first install
+  # (CHURCHCRM_ADMIN_PASSWORD, read when the database is created), without
+  # putting it in the container settings. CHURCHCRM_DISABLE_POSTHOG_TELEMETRY
+  # turns off the usage and error reports the app sends to PostHog.
+  plainkit-churchcrm:
+    image: churchcrm/crm:7.9.0-php8-apache
+    container_name: plainkit-churchcrm
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-churchcrm-init:
+        condition: service_healthy
+    ports:
+      - "18201:8080"
+    tmpfs:
+      - /tmp:mode=1777
+      - /run/apache2:mode=1777
+      - /var/lock/apache2:mode=1777
+      - /var/cache/apache2:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-churchcrm/include:/var/www/html/Include
+      - /Volume1/DockerAppData/plainkit-churchcrm/images:/var/www/html/Images
+      - /Volume1/DockerAppData/plainkit-churchcrm/logs:/var/www/html/logs
+      - /Volume1/DockerAppData/plainkit-churchcrm/plugins:/var/www/html/plugins/community
+      - /Volume1/DockerAppData/plainkit-churchcrm/data:/var/lib/churchcrm
+      - /Volume1/DockerAppData/plainkit-churchcrm/login:/login:ro
+    environment:
+      - CHURCHCRM_DISABLE_POSTHOG_TELEMETRY=1
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        CHURCHCRM_ADMIN_PASSWORD="$$(sed -n 's/^Password: *//p' /login/admin-password.txt | head -n 1 | tr -d '\r')"
+        export CHURCHCRM_ADMIN_PASSWORD
+        exec churchcrm-entrypoint apache2-foreground
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18201
+    protocol: http
