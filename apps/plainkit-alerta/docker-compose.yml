@@ -1,0 +1,278 @@
+version: "3.8"
+
+services:
+  # Creates the database password on first start, then idles.
+  plainkit-alerta-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-alerta-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-alerta/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  plainkit-alerta-db:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-alerta-db
+    restart: unless-stopped
+    user: "1000:1000"
+    depends_on:
+      plainkit-alerta-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-alerta/db:/var/lib/postgresql
+      - /Volume1/DockerAppData/plainkit-alerta/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=alerta
+      - POSTGRES_USER=alerta
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U alerta -d alerta"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Alerta: alert console (API on uWSGI behind nginx, Vue web UI, plus the
+  # housekeeping and heartbeat jobs, all under supervisord in one container).
+  # - Runs as 1000:1000 with a read-only root file system, all capabilities
+  #   dropped and no-new-privileges, /tmp on tmpfs. Upstream's entry script
+  #   writes its configuration files into /app and /web inside the image;
+  #   the start command below writes the same files to /tmp/pk instead and
+  #   serves the web UI's config.json from nginx. data/ holds only the
+  #   session signing key (secret_key) and data/.plainkit/applied.
+  # - Sign-in is required (AUTH_REQUIRED) and self sign-up is off
+  #   (SIGNUP_ENABLED = False): administrators add users under
+  #   Configuration > Users. The start command
+  #   - writes login/admin-password.txt (644, Username admin and a random
+  #     Password) when the file is missing, and stops with a message when a
+  #     line is missing or wrong;
+  #   - makes that username the administrator (ADMIN_USERS);
+  #   - when the file differs from the last applied one (sha256 in
+  #     data/.plainkit/applied), gives that account the password from the
+  #     file, creating it as an administrator when it does not exist yet.
+  #     That is the way back in when the password is lost. A password changed
+  #     later in Alerta is kept until the file is edited again.
+  # - The housekeeping job (expires and deletes old alerts) and the heartbeat
+  #   job call the API with an API key. Upstream creates a new key at every
+  #   first start of a container. Here the key is replaced at every start: the
+  #   old one is deleted and the new one is kept only in /tmp/pk. Their
+  #   table output (every minute) is dropped, errors still reach the log.
+  #   uWSGI workers are recycled every hour instead of every 30 seconds.
+  plainkit-alerta:
+    image: alerta/alerta-web:9.2.0
+    container_name: plainkit-alerta
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-alerta-db:
+        condition: service_healthy
+    ports:
+      - "18212:18212"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-alerta/data:/data
+      - /Volume1/DockerAppData/plainkit-alerta/login:/login
+      - /Volume1/DockerAppData/plainkit-alerta/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - PYTHONDONTWRITEBYTECODE=1
+      - ALERTA_SVR_CONF_FILE=/tmp/pk/alertad.conf
+      - ALERTA_CONF_FILE=/tmp/pk/alerta.conf
+    stop_grace_period: 20s
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -eu
+        umask 077
+        C=/tmp/pk; D=/data; F=/login/admin-password.txt
+        mkdir -p "$$C" "$$D/.plainkit"
+        [ -s "$$D/secret_key" ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$$D/secret_key"
+        if [ ! -s "$$F" ]; then
+          P="Al-$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'Alerta (http://NAS-IP:18212)\nUsername: admin\nPassword: %s\n\nThis account is an Alerta administrator. To set a new password, or to\nmake another username an administrator, edit the lines above and restart\nthe app. A password changed in Alerta is kept until this file is edited.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+        fi
+        U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        if ! printf '%s' "$$U" | grep -Eqx '[A-Za-z][A-Za-z0-9._@-]{2,63}' || ! printf '%s' "$$P" | grep -Eqx '[^[:space:]]{10,128}'; then
+          echo "PlainKit: login/admin-password.txt needs a line 'Username: <name>' (3 to 64 letters, digits or . _ @ -, starting with a letter) and a line 'Password: <10 to 128 characters, no spaces>'. Fix the file and restart the app."
+          sleep 20; exit 1
+        fi
+        H=$$(printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -d ' ' -f 1)
+        A=""; [ "$$(cat "$$D/.plainkit/applied" 2>/dev/null || true)" = "$$H" ] || A="$$P"
+        PK_USER="$$U" PK_DBPW="$$(cat /secrets/db_password)" PK_SECRET="$$(cat "$$D/secret_key")" /venv/bin/python3 -c '
+        import os
+        e = os.environ
+        with open("/tmp/pk/alertad.conf", "w") as f:
+            f.write("SECRET_KEY = %r\n" % e["PK_SECRET"])
+            f.write("DATABASE_URL = %r\n" % ("postgres://alerta:%s@plainkit-alerta-db:5432/alerta" % e["PK_DBPW"]))
+            f.write("DATABASE_NAME = %r\n" % "alerta")
+            f.write("AUTH_REQUIRED = True\nAUTH_PROVIDER = %r\nSIGNUP_ENABLED = False\n" % "basic")
+            f.write("ADMIN_USERS = [%r]\n" % e["PK_USER"])
+        '
+        PK_USER="$$U" PK_PASSWORD="$$A" /venv/bin/python3 -W ignore::DeprecationWarning -c '
+        import os
+        from datetime import datetime, timedelta
+        from alerta.app import create_app
+        app = create_app()
+        with app.app_context():
+            from alerta.auth.utils import generate_password_hash
+            from alerta.models.enums import Scope
+            from alerta.models.key import ApiKey
+            from alerta.models.user import User
+            u, p = os.environ["PK_USER"], os.environ["PK_PASSWORD"]
+            if p:
+                roles = app.config["ADMIN_ROLES"]
+                user = User.find_by_username(u)
+                if user is None:
+                    User(name=u, login=u, password=generate_password_hash(p), roles=roles,
+                         text="Created from login/admin-password.txt",
+                         email=u if "@" in u else None, email_verified="@" in u).create()
+                else:
+                    user.update(password=p, status="active", roles=sorted(set(user.roles) | set(roles)))
+            t = "PlainKit housekeeping and heartbeats (replaced at every start)"
+            for k in ApiKey.find_all(page_size=10000):
+                if k.text == t:
+                    k.delete()
+            k = ApiKey(user=u, scopes=[Scope.read, Scope.write_alerts, Scope.admin_management], text=t,
+                       expire_time=datetime.utcnow() + timedelta(days=3650)).create()
+            with open("/tmp/pk/alerta.conf", "w") as f:
+                f.write("[DEFAULT]\nendpoint = http://127.0.0.1:18212/api\nkey = %s\noutput = presto\n" % k.key)
+        '
+        if [ -n "$$A" ]; then
+          printf '%s\n' "$$H" > "$$D/.plainkit/applied"
+          echo "PlainKit: login/admin-password.txt applied to $$U"
+        fi
+        unset P A
+        mkdir -p "$$C/nginx"
+        cat > "$$C/nginx.conf" <<'EOF'
+        worker_processes 1;
+        pid /tmp/pk/nginx.pid;
+        daemon off;
+        error_log /dev/stderr warn;
+        events {
+            worker_connections 1024;
+        }
+        http {
+            client_body_temp_path /tmp/pk/nginx/client_body;
+            fastcgi_temp_path /tmp/pk/nginx/fastcgi;
+            proxy_temp_path /tmp/pk/nginx/proxy;
+            scgi_temp_path /tmp/pk/nginx/scgi;
+            uwsgi_temp_path /tmp/pk/nginx/uwsgi;
+            include /etc/nginx/mime.types;
+            default_type application/octet-stream;
+            server_tokens off;
+            gzip on;
+            client_max_body_size 2M;
+            access_log off;
+            server {
+                listen 18212 default_server;
+                location /api {
+                    include /etc/nginx/uwsgi_params;
+                    uwsgi_pass 127.0.0.1:29000;
+                    uwsgi_param Host $$host;
+                    uwsgi_param X-Real-IP $$remote_addr;
+                    uwsgi_param X-Forwarded-For $$proxy_add_x_forwarded_for;
+                    uwsgi_param X-Forwarded-Proto $$http_x_forwarded_proto;
+                }
+                location = /config.json {
+                    default_type application/json;
+                    return 200 '{"endpoint": "/api"}';
+                }
+                root /web;
+                index index.html;
+                location / {
+                    try_files $$uri $$uri/ /index.html;
+                }
+            }
+        }
+        EOF
+        cat > "$$C/uwsgi.ini" <<'EOF'
+        [uwsgi]
+        chdir = /app
+        module = wsgi
+        manage-script-name = true
+        mount = /api=wsgi:app
+        master = true
+        processes = 2
+        listen = 100
+        max-worker-lifetime = 3600
+        max-worker-lifetime-delta = 30
+        socket = 127.0.0.1:29000
+        buffer-size = 8192
+        vacuum = true
+        die-on-term = true
+        disable-logging = true
+        EOF
+        cat > "$$C/supervisord.conf" <<'EOF'
+        [supervisord]
+        nodaemon=true
+        logfile=/dev/null
+        logfile_maxbytes=0
+        loglevel=warn
+        pidfile=/tmp/pk/supervisord.pid
+
+        [program:uwsgi]
+        command=/venv/bin/uwsgi --ini /tmp/pk/uwsgi.ini
+        redirect_stderr=true
+        stdout_logfile=/dev/stdout
+        stdout_logfile_maxbytes=0
+
+        [program:nginx]
+        command=nginx -c /tmp/pk/nginx.conf
+        stopsignal=QUIT
+        redirect_stderr=true
+        stdout_logfile=/dev/stdout
+        stdout_logfile_maxbytes=0
+
+        [program:housekeeping]
+        command=sh -c "sleep 60 && exec alerta housekeeping --expired 2 --info 12"
+        stdout_logfile=/dev/null
+        stderr_logfile=/dev/stderr
+        stderr_logfile_maxbytes=0
+
+        [program:heartbeats]
+        command=sh -c "sleep 60 && exec alerta heartbeats --alert --severity major"
+        stdout_logfile=/dev/null
+        stderr_logfile=/dev/stderr
+        stderr_logfile_maxbytes=0
+        EOF
+        exec supervisord -c "$$C/supervisord.conf"
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /data/.plainkit/applied && curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:18212/api/management/healthcheck"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
+      start_interval: 3s
+
+x-app-meta:
+  web:
+    port: 18212
+    protocol: http
