@@ -1,0 +1,338 @@
+version: "3.8"
+
+services:
+  # Creates the database passwords on first start, then idles.
+  plainkit-goploy-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-goploy-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-goploy/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # MySQL 8.4 (Goploy supports MySQL only). Binary log and performance
+  # schema are off, which saves memory on a NAS.
+  plainkit-goploy-db:
+    image: mysql:8.4.13
+    container_name: plainkit-goploy-db
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-goploy-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-goploy/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-goploy/secrets:/secrets:ro
+    environment:
+      - MYSQL_DATABASE=goploy
+      - MYSQL_USER=goploy
+      - MYSQL_PASSWORD_FILE=/secrets/db_password
+      - MYSQL_ROOT_PASSWORD_FILE=/secrets/db_root_password
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_general_ci", "--skip-log-bin", "--performance-schema=OFF"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 300s
+
+  # Password reset helper (the MySQL image, for its client). Goploy stores
+  # bcrypt hashes and has no command to set a password. When
+  # login/admin-password.txt differs from the last applied one, this puts
+  # back upstream's initial password of the admin account (user 1, admin /
+  # admin!@#, which Goploy makes its owner change at the next sign-in) and
+  # marks it active and super manager. plainkit-goploy then signs in with it
+  # once on a port that is not published and sets the password from the file.
+  # Then it idles.
+  plainkit-goploy-reset:
+    image: mysql:8.4.13
+    container_name: plainkit-goploy-reset
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-goploy-db:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-goploy/data:/data:ro
+      - /Volume1/DockerAppData/plainkit-goploy/login:/login:ro
+      - /Volume1/DockerAppData/plainkit-goploy/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -u
+        F=/login/admin-password.txt
+        export MYSQL_PWD="$$(cat /secrets/db_password)"
+        M="mysql -h plainkit-goploy-db -u goploy goploy"
+        until mysqladmin ping -h plainkit-goploy-db -u goploy --silent 2>/dev/null; do sleep 2; done
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" 2>/dev/null | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        if [ -n "$$P" ] && [ "$$(printf '%s' "$$P" | sha256sum | cut -c 1-64)" != "$$(cat /data/.plainkit/applied 2>/dev/null)" ] \
+          && [ "$$($$M -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='goploy' AND table_name='user'")" = 1 ]; then
+          $$M <<'SQL'
+        INSERT INTO `user` (`id`, `account`, `password`, `name`, `contact`, `state`, `super_manager`)
+          VALUES (1, 'admin', '$$2a$$10$$89ZJ2xeJj35GOw11Qiucr.phaEZP4.kBX6aKTs7oWFp1xcGBBgijm', 'admin', '', 1, 1)
+          ON DUPLICATE KEY UPDATE `account` = 'admin',
+            `password` = '$$2a$$10$$89ZJ2xeJj35GOw11Qiucr.phaEZP4.kBX6aKTs7oWFp1xcGBBgijm',
+            `password_update_time` = NULL, `state` = 1, `super_manager` = 1;
+        SQL
+          echo "PlainKit: admin account prepared for the password from login/admin-password.txt"
+        fi
+        unset P MYSQL_PWD
+        touch /tmp/ready
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 120s
+
+  # Goploy: web deployment (git / svn, build scripts, rsync, sftp or custom
+  # transfer to servers over SSH), server terminal and monitoring, cron.
+  # - upstream's image runs as root on port 80. Here the start command runs
+  #   as root only to add the user goploy (uid 1000, home /data/home) to
+  #   /etc/passwd, which the ssh client needs, then switches to that user
+  #   (su): Goploy, git, rsync and ssh run as 1000:1000 with no capabilities
+  #   (only SETUID and SETGID are kept, for that switch; no-new-privileges).
+  #   The root file system stays writable for that /etc/passwd line.
+  # - Goploy's files are in data: goploy.toml (its settings), repository
+  #   (checked out projects, build output, terminal recordings) and home
+  #   (.ssh with the key pair created on first start, id_ed25519.pub is the
+  #   public key for the servers' authorized_keys).
+  # - First start: Goploy creates its tables (upstream's installer), then
+  #   the start command replaces the written goploy.toml: port 18214, a
+  #   random JWT key (upstream uses the time of day), five failed sign-ins
+  #   lock an account for 15 minutes (upstream writes 0, which locks it at
+  #   the first one), mode 600.
+  # - Sign-in. upstream's tables contain admin / admin!@#. The start command
+  #   writes login/admin-password.txt (644, Username admin and a random
+  #   Password) when the file is missing, and stops with a message when the
+  #   Password line is missing or wrong. When the file differs from the last
+  #   applied one (sha256 in data/.plainkit/applied), Goploy is started once
+  #   on port 18299 (not published) and the start command signs in as admin
+  #   with the old password and sets the one from the file (Goploy's own
+  #   sign-in with a new password). That is the way back in when the password
+  #   is lost (with plainkit-goploy-reset). A password changed in Goploy is
+  #   kept until the file is edited again.
+  # - Goploy looks for a newer release at api.github.com at every start;
+  #   that name points to 127.0.0.1 here, so it does not call home.
+  plainkit-goploy:
+    image: zhenorzz/goploy:v1.19.1
+    container_name: plainkit-goploy
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-goploy-db:
+        condition: service_healthy
+      plainkit-goploy-reset:
+        condition: service_healthy
+    ports:
+      - "18214:18214"
+    extra_hosts:
+      - "api.github.com:127.0.0.1"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-goploy/data:/data
+      - /Volume1/DockerAppData/plainkit-goploy/login:/login
+      - /Volume1/DockerAppData/plainkit-goploy/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+    stop_grace_period: 20s
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -eu
+        grep -q '^goploy:' /etc/passwd || echo 'goploy:x:1000:1000:goploy:/data/home:/bin/bash' >> /etc/passwd
+        grep -q '^goploy:' /etc/group || echo 'goploy:x:1000:' >> /etc/group
+        cat > /tmp/pk-start.sh <<'EOF'
+        set -eu
+        umask 077
+        export HOME=/data/home USER=goploy
+        C=/data/goploy.toml; F=/login/admin-password.txt; K=/data/.plainkit
+        mkdir -p "$$K" "$$HOME/.ssh" /data/repository
+        cd /data
+        [ -s "$$HOME/.ssh/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C goploy@plainkit -f "$$HOME/.ssh/id_ed25519"
+        git config --global pull.rebase false
+        if [ ! -s "$$F" ]; then
+          P="Gp7_$$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'Goploy (http://NAS-IP:18214)\nUsername: admin\nPassword: %s\n\nTo set a new password for admin, edit the Password line (8 to 16 letters, digits\nor _ ~ ! @ # $$ %% ^ & * ?, at least one letter and one digit) and restart the\napp. A password changed in Goploy is kept until this file is edited.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+        fi
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        if ! printf '%s' "$$P" | grep -Eqx '[A-Za-z0-9_~!@#$$%^&*?]{8,16}' || ! printf '%s' "$$P" | grep -q '[A-Za-z]' || ! printf '%s' "$$P" | grep -q '[0-9]' || [ "$$P" = 'admin!@#' ]; then
+          echo "PlainKit: login/admin-password.txt needs a line 'Password: <8 to 16 letters, digits or _ ~ ! @ # $$ % ^ & * ? with at least one letter and one digit>'. Fix the file and restart the app."
+          sleep 20; exit 1
+        fi
+        pk_port() {
+          awk -v p="$$1" '/^[[:space:]]*\[/ { s = $$0; gsub(/[[:space:]]/, "", s) } s == "[web]" && /^[[:space:]]*port[[:space:]]*=/ { sub(/=.*/, "= \"" p "\"") } { print }' "$$C" > /tmp/goploy.toml
+          cat /tmp/goploy.toml > "$$C"; rm -f /tmp/goploy.toml
+        }
+        if [ ! -s "$$C" ]; then
+          echo "PlainKit: first start, Goploy creates its database tables"
+          DB_HOST=plainkit-goploy-db DB_PORT=3306 DB_NAME=goploy DB_USER=goploy DB_USER_PASSWORD="$$(cat /secrets/db_password)" \
+            /opt/goploy/goploy --asset-dir=/data > /tmp/install.log 2>&1 &
+          I=$$!
+          for i in $$(seq 300); do
+            grep -q 'Write configuration file completed' /tmp/install.log && break
+            kill -0 $$I 2>/dev/null || break
+            sleep 1
+          done
+          kill $$I 2>/dev/null || true; wait $$I 2>/dev/null || true
+          if ! grep -q 'Write configuration file completed' /tmp/install.log; then
+            cat /tmp/install.log; rm -f "$$C"
+            echo "PlainKit: Goploy could not create its database tables"
+            sleep 20; exit 1
+          fi
+          cat > "$$C.tmp" <<CFG
+        env = "production"
+
+        [app]
+          deployLimit = 4
+          loginLockDuration = 900
+          loginMaxErrorTimes = 5
+          passwordPeriod = 0
+          repositoryPath = ""
+          shutdownTimeout = 10
+
+        [cache]
+          type = "memory"
+
+        [captcha]
+          enabled = false
+
+        [cookie]
+          expire = 86400
+          name = "goploy_token"
+
+        [cors]
+          credentials = false
+          enabled = false
+          headers = ""
+          methods = ""
+          origins = ""
+
+        [db]
+          database = "goploy"
+          host = "plainkit-goploy-db"
+          password = "$$(cat /secrets/db_password)"
+          port = "3306"
+          type = "mysql"
+          user = "goploy"
+
+        [dingtalk]
+          appKey = ""
+          appSecret = ""
+
+        [feishu]
+          appKey = ""
+          appSecret = ""
+
+        [jwt]
+          key = "$$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+
+        [ldap]
+          baseDN = ""
+          bindDN = ""
+          enabled = false
+          name = ""
+          password = ""
+          uid = ""
+          url = ""
+          userFilter = ""
+
+        [log]
+          path = "stdout"
+
+        [web]
+          port = "18214"
+        CFG
+          mv "$$C.tmp" "$$C"
+        fi
+        H=$$(printf '%s' "$$P" | sha256sum | cut -c 1-64)
+        if [ "$$(cat "$$K/applied" 2>/dev/null || true)" != "$$H" ]; then
+          pk_port 18299
+          /opt/goploy/goploy --asset-dir=/data > /tmp/apply.log 2>&1 &
+          A=$$!
+          for i in $$(seq 120); do
+            (exec 3<>/dev/tcp/127.0.0.1/18299) 2>/dev/null && break
+            kill -0 $$A 2>/dev/null || break
+            sleep 1
+          done
+          pk_login() {
+            local r
+            exec 3<>/dev/tcp/127.0.0.1/18299 || return 1
+            printf 'POST /user/login HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: %s\r\n\r\n%s' "$${#1}" "$$1" >&3
+            r=$$(cat <&3 || true); exec 3<&-
+            printf '%s' "$$r" | grep -q '"code":0[,}]'
+          }
+          OK=0
+          if pk_login "{\"account\":\"admin\",\"password\":\"$$P\"}"; then OK=1; fi
+          O=$$(cat "$$K/current" 2>/dev/null || true)
+          if [ $$OK = 0 ] && [ -n "$$O" ] && pk_login "{\"account\":\"admin\",\"password\":\"$$O\",\"newPassword\":\"$$P\"}"; then OK=1; fi
+          if [ $$OK = 0 ] && pk_login "{\"account\":\"admin\",\"password\":\"admin!@#\",\"newPassword\":\"$$P\"}"; then OK=1; fi
+          kill $$A 2>/dev/null || true; wait $$A 2>/dev/null || true
+          pk_port 18214
+          if [ $$OK = 0 ]; then
+            echo "PlainKit: the password from login/admin-password.txt is not set yet, trying again. If this message repeats, stop and start the whole app: the reset helper prepares the admin account when it starts."
+            sleep 20; exit 1
+          fi
+          printf '%s' "$$P" > "$$K/current"
+          printf '%s\n' "$$H" > "$$K/applied"
+          echo "PlainKit: login/admin-password.txt applied to admin"
+        fi
+        unset P O
+        chmod 600 "$$C"
+        umask 022
+        exec /opt/goploy/goploy --asset-dir=/data
+        EOF
+        exec su goploy -s /bin/bash -c 'exec /bin/bash /tmp/pk-start.sh'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:18214/"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
+      start_interval: 5s
+
+x-app-meta:
+  web:
+    port: 18214
+    protocol: http

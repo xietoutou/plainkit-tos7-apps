@@ -143,10 +143,13 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [BBS-GO](apps/plainkit-bbs-go) | [mlogclub/bbs-go](https://github.com/mlogclub/bbs-go) | GPL-3.0 | 18211 |
 | [Alerta](apps/plainkit-alerta) | [alerta/alerta](https://github.com/alerta/alerta) | Apache-2.0 | 18212 |
 | [Ralph](apps/plainkit-ralph) | [allegro/ralph](https://github.com/allegro/ralph) | Apache-2.0 | 18213 |
+| [Goploy](apps/plainkit-goploy) | [zhenorzz/goploy](https://github.com/zhenorzz/goploy) | GPL-3.0 | 18214 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
-their data under `/Volume<N>/DockerAppData/<id>/`.
+their data under `/Volume<N>/DockerAppData/<id>/`. One exception, noted in its README: the Goploy
+container starts as root only to add that user to `/etc/passwd` (its ssh client needs it), then
+switches to `1000:1000`.
 
 Build: `python build.py [id]`. The packaging files in this repository are MIT licensed; each upstream
 application keeps its own license.

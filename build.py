@@ -122,6 +122,10 @@ def readme(meta, compose):
     icon_note = meta.get("icon_note", "The icon is the upstream project's logo.")
     privacy_note = (meta["privacy_note"].strip() + "\n") if meta.get("privacy_note") else ""
     extra_rows = "".join(f"| Network: Port `{e['port']}` | {e['why']} |\n" for e in meta.get("extra_ports", []))
+    rs = meta.get("root_start")
+    user_row = (f"| User: `1000:1000` (non-root); `{rs['service']}` starts as root only to {rs['why']}, then switches "
+                f"to `1000:1000` (capabilities SETUID and SETGID only, no-new-privileges) | Isolated service execution |"
+                if rs else "| User: `1000:1000` (non-root) | Isolated service execution |")
     return f"""# {meta['name']} for TerraMaster TOS 7
 
 Docker app package of [{meta['name']}]({meta['upstream_repo']}) for the TOS 7 App Center.
@@ -143,7 +147,7 @@ Packaged by {PUBLISHER}. Support and feedback: {SUPPORT}
 |---|---|
 | Network: Port `{port}` | Web UI access (container port mapped to host port {port}) |
 {extra_rows}{fs_row}
-| User: `1000:1000` (non-root) | Isolated service execution |
+{user_row}
 | Shared Folder: None | No user data access required |
 
 ## Runtime files
@@ -180,8 +184,17 @@ def build(app_dir):
         assert "/" not in img.split("/")[0] or img.count("/") == 1 or img.startswith("docker.io"), f"{name}: Docker Hub only"
         assert svc.get("healthcheck"), f"{name}: healthcheck required"
         u = str(svc.get("user", ""))
-        assert u and not u.startswith("0") and u != "root", f"{name}: non-root user required"
-        assert not svc.get("privileged") and svc.get("network_mode") != "host" and not svc.get("cap_add")
+        rs = meta.get("root_start")
+        if rs and name == rs["service"]:
+            # Documented exception: the container starts as root only to add uid 1000 to /etc/passwd
+            # (the ssh client needs it), then switches to 1000:1000 with su. Only SETUID and SETGID.
+            assert not u and sorted(svc.get("cap_add", [])) == ["SETGID", "SETUID"], f"{name}: root_start shape"
+            assert "ALL" in svc.get("cap_drop", []) and "no-new-privileges:true" in svc.get("security_opt", [])
+            assert "exec su " in str(svc.get("entrypoint", "")), f"{name}: root_start must switch user"
+        else:
+            assert u and not u.startswith("0") and u != "root", f"{name}: non-root user required"
+            assert not svc.get("cap_add"), f"{name}: no added capabilities"
+        assert not svc.get("privileged") and svc.get("network_mode") != "host"
         assert svc.get("restart") == "unless-stopped", f"{name}: restart unless-stopped"
         for pm in svc.get("ports", []):
             host = int(str(pm).split(":")[0])

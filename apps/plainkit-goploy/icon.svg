@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#13324f"/>
+  <rect x="40" y="132" width="128" height="30" rx="7" fill="#2f6f9f"/>
+  <rect x="40" y="168" width="128" height="30" rx="7" fill="#2f6f9f"/>
+  <rect x="40" y="204" width="128" height="30" rx="7" fill="#2f6f9f"/>
+  <circle cx="58" cy="147" r="5" fill="#5ee3a1"/>
+  <circle cx="58" cy="183" r="5" fill="#5ee3a1"/>
+  <circle cx="58" cy="219" r="5" fill="#5ee3a1"/>
+  <rect x="74" y="143" width="62" height="8" rx="4" fill="#9cc6e6"/>
+  <rect x="74" y="179" width="62" height="8" rx="4" fill="#9cc6e6"/>
+  <rect x="74" y="215" width="62" height="8" rx="4" fill="#9cc6e6"/>
+  <path d="M218 24 L96 76 L140 92 Z" fill="#ffffff"/>
+  <path d="M218 24 L140 92 L156 124 Z" fill="#dbe9f5"/>
+  <path d="M140 92 L144 112 L156 124 Z" fill="#a9c4dc"/>
+  <path d="M122 100 C108 106 100 114 96 124" fill="none" stroke="#5ee3a1" stroke-width="7" stroke-linecap="round" stroke-dasharray="2 14"/>
+</svg>
