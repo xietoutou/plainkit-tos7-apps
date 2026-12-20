@@ -138,6 +138,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Poweradmin](apps/plainkit-powerdns) | [poweradmin/poweradmin](https://github.com/poweradmin/poweradmin) | GPL-3.0 | 18204 |
 | [Netdisco](apps/plainkit-netdisco) | [netdisco/netdisco](https://github.com/netdisco/netdisco) | BSD-3-Clause | 18206 |
 | [UJCMS](apps/plainkit-ujcms) | [dromara/ujcms](https://github.com/dromara/ujcms) | GPL-3.0 | 18207 |
+| [openNAMU](apps/plainkit-opennamu) | [openNAMU/openNAMU](https://github.com/openNAMU/openNAMU) | BSD-3-Clause | 18208 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

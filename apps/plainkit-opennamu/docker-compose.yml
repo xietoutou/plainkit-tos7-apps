@@ -1,0 +1,136 @@
+version: "3.8"
+
+services:
+  # Sign-in and first-start settings (keinos/sqlite3: Alpine with the sqlite3
+  # shell and busybox sha3sum). openNAMU itself makes the first account that
+  # registers the wiki owner, so the account is made here before the wiki
+  # starts (the wiki waits for this container to be healthy):
+  # - login/admin-password.txt (644) is written once with Username admin and
+  #   a random Password. Everything else it writes is 600/700 (data.db holds
+  #   the password hashes). While the database has no user table yet, the table
+  #   is created with the columns openNAMU uses and the account is inserted as
+  #   owner with openNAMU's default hash (sha3-256), so nobody on the network
+  #   can claim the owner role by registering first.
+  # - When the file differs from the last applied one (sha256 in
+  #   data/.plainkit/applied), that account gets the password (created as
+  #   owner when it does not exist) and its two-factor sign-in is turned off.
+  #   That is the way back in when the password or the second factor is lost.
+  #   A password changed in the wiki is kept until the file is edited again.
+  # - Once, after openNAMU has created its database (marker
+  #   data/.plainkit/seeded): the anonymous group (ip) gets captcha_pass, the
+  #   site language is set to English and new passwords need 10 characters.
+  #   openNAMU turns on its ALTCHA CAPTCHA for sign-in, registration and
+  #   anonymous edits by default, and the ALTCHA widget only works in a secure
+  #   context (HTTPS or localhost), so on http://NAS-IP nobody could sign in.
+  #   The owner can take captcha_pass away again in the group settings.
+  plainkit-opennamu-setup:
+    image: keinos/sqlite3:3.55.0
+    container_name: plainkit-opennamu-setup
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    volumes:
+      - /Volume1/DockerAppData/plainkit-opennamu/data:/data
+      - /Volume1/DockerAppData/plainkit-opennamu/login:/login
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        umask 077
+        L=/login/admin-password.txt
+        D=/data/data.db
+        M=/data/.plainkit
+        q() { sqlite3 -cmd ".timeout 60000" "$$D" "$$@"; }
+        rnd() { head -c "$$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+        mkdir -p "$$M"
+        if [ ! -e "$$L" ]; then
+          (umask 022; printf 'openNAMU (http://NAS-IP:18208/login)\nUsername: admin\nPassword: %s\n\nThis account is the wiki owner. To change the password, edit the Password line (10 to 128 characters, no spaces) and restart the app: the account gets it and its two-factor sign-in is turned off.\n' "Nm-$$(rnd 10)" > "$$L.new" && mv "$$L.new" "$$L")
+          echo "PlainKit: new password in login/admin-password.txt"
+        fi
+        field() { tr -d '\r' < "$$L" | sed -n "s/^[[:space:]]*$$1[[:space:]]*:[[:space:]]*//p" | head -n 1 | sed 's/[[:space:]]*$$//'; }
+        U="$$(field Username)"
+        P="$$(field Password)"
+        if ! printf '%s' "$$U" | grep -Eq '^[A-Za-z0-9]{1,32}$$' || ! printf '%s' "$$P" | grep -Eq '^[^[:space:]]{10,128}$$' || [ "$$U" = "$$P" ]; then
+          echo "PlainKit: login/admin-password.txt needs a Username line (1 to 32 letters or digits) and a Password line (10 to 128 characters, no spaces, not the same as the username)"
+          sleep 20
+          exit 1
+        fi
+        H="$$(printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -d' ' -f1)"
+        if [ "$$(cat "$$M/applied" 2>/dev/null)" != "$$H" ]; then
+          X="$$(printf '%s' "$$P" | sha3sum -a 256 | cut -d' ' -f1)"
+          N="$$(date '+%Y-%m-%d %H:%M:%S')"
+          q "create table if not exists user_set (test text default '', name text default '', id text default '', data text default '');
+            begin immediate;
+            insert into user_set (id, name, data) select '$$U', 'acl', 'owner' where not exists (select 1 from user_set where id = '$$U' and name = 'pw');
+            insert into user_set (id, name, data) select '$$U', 'date', '$$N' where not exists (select 1 from user_set where id = '$$U' and name = 'pw');
+            delete from user_set where id = '$$U' and name in ('pw', 'encode', '2fa', '2fa_pw');
+            insert into user_set (id, name, data) values ('$$U', 'pw', '$$X'), ('$$U', 'encode', 'sha3');
+            commit;" || { echo "PlainKit: could not write the account"; sleep 20; exit 1; }
+          printf '%s' "$$H" > "$$M/applied"
+          echo "PlainKit: password from login/admin-password.txt applied to $$U"
+        fi
+        touch /tmp/ready
+        if [ ! -e "$$M/seeded" ]; then
+          until q "select count(*) from alist where name = 'ip' and acl = 'ip'" 2>/dev/null | grep -qx 1 && q "select count(*) from other where name = 'ver'" 2>/dev/null | grep -qx 1; do sleep 2; done
+          q "begin immediate;
+            insert into alist (name, acl) select 'ip', 'captcha_pass' where not exists (select 1 from alist where name = 'ip' and acl = 'captcha_pass');
+            insert into other (name, data, coverage) select 'language', 'en-US', '' where not exists (select 1 from other where name = 'language');
+            insert into other (name, data, coverage) select 'password_min_length', '10', '' where not exists (select 1 from other where name = 'password_min_length' and coverage = '');
+            commit;" && touch "$$M/seeded" && echo "PlainKit: first-start settings applied"
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /tmp/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+
+  # openNAMU: the wiki (Go, one binary), SQLite database data.db, uploaded
+  # files, search indexes and runtime state in data/ (/data).
+  # - Runs as 1000:1000 with a read-only root file system (the image's own
+  #   user is 10001, the data directory belongs to 1000:1000), /tmp on tmpfs.
+  # - The binary self-updater stays off (its default) and could not write the
+  #   read-only image anyway: updates come with a new package version.
+  # - Health check: /api/version answers and the first-start settings above
+  #   are applied (data/.plainkit/seeded).
+  plainkit-opennamu:
+    image: opennamu/opennamu:v4.22.0.4
+    container_name: plainkit-opennamu
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-opennamu-setup:
+        condition: service_healthy
+    ports:
+      - "18208:3000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-opennamu/data:/data
+    tmpfs:
+      - /tmp
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "bash", "-c", "test -e /data/.plainkit/seeded && exec 3<>/dev/tcp/127.0.0.1/3000 && printf 'GET /api/version HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 2s
+
+x-app-meta:
+  web:
+    port: 18208
+    protocol: http
