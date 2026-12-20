@@ -1,0 +1,332 @@
+version: "3.8"
+
+services:
+  # Creates the database, Valkey and Django secrets on first start, then idles.
+  plainkit-ralph-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-ralph-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ralph/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password redis_password; do
+          [ -s /secrets/$$f ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        [ -s /secrets/secret_key ] || head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/secret_key
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/redis_password && test -s /secrets/secret_key"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # MySQL 8.4 (Ralph supports MySQL only), utf8mb4 as in upstream's compose.
+  # Binary log and performance schema are off, which saves memory on a NAS.
+  plainkit-ralph-db:
+    image: mysql:8.4.13
+    container_name: plainkit-ralph-db
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-ralph-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ralph/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-ralph/secrets:/secrets:ro
+    environment:
+      - MYSQL_DATABASE=ralph_ng
+      - MYSQL_USER=ralph_ng
+      - MYSQL_PASSWORD_FILE=/secrets/db_password
+      - MYSQL_ROOT_PASSWORD_FILE=/secrets/db_root_password
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--skip-log-bin", "--performance-schema=OFF"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 300s
+
+  # Valkey (Redis compatible) for Ralph's job queues, password protected.
+  plainkit-ralph-redis:
+    image: valkey/valkey:9.2.2-alpine3.25
+    container_name: plainkit-ralph-redis
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-ralph-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ralph/redis:/data
+      - /Volume1/DockerAppData/plainkit-ralph/secrets:/secrets:ro
+    entrypoint:
+      - sh
+      - -c
+      - exec valkey-server --appendonly yes --dir /data --requirepass "$$(cat /secrets/redis_password)"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /secrets/redis_password)\" valkey-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # Ralph: asset management, DCIM and CMDB (Django on gunicorn, port 8000
+  # inside the network only), plus an RQ worker for the queues of
+  # asynchronous transitions and switch ports. upstream's compose starts no
+  # worker, so those jobs would wait forever. The PDF queue needs upstream's
+  # separate inkpy service, which is not on Docker Hub: transitions that
+  # create PDF documents are not available.
+  # - Runs as 1000:1000 with a read-only root file system, all capabilities
+  #   dropped and no-new-privileges, /tmp on tmpfs. upstream's entry script
+  #   (it edits the files in /etc/ralph and starts gunicorn as root, which
+  #   then switches to its own user) is not used: the start command sets the
+  #   same settings as environment variables and starts gunicorn and the
+  #   worker itself. Uploaded attachments are in data/media, the Ralph log in
+  #   logs/ralph.log (errors, and the worker's job lines).
+  # - Database migrations and the sitetree sync of upstream's "init" and
+  #   "upgrade" commands run at every start.
+  # - Sign-in. upstream's "init" creates the superuser ralph / ralph. Here
+  #   the start command
+  #   - writes login/admin-password.txt (644, Username admin and a random
+  #     Password) when the file is missing, and stops with a message when a
+  #     line is missing or wrong;
+  #   - when the file differs from the last applied one (sha256 in
+  #     data/.plainkit/applied), gives that account the password from the
+  #     file and makes it an active superuser, creating it when it does not
+  #     exist yet. That is the way back in when the password is lost. A
+  #     password changed in Ralph is kept until the file is edited again.
+  plainkit-ralph:
+    image: allegro/ralph:20261216.1
+    container_name: plainkit-ralph
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-ralph-db:
+        condition: service_healthy
+      plainkit-ralph-redis:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ralph/data:/data
+      - /Volume1/DockerAppData/plainkit-ralph/logs:/logs
+      - /Volume1/DockerAppData/plainkit-ralph/login:/login
+      - /Volume1/DockerAppData/plainkit-ralph/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - PYTHONDONTWRITEBYTECODE=1
+      - DJANGO_SETTINGS_MODULE=ralph.settings
+      - DATABASE_ENGINE=django.db.backends.mysql
+      - DATABASE_HOST=plainkit-ralph-db
+      - DATABASE_PORT=3306
+      - DATABASE_NAME=ralph_ng
+      - DATABASE_USER=ralph_ng
+      - REDIS_HOST=plainkit-ralph-redis
+      - REDIS_PORT=6379
+      - REDIS_DB=0
+      - STATIC_ROOT=/usr/share/ralph/static
+      - MEDIA_ROOT=/data/media
+      - LOG_FILEPATH=/logs/ralph.log
+      # upstream WARNING writes every SQL statement of each page with more
+      # than 25 queries (plus user name and path) to the log, megabytes a day.
+      - LOGGING_RALPH_LEVEL=ERROR
+      - LOGGING_DJANGO_REQUEST_LEVEL=ERROR
+      - PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus-metrics
+    stop_grace_period: 20s
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -eu
+        umask 077
+        D=/data; F=/login/admin-password.txt
+        mkdir -p "$$D/media" "$$D/.plainkit" /tmp/prometheus-metrics
+        export DATABASE_PASSWORD="$$(cat /secrets/db_password)"
+        export REDIS_PASSWORD="$$(cat /secrets/redis_password)"
+        export SECRET_KEY="$$(cat /secrets/secret_key)"
+        if [ ! -s "$$F" ]; then
+          P="Ra-$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'Ralph (http://NAS-IP:18213)\nUsername: admin\nPassword: %s\n\nThis account is a Ralph superuser. To set a new password, or to make\nanother username a superuser, edit the lines above and restart the app.\nA password changed in Ralph is kept until this file is edited.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+        fi
+        U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        if ! printf '%s' "$$U" | grep -Eqx '[A-Za-z][A-Za-z0-9._@+-]{2,149}' || ! printf '%s' "$$P" | grep -Eqx '[^[:space:]]{10,128}'; then
+          echo "PlainKit: login/admin-password.txt needs a line 'Username: <name>' (3 to 150 letters, digits or . _ @ + -, starting with a letter) and a line 'Password: <10 to 128 characters, no spaces>'. Fix the file and restart the app."
+          sleep 20; exit 1
+        fi
+        cd /tmp
+        ralph migrate --noinput
+        ralph sitetree_resync_apps > /dev/null
+        H=$$(printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -d ' ' -f 1)
+        if [ "$$(cat "$$D/.plainkit/applied" 2>/dev/null || true)" != "$$H" ]; then
+          PK_USER="$$U" PK_PASSWORD="$$P" python3 -c '
+        import os
+        import django
+        django.setup()
+        from django.contrib.auth import get_user_model
+        User = get_user_model()
+        u = User.objects.filter(username=os.environ["PK_USER"]).first()
+        if u is None:
+            u = User(username=os.environ["PK_USER"])
+        u.set_password(os.environ["PK_PASSWORD"])
+        u.is_superuser = u.is_staff = u.is_active = True
+        u.save()
+        '
+          printf '%s\n' "$$H" > "$$D/.plainkit/applied"
+          echo "PlainKit: login/admin-password.txt applied to $$U"
+        fi
+        unset P
+        cat > /tmp/gunicorn.conf.py <<'EOF'
+        from prometheus_client import multiprocess
+        bind = "0.0.0.0:8000"
+        workers = 2
+        timeout = 60
+        accesslog = None
+        errorlog = "-"
+        loglevel = "warning"
+        def child_exit(server, worker):
+            multiprocess.mark_process_dead(worker.pid)
+        EOF
+        gunicorn -c /tmp/gunicorn.conf.py ralph.wsgi &
+        G=$$!
+        ralph rqworker ralph_async_transitions ralph_switchports default &
+        W=$$!
+        trap 'kill -TERM $$G $$W 2>/dev/null; wait; exit 0' TERM INT
+        while kill -0 $$G 2>/dev/null && kill -0 $$W 2>/dev/null; do sleep 5; done
+        echo "PlainKit: gunicorn or the worker stopped"
+        kill -TERM $$G $$W 2>/dev/null || true
+        exit 1
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /data/.plainkit/applied && curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:8000/login/"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 600s
+      start_interval: 5s
+
+  # nginx with Ralph's static files (upstream's companion image, built from
+  # the same release): serves /static and passes everything else to Ralph.
+  # upstream's config also serves the upload folder as /media without a
+  # sign-in: left out, Ralph serves attachments itself. Ralph's attachment
+  # view (/attachment/<id>-<name>) does not check the sign-in (upstream
+  # "TODO: respect permissions"), so nginx first asks Ralph's API with the
+  # same session cookie or API token (auth_request) and sends visitors
+  # without a session to the sign-in page.
+  # Runs as 1000:1000 with a read-only root file system and its own
+  # nginx.conf in /tmp (the image's default config needs root and port 80).
+  plainkit-ralph-web:
+    image: allegro/ralph-static-nginx:20261216.1
+    container_name: plainkit-ralph-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-ralph:
+        condition: service_healthy
+    ports:
+      - "18213:18213"
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        cat > /tmp/nginx.conf <<'EOF'
+        worker_processes 1;
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr warn;
+        events {
+            worker_connections 512;
+        }
+        http {
+            client_body_temp_path /tmp/client_body;
+            proxy_temp_path /tmp/proxy;
+            fastcgi_temp_path /tmp/fastcgi;
+            uwsgi_temp_path /tmp/uwsgi;
+            scgi_temp_path /tmp/scgi;
+            include /etc/nginx/mime.types;
+            default_type application/octet-stream;
+            server_tokens off;
+            access_log off;
+            sendfile on;
+            gzip on;
+            client_max_body_size 50M;
+            server {
+                listen 18213 default_server;
+                location /static/ {
+                    alias /opt/static/;
+                    expires 7d;
+                }
+                location /attachment/ {
+                    auth_request /pk-auth;
+                    error_page 401 = @signin;
+                    proxy_pass http://plainkit-ralph:8000;
+                    proxy_set_header Host $$http_host;
+                    proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+                    proxy_set_header X-Forwarded-Proto $$scheme;
+                }
+                location = /pk-auth {
+                    internal;
+                    proxy_pass http://plainkit-ralph:8000/api/;
+                    proxy_method GET;
+                    proxy_pass_request_body off;
+                    proxy_set_header Content-Length "";
+                    proxy_set_header Host $$http_host;
+                }
+                location @signin {
+                    return 302 /login/?next=$$request_uri;
+                }
+                location / {
+                    proxy_pass http://plainkit-ralph:8000;
+                    proxy_set_header Host $$http_host;
+                    proxy_set_header X-Real-IP $$remote_addr;
+                    proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+                    proxy_set_header X-Forwarded-Proto $$scheme;
+                    proxy_read_timeout 120s;
+                }
+            }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:18213/login/ && curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:18213/static/README"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+      start_interval: 3s
+
+x-app-meta:
+  web:
+    port: 18213
+    protocol: http
