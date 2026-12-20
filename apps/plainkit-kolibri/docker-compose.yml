@@ -1,0 +1,134 @@
+version: "3.8"
+
+services:
+  # Kolibri: the learning platform (Python, Django on CherryPy) with its SQLite
+  # databases, settings, logs and imported content channels in data/
+  # (/kolibri, KOLIBRI_HOME).
+  # - Two ports, the same inside the container as on the NAS: 18209 for
+  #   Kolibri and 18210 for the zip content server. Kolibri sandboxes HTML5
+  #   apps and exercises in iframes served from that second origin and the
+  #   browser builds its address from the Kolibri address and
+  #   KOLIBRI_ZIP_CONTENT_PORT, so both must be published under the same
+  #   numbers.
+  # - Runs as 1000:1000 (the image's own kolibri user is uid 1000) with a
+  #   read-only root file system, all capabilities dropped and
+  #   no-new-privileges, /tmp on tmpfs (HOME). The upstream entrypoint is not
+  #   used: it chowns /kolibri and drops from root with setpriv, which cannot
+  #   work without root. The start command below does the rest of what it does
+  #   (the node ID for sync in data/.node_id, MORANGO_SYSTEM_ID and
+  #   MORANGO_NODE_ID).
+  # - KOLIBRI_DISABLE_PING=true turns off the statistics pingback to
+  #   telemetry.learningequality.org (it also carried the update check).
+  # - KOLIBRI_ZEROCONF_ENABLED=false: the zeroconf (mDNS) announcement and
+  #   discovery of other Kolibri servers only reaches the container network,
+  #   and on ARM under emulation it stopped the server ("Protocol not
+  #   available" when it set its multicast socket options). Other Kolibri
+  #   servers are added by address when importing channels or syncing.
+  # - Sign-in. Upstream asks the first visitor to set up the device and create
+  #   the super admin, so on a new install anybody on the network could do it.
+  #   The start command:
+  #   - writes login/admin-password.txt (644, Username admin and a random
+  #     Password) when the file is missing;
+  #   - stops with a message when a line is missing or wrong;
+  #   - on the first start runs `kolibri manage provisiondevice` (facility
+  #     "Home", upstream's default preset nonformal: learners sign in with a
+  #     password and can sign up, English as the default language) before the
+  #     server starts (marker data/.plainkit/provisioned);
+  #   - when the file differs from the last applied one (sha256 in
+  #     data/.plainkit/applied, so also on the first start) creates that
+  #     account as super admin in the default facility, or gives the existing
+  #     account the password from the file and makes it super admin again.
+  #     That is the way back in when the password is lost. A password changed
+  #     in Kolibri is kept until the file is edited again. The password reaches
+  #     Kolibri only through the environment of that one command: Kolibri
+  #     writes every management command line to logs/kolibri.txt.
+  plainkit-kolibri:
+    image: learningequality/kolibri:0.19.5
+    container_name: plainkit-kolibri
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18209:18209"
+      - "18210:18210"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-kolibri/data:/kolibri
+      - /Volume1/DockerAppData/plainkit-kolibri/login:/login
+    tmpfs:
+      - /tmp
+    environment:
+      - HOME=/tmp
+      - KOLIBRI_HOME=/kolibri
+      - KOLIBRI_HTTP_PORT=18209
+      - KOLIBRI_ZIP_CONTENT_PORT=18210
+      - KOLIBRI_DISABLE_PING=true
+      - KOLIBRI_ZEROCONF_ENABLED=false
+    stop_grace_period: 30s
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -e
+        umask 077
+        D=/kolibri
+        L=/login/admin-password.txt
+        M=$$D/.plainkit
+        mkdir -p "$$M"
+        if [ ! -s "$$D/.node_id" ]; then
+          cat /proc/sys/kernel/random/uuid > "$$D/.node_id"
+        fi
+        export MORANGO_SYSTEM_ID="$$(cat "$$D/.node_id")" MORANGO_NODE_ID="$$(cat "$$D/.node_id")"
+        if [ ! -e "$$L" ]; then
+          P="Ko-$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          (umask 022; printf 'Kolibri (http://NAS-IP:18209)\nUsername: admin\nPassword: %s\n\nThis account is the super admin. To change the password, edit the Password line (10 to 128 characters, no spaces) and restart the app: the account gets it and is made super admin again.\n' "$$P" > "$$L.new" && mv "$$L.new" "$$L")
+          echo "PlainKit: new password in login/admin-password.txt"
+        fi
+        field() { tr -d '\r' < "$$L" | sed -n "s/^[[:space:]]*$$1[[:space:]]*:[[:space:]]*//p" | head -n 1 | sed 's/[[:space:]]*$$//'; }
+        U="$$(field Username)"
+        P="$$(field Password)"
+        if ! printf '%s' "$$U" | grep -Eq '^[A-Za-z0-9_]{1,30}$$' || ! printf '%s' "$$P" | grep -Eq '^[^[:space:]]{10,128}$$'; then
+          echo "PlainKit: login/admin-password.txt needs a Username line (1 to 30 letters, digits or _) and a Password line (10 to 128 characters, no spaces)"
+          sleep 20
+          exit 1
+        fi
+        H="$$(printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -d' ' -f1)"
+        if [ ! -e "$$M/provisioned" ]; then
+          kolibri manage provisiondevice --facility Home --preset nonformal --language_id en --noinput
+          touch "$$M/provisioned"
+          echo "PlainKit: device set up (facility Home)"
+        fi
+        if [ "$$(cat "$$M/applied" 2>/dev/null)" != "$$H" ]; then
+          PK_USER="$$U" PK_PASSWORD="$$P" kolibri manage --skip-update shell -c '
+        import os
+        from kolibri.core.auth.models import Facility, FacilityUser
+        from kolibri.core.device.models import DevicePermissions
+        name, password = os.environ["PK_USER"], os.environ["PK_PASSWORD"]
+        user = FacilityUser.objects.filter(username__iexact=name).first()
+        if user is None:
+            user = FacilityUser.objects.create_superuser(name, password, facility=Facility.get_default_facility())
+        else:
+            user.set_password(password)
+            user.save()
+        user.facility.add_role(user, "admin")
+        DevicePermissions.objects.update_or_create(user=user, defaults={"is_superuser": True, "can_manage_content": True})
+        '
+          printf '%s' "$$H" > "$$M/applied"
+          echo "PlainKit: password from login/admin-password.txt applied to $$U"
+        fi
+        exec kolibri start --foreground
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import os, urllib.request; assert os.path.exists('/kolibri/.plainkit/provisioned'); urllib.request.urlopen('http://127.0.0.1:18209/api/public/info/', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 900s
+      start_interval: 3s
+
+x-app-meta:
+  web:
+    port: 18209
+    protocol: http
