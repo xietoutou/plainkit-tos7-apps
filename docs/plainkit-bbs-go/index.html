@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BBS-GO - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>BBS-GO</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-bbs-go</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>BBS-GO is a lightweight forum and Q&amp;A community. Members post topics and longer articles in Markdown or a rich text editor with images, tags and polls, comment, like, save favorites and follow each other. A question can carry a points bounty and an accepted answer. Points, levels, badges, a daily check-in and tasks reward activity. Moderators review new posts, handle reports and keep a list of forbidden words. Owners manage users, roles and permissions, categories, navigation links and the site settings in the admin console. Search covers topics, articles and users. The interface is in English, Simplified Chinese and Traditional Chinese. Posts, users and uploaded images stay in the app folder on the NAS.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18211">http://NAS-IP:18211</a> and sign in with Username and Password from the file DockerAppData/plainkit-bbs-go/login/admin-password.txt (open it with File Manager). The sign-in form asks you to turn a picture upright with a slider. This account is the Owner, the super administrator, the admin console is in the account menu. Change its password in BBS-GO, or edit the Password line in the file (10 to 128 characters, no spaces) and restart the app: the account gets that password, which is also the way back in. A new Username line adds that account as another Owner. As upstream, anyone who opens the address can read the forum and sign up as a member. Sign-up closes when password sign-in is turned off in the admin settings under Login, Owners can still sign in. E-mails such as password resets need an SMTP server entered in the admin settings. On the first start the server downloads the free ip2region database (about 48 MB) from github.com to show the region of each poster, after that it connects to no other server. Memory use is about 100 MB.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18211</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-bbs-go/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/mlogclub/bbs-go">https://github.com/mlogclub/bbs-go</a> (GPL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://bbs-go.com/">https://bbs-go.com/</a></td></tr><tr><td>Version</td><td>4.4.10</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-bbs-go/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

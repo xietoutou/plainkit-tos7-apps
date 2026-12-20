@@ -140,6 +140,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [UJCMS](apps/plainkit-ujcms) | [dromara/ujcms](https://github.com/dromara/ujcms) | GPL-3.0 | 18207 |
 | [openNAMU](apps/plainkit-opennamu) | [openNAMU/openNAMU](https://github.com/openNAMU/openNAMU) | BSD-3-Clause | 18208 |
 | [Kolibri](apps/plainkit-kolibri) | [learningequality/kolibri](https://github.com/learningequality/kolibri) | MIT | 18209 |
+| [BBS-GO](apps/plainkit-bbs-go) | [mlogclub/bbs-go](https://github.com/mlogclub/bbs-go) | GPL-3.0 | 18211 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

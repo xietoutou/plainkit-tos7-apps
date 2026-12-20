@@ -1,0 +1,165 @@
+version: "3.8"
+
+services:
+  # bbs-go: forum and Q&A community (Go API on 127.0.0.1:8082 inside the
+  # container, React Router SSR web front end on 18211). One container, one
+  # SQLite database: data/ holds bbs-go.yaml, bbs-go.db, the search index and
+  # uploaded files (data/res/uploads); logs/ holds bbs-go.log.
+  # - Runs as 1000:1000 with a read-only root file system, all capabilities
+  #   dropped and no-new-privileges, /tmp on tmpfs. The API is started with
+  #   data/ as its working directory because it writes bbs-go.yaml, the
+  #   one-time setup token, the database and uploads next to its working
+  #   directory (upstream uses /app with a symlink, which needs a writable
+  #   /app). It serves /res from there too, so the start command links
+  #   data/res/images to the image's built-in logos, avatars and badges.
+  # - Sign-in. Upstream asks the first visitor to run the install wizard and
+  #   create the owner account (protected by a setup token printed in the
+  #   log). The start command does it instead:
+  #   - writes login/admin-password.txt (644, Username admin and a random
+  #     Password) when the file is missing, and stops with a message when a
+  #     line is missing or wrong;
+  #   - on the first start calls the install API with SQLite, the site title
+  #     "BBS-GO", English and the account from the file (it becomes the
+  #     Owner, the super administrator);
+  #   - later, when the file differs from the last applied one (sha256 in
+  #     data/.plainkit/applied), gives that account the password from the
+  #     file (creating it as an Owner when the username is new): before the
+  #     API starts it clears the account's password and adds a sign-in token
+  #     valid for ten minutes to the database, then sets the password through
+  #     the API's own set_password call (bcrypt) and signs that token out.
+  #     That is the way back in when the password is lost. A password changed
+  #     in bbs-go is kept until the file is edited again.
+  #   Visitors can register their own accounts (upstream default, Settings >
+  #   Login in the admin area to change it).
+  plainkit-bbs-go:
+    image: mlogclub/bbs-go:4.4.10
+    container_name: plainkit-bbs-go
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18211:18211"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-bbs-go/data:/app/data
+      - /Volume1/DockerAppData/plainkit-bbs-go/logs:/app/logs
+      - /Volume1/DockerAppData/plainkit-bbs-go/login:/login
+    tmpfs:
+      - /tmp
+    environment:
+      - HOME=/tmp
+      - PORT=18211
+      - NODE_ENV=production
+      - BBSGO_ENV=prod
+      - BBSGO_SERVER_URL=http://127.0.0.1:8082
+      - TZ=UTC
+    stop_grace_period: 20s
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        D=/app/data
+        L=/login/admin-password.txt
+        M=$$D/.plainkit
+        mkdir -p "$$M" "$$D/res/uploads"
+        ln -sfn /app/res/images "$$D/res/images"
+        [ -f "$$D/bbs-go.yaml" ] || sed 's/^\( *logLevel:\) warn.*/\1 silent/' /app/defaults/bbs-go.yaml > "$$D/bbs-go.yaml"
+        if [ ! -e "$$L" ]; then
+          P="Bb-$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          (umask 022; printf 'BBS-GO (http://NAS-IP:18211)\nUsername: admin\nPassword: %s\n\nThis account is the Owner (super administrator). To change the password, edit the Password line (10 to 128 characters, no spaces) and restart the app. A new Username line creates that account as another Owner.\n' "$$P" > "$$L.new" && mv "$$L.new" "$$L")
+          echo "PlainKit: new password in login/admin-password.txt"
+        fi
+        field() { tr -d '\r' < "$$L" | sed -n "s/^[[:space:]]*$$1[[:space:]]*:[[:space:]]*//p" | head -n 1 | sed 's/[[:space:]]*$$//'; }
+        U="$$(field Username)"
+        P="$$(field Password)"
+        if ! printf '%s' "$$U" | grep -Eq '^[A-Za-z][A-Za-z0-9_]{2,29}$$' || ! printf '%s' "$$P" | grep -Eq '^[^[:space:]]{10,128}$$'; then
+          echo "PlainKit: login/admin-password.txt needs a Username line (3 to 30 letters, digits or _, starting with a letter) and a Password line (10 to 128 characters, no spaces)"
+          sleep 20
+          exit 1
+        fi
+        H="$$(printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -d' ' -f1)"
+        APPLY=0
+        [ "$$(cat "$$M/applied" 2>/dev/null)" = "$$H" ] || APPLY=1
+        if [ "$$APPLY" = 1 ] && grep -q '^installed: true' "$$D/bbs-go.yaml"; then
+          cd "$$D"
+          PK_USER="$$U" node -e '
+        const { DatabaseSync } = require("node:sqlite");
+        const crypto = require("node:crypto");
+        const fs = require("node:fs");
+        const db = new DatabaseSync("bbs-go.db");
+        const name = process.env.PK_USER, now = Date.now();
+        db.exec("BEGIN");
+        let u = db.prepare("SELECT id FROM t_user WHERE username = ? COLLATE NOCASE").get(name);
+        if (!u) {
+          db.prepare("INSERT INTO t_user (username, nickname, avatar, password, score, status, topic_count, comment_count, follow_count, fans_count, roles, create_time, update_time) VALUES (?, ?, ?, ?, 0, 0, 0, 0, 0, 0, ?, ?, ?)").run(name, name, "/res/images/avatars/1.png", "", "owner", now, now);
+          u = db.prepare("SELECT id FROM t_user WHERE username = ?").get(name);
+        }
+        const role = db.prepare("SELECT id FROM t_role WHERE code = ?").get("owner");
+        if (!db.prepare("SELECT id FROM t_user_role WHERE user_id = ? AND role_id = ?").get(u.id, role.id))
+          db.prepare("INSERT INTO t_user_role (user_id, role_id, create_time) VALUES (?, ?, ?)").run(u.id, role.id, now);
+        db.prepare("UPDATE t_user SET password = ?, status = 0, roles = ?, update_time = ? WHERE id = ?").run("", "owner", now, u.id);
+        const token = crypto.randomBytes(16).toString("hex");
+        db.prepare("INSERT INTO t_user_token (token, user_id, expired_at, status, create_time) VALUES (?, ?, ?, 0, ?)").run(token, u.id, now + 600000, now);
+        db.exec("COMMIT");
+        fs.writeFileSync("/tmp/pk-token", token, { mode: 0o600 });
+        '
+        fi
+        cd "$$D"
+        /app/bbs-go &
+        api=$$!
+        cd /app
+        node scripts/serve-ssr.mjs &
+        web=$$!
+        if [ "$$APPLY" = 1 ]; then
+          (PK_USER="$$U" PK_PASSWORD="$$P" node -e '
+        const fs = require("node:fs");
+        const api = "http://127.0.0.1:8082/api";
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        (async () => {
+          let st;
+          for (let i = 0; i < 300 && !st; i++) {
+            try { st = (await (await fetch(api + "/install/status")).json()).data; } catch (e) { await sleep(1000); }
+          }
+          if (!st) throw new Error("the API did not start");
+          let r;
+          if (!st.installed) {
+            const setupToken = fs.readFileSync("/app/data/setup-token.txt", "utf8").trim();
+            r = await (await fetch(api + "/install/install", { method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ siteTitle: "BBS-GO", siteDescription: "", dbConfig: { type: "sqlite" }, username: process.env.PK_USER,
+                password: process.env.PK_PASSWORD, language: "en-US", setupToken }) })).json();
+          } else {
+            const token = fs.readFileSync("/tmp/pk-token", "utf8").trim();
+            const h = { "X-User-Token": token };
+            r = await (await fetch(api + "/user/set_password", { method: "POST", headers: h,
+              body: new URLSearchParams({ password: process.env.PK_PASSWORD, rePassword: process.env.PK_PASSWORD }) })).json();
+            await fetch(api + "/login/signout", { headers: h });
+            fs.rmSync("/tmp/pk-token", { force: true });
+          }
+          if (!r.success) throw new Error(r.message || "failed");
+        })().catch((e) => { console.log("PlainKit: could not apply login/admin-password.txt: " + e.message); process.exit(1); });
+        ' && printf '%s' "$$H" > /app/data/.plainkit/applied && echo "PlainKit: login/admin-password.txt applied to $$U") &
+        fi
+        unset P
+        trap 'kill "$$api" "$$web" 2>/dev/null; wait "$$api" "$$web" 2>/dev/null; exit 143' INT TERM
+        while kill -0 "$$api" 2>/dev/null && kill -0 "$$web" 2>/dev/null; do
+          sleep 1
+        done
+        kill "$$api" "$$web" 2>/dev/null || true
+        exit 1
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /app/data/.plainkit/applied && wget -qO- http://127.0.0.1:18211/api/install/status | grep -q '\"installed\":true'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
+      start_interval: 3s
+
+x-app-meta:
+  web:
+    port: 18211
+    protocol: http
