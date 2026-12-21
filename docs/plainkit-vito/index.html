@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vito - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Vito</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-vito</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Vito is a self-hosted control panel for your own Linux servers. Connect a fresh Ubuntu or Debian server over SSH, or create one at Hetzner, DigitalOcean, AWS, Linode, Vultr or Proxmox, and Vito installs Nginx or Caddy, PHP, MySQL, MariaDB or PostgreSQL, Redis and more. It deploys PHP, Laravel, WordPress and Node.js sites from GitHub, GitLab, Bitbucket or Gitea with SSL certificates, and manages queue workers, cron jobs, firewall rules, backups, monitoring and a browser terminal, plus scripts, workflows, projects and plugins.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18225">http://NAS-IP:18225</a> and sign in with Email and Password from the file DockerAppData/plainkit-vito/login/admin-password.txt (open it with File Manager). To set a new password, edit the Password line (10 to 64 characters, no spaces) and restart the app. That is also the way back in: the account is signed out everywhere and its two-factor sign-in is turned off. A different address on the Email line makes that account an administrator, creating it if needed. A password changed in Vito is kept until the file is edited. To add a server, run the command shown in Create server as root on that server, so that Vito&#x27;s SSH key can sign in. The key, the SQLite database and the server logs are in DockerAppData/plainkit-vito/storage. Vito sends no e-mail: use Slack, Discord or Telegram in Settings, Notification Channels. Links in notifications point to <a href="http://localhost:18225">http://localhost:18225</a>. At first start the app downloads its code editor from registry.npmjs.org (if that fails, the editor loads from cdn.jsdelivr.net). Vito connects only to your servers and the services you add, and to github.com for plugins. The pages use plain HTTP. Memory use is about 480 MB.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18225</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-vito/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/vitodeploy/vito">https://github.com/vitodeploy/vito</a> (AGPL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://vitodeploy.com/docs">https://vitodeploy.com/docs</a></td></tr><tr><td>Version</td><td>4.3.0</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-vito/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

@@ -1,0 +1,439 @@
+version: "3.8"
+
+services:
+  # Creates the application key, the Valkey password and the WebSocket
+  # broadcast secret on first start (owner-only), then idles.
+  plainkit-vito-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-vito-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-vito/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/app_key ] || printf 'base64:%s\n' "$$(head -c 32 /dev/urandom | base64)" > /secrets/app_key
+        [ -s /secrets/redis_password ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/redis_password
+        [ -s /secrets/ws_secret ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/ws_secret
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/app_key && test -s /secrets/redis_password && test -s /secrets/ws_secret"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Valkey (Redis-compatible): Vito's cache, sessions and job queue.
+  plainkit-vito-redis:
+    image: valkey/valkey:9.2.2-alpine3.25
+    container_name: plainkit-vito-redis
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-vito-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-vito/redis:/data
+      - /Volume1/DockerAppData/plainkit-vito/secrets:/secrets:ro
+    entrypoint:
+      - sh
+      - -c
+      - exec valkey-server --appendonly yes --dir /data --requirepass "$$(cat /secrets/redis_password)"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /secrets/redis_password)\" valkey-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  # Helper (Vito image), as 1000:1000, after the secrets.
+  # - Creates storage/ on the first start: the SQLite database and Vito's own
+  #   SSH key pair (storage/ssh-private.pem, owner-only, and ssh-public.key),
+  #   which Vito uses to connect to your servers, as upstream's start script.
+  # - Runs Vito's migrations at every start.
+  # - Writes login/admin-password.txt (644, Email admin@example.com and a
+  #   random Password) when the file is missing, and stops with a message when
+  #   a line is missing or wrong. When the file differs from the last applied
+  #   one: sets that account's password (bcrypt, as Vito), makes it an
+  #   administrator, creates it with its default project if needed, renews its
+  #   remember-me token and turns off its two-factor sign-in, so the file is
+  #   always a way back in. Vito signs out the account's other sessions when
+  #   its password changes.
+  # - Until it has worked once: downloads the code editor Vito's pages use
+  #   (monaco-editor 0.55.1 from registry.npmjs.org, checked against the
+  #   package's SHA-512) into storage/pk-monaco/.
+  plainkit-vito-init:
+    image: vitodeploy/vito:4.3.0
+    container_name: plainkit-vito-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-vito-redis:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-vito/storage:/var/www/html/storage
+      - /Volume1/DockerAppData/plainkit-vito/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-vito/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/www/html/bootstrap/cache:mode=1777
+    environment:
+      - HOME=/tmp
+      - APP_ENV=production
+      - APP_DEBUG=false
+      - APP_URL=http://localhost:18225
+      - REDIS_HOST=plainkit-vito-redis
+      - MAIL_MAILER=log
+      - LOG_CHANNEL=daily
+    working_dir: /var/www/html
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        rm -f /tmp/ready
+        trap 'exit 0' TERM INT
+        fail() { echo "$$1"; sleep 20; exit 1; }
+        n=0
+        until [ -s /secrets/app_key ] && [ -s /secrets/redis_password ] && [ -s /secrets/ws_secret ]; do
+          n=$$((n+1)); [ "$$n" -lt 300 ] || fail "PlainKit: the secrets were not created yet. Trying again."
+          sleep 2
+        done
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          P="Vt-$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'Vito (http://NAS-IP:18225)\nEmail: admin@example.com\nPassword: %s\n\nTo set a new password, edit the Password line (10 to 64 characters, no\nspaces) and restart the app. A different address on the Email line makes\nthat account an administrator too, creating it if needed. A password changed\nin Vito is kept until this file is edited.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+        fi
+        E=$$(sed -n 's/^Email:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        BAD="PlainKit: login/admin-password.txt needs a line 'Email: <e-mail address>' and a line 'Password: <10 to 64 characters, no spaces>'. Fix the file and restart the app."
+        printf '%s' "$$E" | grep -Eqx '[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}' || fail "$$BAD"
+        printf '%s' "$$P" | grep -Eqx '[^[:space:]]{10,64}' || fail "$$BAD"
+        APP_KEY=$$(cat /secrets/app_key); REDIS_PASSWORD=$$(cat /secrets/redis_password); WS_BROADCAST_SECRET=$$(cat /secrets/ws_secret)
+        export APP_KEY REDIS_PASSWORD WS_BROADCAST_SECRET
+        mkdir -p storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs
+        umask 077
+        if [ ! -f storage/ssh-private.pem ]; then
+          openssl genpkey -algorithm RSA -out storage/ssh-private.pem.tmp 2>/dev/null
+          ssh-keygen -y -f storage/ssh-private.pem.tmp > storage/ssh-public.key.tmp
+          mv storage/ssh-public.key.tmp storage/ssh-public.key
+          mv storage/ssh-private.pem.tmp storage/ssh-private.pem
+          chmod 644 storage/ssh-public.key
+          echo "PlainKit: Vito's SSH key pair created"
+        fi
+        [ -f storage/database.sqlite ] || touch storage/database.sqlite
+        if ! php artisan migrate --force > /tmp/migrate.log 2>&1; then
+          tail -n 20 /tmp/migrate.log
+          fail "PlainKit: Vito's database migrations failed (see above). They run again at the next start."
+        fi
+        grep -E 'INFO|ERROR|WARN' /tmp/migrate.log | tail -n 2 || true
+        rm -f /tmp/migrate.log
+        HASH=$$(printf '%s\n%s' "$$E" "$$P" | sha256sum | cut -d ' ' -f 1)
+        if [ "$$(cat /secrets/login-applied 2>/dev/null || true)" != "$$HASH" ]; then
+          printf '%s' "$$E" > /tmp/pk-email
+          printf '%s' "$$P" > /tmp/pk-pass
+          cat > /tmp/pk-login.php <<'EOF'
+        <?php
+        require '/var/www/html/vendor/autoload.php';
+        $$app = require '/var/www/html/bootstrap/app.php';
+        $$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        $$email = file_get_contents('/tmp/pk-email');
+        $$pw = file_get_contents('/tmp/pk-pass');
+        $$u = App\Models\User::query()->whereRaw('lower(email) = ?', [strtolower($$email)])->first();
+        $$new = !$$u;
+        if ($$new) {
+            $$u = new App\Models\User;
+            $$u->name = explode('@', $$email)[0];
+            $$u->email = $$email;
+        }
+        $$u->password = bcrypt($$pw);
+        $$u->is_admin = true;
+        $$u->remember_token = Illuminate\Support\Str::random(60);
+        $$u->two_factor_secret = null;
+        $$u->two_factor_recovery_codes = null;
+        $$u->save();
+        if ($$new) {
+            $$u->ensureHasDefaultProject();
+        }
+        echo "PlainKit: login/admin-password.txt applied to " . $$u->email . "\n";
+        EOF
+          if ! php /tmp/pk-login.php; then
+            rm -f /tmp/pk-*
+            fail "PlainKit: login/admin-password.txt could not be applied (see above)."
+          fi
+          rm -f /tmp/pk-*
+          printf '%s\n' "$$HASH" > /secrets/login-applied
+        fi
+        M=storage/pk-monaco
+        if [ ! -f "$$M/vs/loader.js" ]; then
+          rm -rf "$$M.tmp"; mkdir -p "$$M.tmp"
+          if curl -fsSL --max-time 600 -o "$$M.tmp/m.tgz" https://registry.npmjs.org/monaco-editor/-/monaco-editor-0.55.1.tgz \
+            && [ "$$(sha512sum "$$M.tmp/m.tgz" | cut -d ' ' -f 1)" = 8f3e31f9324d147c07b70b95f6f03daccba371945bd021229531301b6ad14a97bf03b25d92e8fcc4f2adb4280e87ebff9641f2ec7b19eb8a23faadf1a00165f4 ] \
+            && tar -xzf "$$M.tmp/m.tgz" -C "$$M.tmp" package/min/vs; then
+            rm -rf "$$M"; mv "$$M.tmp/package/min" "$$M"; rm -rf "$$M.tmp"
+            echo "PlainKit: code editor (Monaco 0.55.1 from registry.npmjs.org) saved for local use"
+          else
+            rm -rf "$$M.tmp"
+            echo "PlainKit: the code editor could not be downloaded from registry.npmjs.org, so Vito's editor loads it from cdn.jsdelivr.net. The download is tried again at the next start."
+          fi
+        fi
+        [ -f /secrets/installed ] || echo 1 > /secrets/installed
+        unset P APP_KEY REDIS_PASSWORD WS_BROADCAST_SECRET
+        touch /tmp/ready
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 600s
+
+  # Vito, plain HTTP on 18225, the only published port. One container, as in
+  # upstream's image, but as 1000:1000 with a read-only root file system, all
+  # capabilities dropped and no-new-privileges: supervisord runs PHP-FPM,
+  # nginx (port 8080), the Horizon queue worker, Vito's WebSocket server
+  # (127.0.0.1:8085) and the scheduler (php artisan schedule:work, in place of
+  # upstream's root cron). Valkey runs in its own container.
+  # - Vito builds the address of its live updates and server console from its
+  #   own URL (APP_URL). A NAS has no fixed name, so nginx writes the address
+  #   the page was opened with into the answers of the two token requests, and
+  #   lets a WebSocket in only when its Origin is that same address.
+  # - The log viewer (Admin, Vito Logs) accepts its API calls only from Vito's
+  #   own URL. nginx passes that URL on for calls whose Referer is the address
+  #   the page was opened with, and the viewer's files are copied from vendor/
+  #   at start (the image ships an older copy, the viewer said "outdated").
+  # - Links to fonts.bunny.net are taken out of the pages. The code editor
+  #   (Monaco, downloaded once by the helper above) is served by the app in
+  #   place of cdn.jsdelivr.net. Without the download the page stays as upstream.
+  # - app/Vito/Plugins, where Vito installs plugins, is kept in plugins/.
+  plainkit-vito:
+    image: vitodeploy/vito:4.3.0
+    container_name: plainkit-vito
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-vito-init:
+        condition: service_healthy
+    ports:
+      - "18225:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-vito/storage:/var/www/html/storage
+      - /Volume1/DockerAppData/plainkit-vito/plugins:/var/www/html/app/Vito/Plugins
+      - /Volume1/DockerAppData/plainkit-vito/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/www/html/bootstrap/cache:mode=1777
+      - /var/www/html/public/vendor/log-viewer:mode=1777
+    environment:
+      - HOME=/tmp
+      - APP_ENV=production
+      - APP_DEBUG=false
+      - APP_URL=http://localhost:18225
+      - REDIS_HOST=plainkit-vito-redis
+      - MAIL_MAILER=log
+      - LOG_CHANNEL=daily
+    working_dir: /var/www/html
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        trap 'exit 0' TERM INT
+        until [ -f /secrets/installed ] && [ -f /var/www/html/storage/database.sqlite ]; do sleep 2; done
+        trap - TERM INT
+        APP_KEY=$$(cat /secrets/app_key); REDIS_PASSWORD=$$(cat /secrets/redis_password); WS_BROADCAST_SECRET=$$(cat /secrets/ws_secret)
+        export APP_KEY REDIS_PASSWORD WS_BROADCAST_SECRET
+        cp -R vendor/opcodesio/log-viewer/public/. public/vendor/log-viewer/
+        php artisan optimize > /dev/null
+        cat > /tmp/php-fpm.conf <<'EOF'
+        [global]
+        pid = /tmp/php-fpm.pid
+        error_log = /proc/self/fd/2
+        daemonize = no
+        [www]
+        listen = 127.0.0.1:9000
+        pm = dynamic
+        pm.max_children = 8
+        pm.start_servers = 2
+        pm.min_spare_servers = 1
+        pm.max_spare_servers = 3
+        clear_env = no
+        catch_workers_output = yes
+        decorate_workers_output = no
+        EOF
+        : > /tmp/pk-monaco.conf
+        if [ -f storage/pk-monaco/vs/loader.js ]; then
+          cat > /tmp/pk-monaco.conf <<'EOF'
+        location = /build/assets/dist-C5T5yyT_.js {
+          sub_filter_types application/javascript;
+          sub_filter_once on;
+          sub_filter 'https://cdn.jsdelivr.net/npm/monaco-editor@0.55.1/min/vs' '/pk-monaco/vs';
+        }
+        location ^~ /pk-monaco/vs/ {
+          alias /var/www/html/storage/pk-monaco/vs/;
+        }
+        EOF
+        fi
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log stderr warn;
+        events {}
+        http {
+          include /etc/nginx/mime.types;
+          default_type application/octet-stream;
+          client_body_temp_path /tmp/nginx-body;
+          proxy_temp_path /tmp/nginx-proxy;
+          fastcgi_temp_path /tmp/nginx-fastcgi;
+          uwsgi_temp_path /tmp/nginx-uwsgi;
+          scgi_temp_path /tmp/nginx-scgi;
+          access_log off;
+          server_tokens off;
+          map "$$http_referer $$http_host" $$pk_lv_referer {
+            "~^https?://([^/\s]+)(/\S*)? \1$$" "http://localhost:18225/logs";
+            default $$http_referer;
+          }
+          map "$$http_origin $$http_host" $$pk_ws_ok {
+            "~^https?://(\S+) \1$$" 1;
+            default 0;
+          }
+          server {
+            listen 8080;
+            root /var/www/html/public;
+            index index.php;
+            charset utf-8;
+            client_max_body_size 100m;
+            add_header X-Frame-Options "SAMEORIGIN";
+            add_header X-Content-Type-Options "nosniff";
+            include /tmp/pk-monaco.conf;
+            location / {
+              try_files $$uri $$uri/ /index.php?$$query_string;
+            }
+            location ~ ^/(events/token|servers/[^/]+/console/token)$$ {
+              sub_filter_types application/json;
+              sub_filter_once on;
+              sub_filter 'localhost:18225' $$http_host;
+              include /etc/nginx/fastcgi_params;
+              fastcgi_param SCRIPT_FILENAME $$document_root/index.php;
+              fastcgi_param SCRIPT_NAME /index.php;
+              fastcgi_pass 127.0.0.1:9000;
+            }
+            location ^~ /logs/api/ {
+              include /etc/nginx/fastcgi_params;
+              fastcgi_param SCRIPT_FILENAME $$document_root/index.php;
+              fastcgi_param SCRIPT_NAME /index.php;
+              fastcgi_param HTTP_REFERER $$pk_lv_referer;
+              fastcgi_pass 127.0.0.1:9000;
+            }
+            location ~ \.php$$ {
+              try_files $$uri =404;
+              include /etc/nginx/fastcgi_params;
+              fastcgi_param SCRIPT_FILENAME $$document_root$$fastcgi_script_name;
+              fastcgi_pass 127.0.0.1:9000;
+              fastcgi_buffers 16 16k;
+              fastcgi_buffer_size 32k;
+              sub_filter_once off;
+              sub_filter 'href="https://fonts.bunny.net"' 'href="data:,"';
+              sub_filter 'href="https://fonts.bunny.net/css?' 'href="data:text/css,';
+            }
+            location /ws/ {
+              if ($$pk_ws_ok = 0) {
+                return 403;
+              }
+              proxy_pass http://127.0.0.1:8085;
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade $$http_upgrade;
+              proxy_set_header Connection "upgrade";
+              proxy_set_header Host $$host;
+              proxy_set_header Origin "http://localhost:18225";
+              proxy_set_header X-Forwarded-For $$remote_addr;
+              proxy_read_timeout 86400;
+            }
+            location ~ /\.(?!well-known) {
+              deny all;
+            }
+          }
+        }
+        EOF
+        cat > /tmp/supervisord.conf <<'EOF'
+        [supervisord]
+        nodaemon=true
+        logfile=/dev/null
+        logfile_maxbytes=0
+        loglevel=warn
+        pidfile=/tmp/supervisord.pid
+
+        [program:php-fpm]
+        command=/usr/sbin/php-fpm8.4 -F -y /tmp/php-fpm.conf
+        stdout_logfile=/dev/stdout
+        stdout_logfile_maxbytes=0
+        redirect_stderr=true
+        stopwaitsecs=5
+
+        [program:nginx]
+        command=/usr/sbin/nginx -e stderr -c /tmp/nginx.conf -g "daemon off;"
+        stdout_logfile=/dev/stdout
+        stdout_logfile_maxbytes=0
+        redirect_stderr=true
+        stopwaitsecs=5
+
+        [program:horizon]
+        command=/usr/bin/php /var/www/html/artisan horizon
+        stdout_logfile=/var/www/html/storage/logs/worker.log
+        stdout_logfile_maxbytes=10MB
+        stdout_logfile_backups=2
+        redirect_stderr=true
+        stopwaitsecs=5
+
+        [program:websocket]
+        command=/usr/bin/php /var/www/html/artisan ws:serve
+        stdout_logfile=/var/www/html/storage/logs/websocket.log
+        stdout_logfile_maxbytes=10MB
+        stdout_logfile_backups=2
+        redirect_stderr=true
+        stopwaitsecs=5
+
+        [program:scheduler]
+        command=/usr/bin/php /var/www/html/artisan schedule:work
+        stdout_logfile=/var/www/html/storage/logs/scheduler.log
+        stdout_logfile_maxbytes=10MB
+        stdout_logfile_backups=2
+        redirect_stderr=true
+        stopwaitsecs=5
+        EOF
+        echo "PlainKit: starting Vito"
+        exec /usr/bin/supervisord -c /tmp/supervisord.conf
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/login"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18225
+    protocol: http
