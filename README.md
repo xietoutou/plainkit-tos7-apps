@@ -162,6 +162,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Cashbook](apps/plainkit-cashbook) | [dingdangdog/cashbook](https://github.com/dingdangdog/cashbook) | MIT | 18230 |
 | [Huntly](apps/plainkit-huntly) | [lcomplete/huntly](https://github.com/lcomplete/huntly) | Apache-2.0 | 18231 |
 | [Airstation](apps/plainkit-airstation) | [cheatsnake/airstation](https://github.com/cheatsnake/airstation) | MIT | 18232 |
+| [Wally](apps/plainkit-wally) | [polius/Wally](https://github.com/polius/Wally) | MIT | 18233 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

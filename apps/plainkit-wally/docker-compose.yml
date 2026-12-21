@@ -1,0 +1,142 @@
+version: "3.8"
+
+services:
+  # Wally (one container, uid 1000): a money log for a household. Expenses and
+  # income, recurring payments, budgets, shared costs between the people of
+  # the household. The image runs the Wally API (uvicorn, 127.0.0.1:8000) and
+  # nginx for the web app, here on port 8080 inside the container.
+  # - Sign-in: upstream starts with sign-in off, so the first visitor sets
+  #   Wally up and until then anybody on the network can use it. Here the
+  #   household is created on the first start from login/login.txt (a random
+  #   password is written there when the file is missing): the first person
+  #   (Name) and the household password, with sign-in on. Later the file is
+  #   read only for a reset: write a new password, add the line Reset: yes and
+  #   restart the app.
+  # - nginx runs from a config in /tmp (port 8080, temp files in /tmp), with
+  #   upstream's site config. The CORS headers of the API (made for upstream's
+  #   development set-up, http://127.0.0.1:5500) are not passed on.
+  # - Data: data/ holds the database (wally.db) and the nightly backups.
+  plainkit-wally:
+    image: poliuscorp/wally:2.5.6
+    container_name: plainkit-wally
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18233:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-wally/data:/wally/data
+      - /Volume1/DockerAppData/plainkit-wally/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - PYTHONDONTWRITEBYTECODE=1
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        cd /wally
+        F=/login/login.txt
+        mkdir -p /wally/data/.plainkit /tmp/nginx
+        if [ ! -s "$$F" ]; then
+          P="Wa-$$(head -c 15 /dev/urandom | base64 | tr -d '/+=' | cut -c1-20)"
+          printf 'Wally (http://NAS-IP:18233)\nName: Me\nPassword: %s\n\nOn the first start Wally creates the household from this file: the first\nperson (Name, up to 40 characters) and the household password (8 to 64\ncharacters, no spaces or quotes). You can change both lines before that.\nAfter that change the names and the password in Wally (Settings).\nForgotten password: write a new password on the Password line, add the\nline Reset: yes and restart the app. Everybody is signed out and\ntwo-step sign-in is turned off.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+          unset P
+          echo "PlainKit: a random password was written to login/login.txt"
+        fi
+        python3 - <<'PY' || { sleep 30; exit 1; }
+        import os, re, sys
+        sys.path.insert(0, "/wally")
+        F = "/login/login.txt"
+        MARK = "/wally/data/.plainkit/household-created"
+        text = open(F, encoding="utf-8").read().replace("\r", "")
+        def field(key):
+            m = re.search(r"(?mi)^" + key + r":[ \t]*(.*?)[ \t]*$$", text)
+            return m.group(1) if m else None
+        name, password, reset = field("Name"), field("Password"), (field("Reset") or "").lower()
+        first = not os.path.exists(MARK)
+        if not first and reset != "yes":
+            sys.exit(0)
+        problems = []
+        if first and not (name and len(name) <= 40 and name.isprintable()):
+            problems.append("the line 'Name: <1 to 40 characters>'")
+        if not (password and re.fullmatch(r'[^\s"\\]{8,64}', password)):
+            problems.append("the line 'Password: <8 to 64 characters, no spaces or quotes>'")
+        if problems:
+            print("PlainKit: login/login.txt needs " + " and ".join(problems) + ". Fix the file and restart the app.", flush=True)
+            sys.exit(2)
+        from sqlmodel import Session, select, delete
+        from api import database
+        from api.main import init_defaults
+        from api.services import conversion
+        from api.services.vault import load_state
+        from api.routers.auth import set_config, hash_password, flag, turn_two_step_off
+        from api.models.people import Person, SessionToken
+        conversion.recover_on_start()
+        database.create_db_and_tables()
+        if database.STATE["read_only"]:
+            print("PlainKit: Wally opens read-only (" + str(database.STATE["read_only"]) + "), login/login.txt was not used", flush=True)
+            sys.exit(0)
+        with Session(database.engine) as db:
+            load_state(db)
+        init_defaults()
+        with Session(database.engine) as db:
+            if first:
+                if db.exec(select(Person)).first() or flag(db, "LOGIN_PAGE"):
+                    print("PlainKit: the data folder already holds a household, login/login.txt was not used for it", flush=True)
+                else:
+                    db.add(Person(name=name, position=0, color=6))
+                    set_config(db, "LOGIN_PASSWORD", hash_password(password))
+                    set_config(db, "LOGIN_SALT", "")
+                    set_config(db, "LOGIN_PAGE", True)
+                    set_config(db, "ONBOARDED", True)
+                    db.commit()
+                    print("PlainKit: the household was created from login/login.txt, sign-in is on", flush=True)
+                open(MARK, "w").close()
+            if reset == "yes":
+                if database.STATE["vault"]:
+                    result = "not possible, Wally is encrypted (use the Emergency Kit)"
+                    print("PlainKit: Wally is encrypted, the password can only be reset with the household's Emergency Kit. Nothing changed.", flush=True)
+                else:
+                    set_config(db, "LOGIN_PASSWORD", hash_password(password))
+                    set_config(db, "LOGIN_SALT", "")
+                    set_config(db, "LOGIN_PAGE", True)
+                    turn_two_step_off(db)
+                    db.exec(delete(SessionToken))
+                    db.commit()
+                    result = "done"
+                    print("PlainKit: the household password was reset from login/login.txt, everybody is signed out", flush=True)
+                new = re.sub(r"(?mi)^Reset:[ \t]*yes[ \t]*$$", "Reset: " + result, text)
+                with open(F + ".tmp", "w", encoding="utf-8") as out:
+                    out.write(new)
+                os.chmod(F + ".tmp", 0o644)
+                os.replace(F + ".tmp", F)
+        PY
+        S=/etc/nginx/http.d/default.conf
+        sed -e 's/^\([[:space:]]*\)listen 80;/\1listen 8080;/' -e 's|^\([[:space:]]*\)location /api/ {|&\n\1    proxy_hide_header Access-Control-Allow-Origin;\n\1    proxy_hide_header Access-Control-Allow-Credentials;\n\1    proxy_hide_header Access-Control-Allow-Methods;\n\1    proxy_hide_header Access-Control-Allow-Headers;|' "$$S" > /tmp/nginx/default.conf
+        printf 'worker_processes 2;\npid /tmp/nginx/nginx.pid;\nerror_log /dev/stderr warn;\npcre_jit on;\nevents { worker_connections 512; }\nhttp {\n  include /etc/nginx/mime.types;\n  default_type application/octet-stream;\n  server_tokens off;\n  sendfile on;\n  tcp_nopush on;\n  access_log off;\n  client_body_temp_path /tmp/nginx/body;\n  proxy_temp_path /tmp/nginx/proxy;\n  fastcgi_temp_path /tmp/nginx/fastcgi;\n  uwsgi_temp_path /tmp/nginx/uwsgi;\n  scgi_temp_path /tmp/nginx/scgi;\n  include /tmp/nginx/default.conf;\n}\n' > /tmp/nginx/nginx.conf
+        sed "s|nginx -g 'daemon off;'|nginx -e /dev/stderr -c /tmp/nginx/nginx.conf -g 'daemon off;'|" /wally/start.sh > /tmp/start.sh
+        if [ "$$(grep -c 'listen 8080;' /tmp/nginx/default.conf)" != 1 ] || [ "$$(grep -c 'proxy_hide_header Access-Control-Allow-Origin;' /tmp/nginx/default.conf)" != 1 ] || ! grep -q 'nginx -e /dev/stderr -c /tmp/nginx/nginx.conf' /tmp/start.sh; then
+          echo "PlainKit: could not set up nginx for port 8080"; exit 1
+        fi
+        nginx -e /dev/stderr -t -q -c /tmp/nginx/nginx.conf
+        exec /bin/sh /tmp/start.sh
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18233
+    protocol: http
