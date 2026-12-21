@@ -166,6 +166,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Knitting Library](apps/plainkit-knitting) | [ZeetLex/knitting-library](https://github.com/ZeetLex/knitting-library) | MIT | 18234 |
 | [nuget-server](apps/plainkit-nuget) | [kekyo/nuget-server](https://github.com/kekyo/nuget-server) | MIT | 18235 |
 | [Weight Tracker](apps/plainkit-weighttracker) | [Yusseiin/WeightTracker](https://github.com/Yusseiin/WeightTracker) | MIT | 18236 |
+| [easyReader](apps/plainkit-easyreader) | [zmfy/easy-Reader](https://github.com/zmfy/easy-Reader) | MIT | 18237 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

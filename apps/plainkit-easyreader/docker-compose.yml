@@ -1,0 +1,139 @@
+version: "3.8"
+
+services:
+  # easyReader (one container, uid 1000): a novel library and reader for the
+  # browser (TXT, EPUB, PDF, UMD) with reading progress, bookmarks, read aloud
+  # and an OPDS catalog for reading apps. Chinese user interface.
+  # - Sign-in: upstream creates the account admin / admin123 on the first
+  #   start (to be changed at the first sign-in, so whoever signs in first
+  #   sets the password). Here, before the app starts, that account is given
+  #   the user name and password from login/login.txt (a random password is
+  #   written there when the file is missing), so admin123 never works. Later
+  #   the login file is read only for a reset: write a new password, add the
+  #   line Reset: yes and restart (that user is signed out everywhere).
+  # - Update check and anonymous usage statistics (both contact the project's
+  #   site easyreader.ucool.uk) are turned off with UPDATE_CHECK=off and
+  #   USAGE_STATS=off.
+  # - Web fonts: the page asks fonts.googleapis.com for Noto Sans SC and Noto
+  #   Serif SC. At each start the app code and web page (about 11 MB) are
+  #   copied to /tmp and these lines are removed, the browser then uses its
+  #   own Chinese fonts.
+  # - Data: put the books into books/ (File Manager), data/ holds the
+  #   database, covers, the session key and the settings.
+  plainkit-easyreader:
+    image: dls7788/easy-reader:1.11.6
+    container_name: plainkit-easyreader
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18237:3000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-easyreader/data:/app/data
+      - /Volume1/DockerAppData/plainkit-easyreader/books:/app/books
+      - /Volume1/DockerAppData/plainkit-easyreader/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - NODE_ENV=production
+      - PORT=3000
+      - DATA_DIR=/app/data
+      - BOOKS_DIR=/app/books
+      - UPDATE_CHECK=off
+      - USAGE_STATS=off
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        F=/login/login.txt
+        rm -rf /tmp/app; mkdir /tmp/app
+        cp -R /app/dist /app/public /tmp/app/
+        ln -s /app/node_modules /tmp/app/node_modules
+        ln -s /app/docs /tmp/app/docs
+        ln -s /app/CHANGELOG.md /tmp/app/CHANGELOG.md
+        sed -i '/fonts\.googleapis\.com\|fonts\.gstatic\.com/d' /tmp/app/public/index.html
+        sed -i 's|@import"https://fonts\.googleapis\.com/[^"]*";||g' /tmp/app/public/assets/*.css
+        if grep -rq 'fonts\.googleapis\|fonts\.gstatic' /tmp/app/public/index.html /tmp/app/public/assets/*.css; then
+          echo "PlainKit: could not remove the web font address"; sleep 30; exit 1
+        fi
+        if [ ! -s "$$F" ]; then
+          P="Er-$$(head -c 18 /dev/urandom | base64 | tr -d '/+=' | cut -c1-20)-7k"
+          printf 'easyReader (http://NAS-IP:18237)\nUsername: admin\nPassword: %s\n\nOn the first start the admin account is made from this file (user name:\n3 to 32 letters, digits, _ or -, password: 12 to 64 characters with an\nupper case and a lower case letter, a digit and a sign, no spaces or\nquotes). You can change both lines before that. After that change the\npassword in the app and add users there (invite codes).\nForgotten password: write the user name and a new password on the two\nlines, add the line Reset: yes and restart the app.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+          unset P
+          echo "PlainKit: a random password was written to login/login.txt"
+        fi
+        cd /tmp/app
+        node - <<'JS' || { sleep 30; exit 1; }
+        const fs = require("fs");
+        const F = "/login/login.txt", MARK = "/app/data/.plainkit/admin-created";
+        const text = fs.readFileSync(F, "utf8").replace(/\r/g, "");
+        const field = (k) => { const m = text.match(new RegExp("^" + k + ":[ \\t]*(.*?)[ \\t]*$$", "mi")); return m ? m[1] : null; };
+        const user = field("Username"), password = field("Password"), reset = (field("Reset") || "").toLowerCase();
+        const first = !fs.existsSync(MARK);
+        if (!first && reset !== "yes") process.exit(0);
+        const problems = [];
+        if (!user || !/^[A-Za-z0-9_-]{3,32}$$/.test(user)) problems.push("the line 'Username: <3 to 32 letters, digits, _ or ->'");
+        if (!password || !/^[^\s"\\]{12,64}$$/.test(password) || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password) || password === "admin123")
+          problems.push("the line 'Password: <12 to 64 characters with an upper case and a lower case letter, a digit and a sign, no spaces or quotes>'");
+        if (problems.length) {
+          console.log("PlainKit: login/login.txt needs " + problems.join(" and ") + ". Fix the file and restart the app.");
+          process.exit(2);
+        }
+        // Opens the database with the app's own code: it makes the tables and upstream's account admin / admin123.
+        const db = require("/tmp/app/dist/db.js").getDb();
+        const bcrypt = require("bcryptjs");
+        const hash = bcrypt.hashSync(password, 10);
+        if (first) {
+          const admins = db.prepare("SELECT id, username, password_hash FROM users WHERE role = 'admin'").all();
+          const fresh = admins.length === 1 && bcrypt.compareSync("admin123", admins[0].password_hash);
+          if (fresh) {
+            const other = db.prepare("SELECT id FROM users WHERE username = ? AND id != ?").get(user, admins[0].id);
+            if (other) { console.log("PlainKit: the user name " + user + " is taken. Choose another one and restart the app."); process.exit(2); }
+            db.prepare("UPDATE users SET username = ?, password_hash = ?, must_change_password = 0, token_version = COALESCE(token_version, 0) + 1 WHERE id = ?").run(user, hash, admins[0].id);
+            console.log("PlainKit: the admin account was made from login/login.txt");
+          } else {
+            console.log("PlainKit: the database already has an admin account, it is kept");
+          }
+          fs.mkdirSync("/app/data/.plainkit", { recursive: true });
+          fs.writeFileSync(MARK, new Date().toISOString() + "\n");
+          if (fresh && reset !== "yes") process.exit(0);
+        }
+        if (reset === "yes") {
+          const u = db.prepare("SELECT id FROM users WHERE username = ?").get(user);
+          let result;
+          if (u) {
+            db.prepare("UPDATE users SET password_hash = ?, must_change_password = 0, token_version = COALESCE(token_version, 0) + 1 WHERE id = ?").run(hash, u.id);
+            result = "done";
+            console.log("PlainKit: the password of " + user + " was reset from login/login.txt");
+          } else {
+            result = "failed, no user " + user;
+            console.log("PlainKit: the reset did not work, there is no user " + user);
+          }
+          const updated = text.replace(/^Reset:[ \t]*yes[ \t]*$$/mi, "Reset: " + result);
+          fs.writeFileSync(F + ".tmp", updated, { mode: 0o644 });
+          fs.renameSync(F + ".tmp", F);
+        }
+        db.close();
+        JS
+        # node runs as process 1 and would ignore the stop signal: exit at once (the database is SQLite in WAL mode)
+        echo 'for (const s of ["SIGTERM", "SIGINT"]) process.on(s, () => process.exit(0));' > /tmp/plainkit-signals.js
+        exec node -r /tmp/plainkit-signals.js /tmp/app/dist/index.js
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then((r) => process.exit(r.status < 500 ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+x-app-meta:
+  web:
+    port: 18237
+    protocol: http
