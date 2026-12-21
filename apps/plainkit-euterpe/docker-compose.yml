@@ -1,0 +1,132 @@
+version: "3.8"
+
+services:
+  # Helper, same image as Euterpe, as 1000:1000.
+  # - Euterpe is built with cgo and looks up its own user in /etc/passwd
+  #   (it stops with "unknown userid 1000" otherwise). The helper copies the
+  #   image's /etc into etc/ and adds the line "euterpe:x:1000:1000" to
+  #   passwd and group. plainkit-euterpe mounts that folder read-only on
+  #   /etc. Nothing else in it is changed, and it is copied again from the
+  #   image at every start.
+  # - Writes login/admin-password.txt (644, Username admin and a random
+  #   Password) when the file is missing, and stops with a message when a
+  #   line is missing or wrong.
+  # - Writes Euterpe's settings file secrets/config.json (600) at every
+  #   start: listen on 18216, sign-in required, the music/ folder as the
+  #   library, no online artwork lookups, no access log, log to the container
+  #   output (not to a file that keeps growing). The key that signs
+  #   sign-in tokens (secrets/jwt_secret) is made once and made again when
+  #   the login file changes, so a new password signs out every browser and
+  #   app.
+  # Then it idles.
+  plainkit-euterpe-init:
+    image: ironsmile/euterpe:v1.6.4
+    container_name: plainkit-euterpe-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-euterpe/etc:/pk-etc
+      - /Volume1/DockerAppData/plainkit-euterpe/data:/data
+      - /Volume1/DockerAppData/plainkit-euterpe/login:/login
+      - /Volume1/DockerAppData/plainkit-euterpe/secrets:/secrets
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        rm -f /tmp/ready
+        cp -r /etc/. /pk-etc/ 2>/dev/null || true
+        rm -f /pk-etc/shadow /pk-etc/crontabs/root
+        cp /etc/passwd /pk-etc/passwd
+        cp /etc/group /pk-etc/group
+        printf 'euterpe:x:1000:1000:euterpe:/data:/sbin/nologin\n' >> /pk-etc/passwd
+        printf 'euterpe:x:1000:\n' >> /pk-etc/group
+        umask 077
+        F=/login/admin-password.txt; K=/data/.plainkit
+        mkdir -p "$$K" /data/.euterpe
+        if [ ! -s "$$F" ]; then
+          P="Eu-$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'Euterpe (http://NAS-IP:18216)\nUsername: admin\nPassword: %s\n\nTo set a new name or password, edit these lines and restart the app.\nThe name: 1 to 64 letters, digits or . _ - @\nThe password: 10 to 128 characters, no spaces, no " and no backslash.\nMusic apps that speak the Subsonic API sign in with the same name and\npassword. A new password signs out every browser and app.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+        fi
+        U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        if ! printf '%s' "$$U" | grep -Eqx '[A-Za-z0-9._@-]{1,64}' || ! printf '%s' "$$P" | grep -Eqx '[^[:space:]"\\]{10,128}'; then
+          echo "PlainKit: login/admin-password.txt needs a line 'Username: <name>' (1 to 64 letters, digits or . _ - @) and a line 'Password: <10 to 128 characters, no spaces, no \" and no backslash>'. Fix the file and restart the app."
+          sleep 20; exit 1
+        fi
+        H=$$(printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -d ' ' -f 1)
+        if [ ! -s /secrets/jwt_secret ] || [ "$$(cat "$$K/applied" 2>/dev/null || true)" != "$$H" ]; then
+          head -c 64 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/jwt_secret
+          printf '%s\n' "$$H" > "$$K/applied"
+          echo "PlainKit: login/admin-password.txt applied to $$U, other sign-ins ended"
+        fi
+        printf '{\n  "listen": ":18216",\n  "basic_authenticate": true,\n  "authentication": {\n    "user": "%s",\n    "password": "%s",\n    "secret": "%s"\n  },\n  "libraries": ["/music"],\n  "download_artwork": false,\n  "access_log": false,\n  "log_file": "/dev/stdout",\n  "gzip": true\n}\n' "$$U" "$$P" "$$(cat /secrets/jwt_secret)" > /secrets/config.json.tmp
+        mv /secrets/config.json.tmp /secrets/config.json
+        unset P
+        touch /tmp/ready
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # Euterpe: music streaming server with a web player and a Subsonic API
+  # (Go, SQLite database in data/.euterpe/).
+  # - Runs as 1000:1000 with a read-only root file system, all capabilities
+  #   dropped and no-new-privileges, /tmp on tmpfs. /etc is the copy made
+  #   by plainkit-euterpe-init, read-only.
+  # - The music/ folder is mounted read-only: Euterpe only reads it, and it
+  #   picks up added or removed files while running.
+  # - Every page and API call needs a sign-in, except the sign-in page
+  #   itself, the Subsonic ping and static files (styles and scripts).
+  plainkit-euterpe:
+    image: ironsmile/euterpe:v1.6.4
+    container_name: plainkit-euterpe
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-euterpe-init:
+        condition: service_healthy
+    ports:
+      - "18216:18216"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-euterpe/etc:/etc:ro
+      - /Volume1/DockerAppData/plainkit-euterpe/data:/data
+      - /Volume1/DockerAppData/plainkit-euterpe/music:/music:ro
+      - /Volume1/DockerAppData/plainkit-euterpe/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/data
+    entrypoint:
+      - /usr/local/bin/euterpe
+      - -config
+      - /secrets/config.json
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:18216/login/ || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+      start_interval: 3s
+
+x-app-meta:
+  web:
+    port: 18216
+    protocol: http
