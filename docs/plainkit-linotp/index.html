@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LinOTP - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>LinOTP</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-linotp</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>LinOTP is a server for two-factor authentication. In its web console you enroll tokens for your users: authenticator apps (time or counter based codes, set up with a QR code), YubiKeys, codes sent by e-mail or SMS, static passwords and more. Users come from LDAP or Active Directory, an SQL database or a user list file. VPNs, SSH and other services (through PAM or FreeRADIUS) and your own programs ask LinOTP over HTTP whether a PIN plus code is right. Policies set who may do what, and every action is kept in a signed audit trail.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18219">http://NAS-IP:18219</a> and sign in with Username and Password from the file DockerAppData/plainkit-linotp/login/admin-password.txt (open it with File Manager). To set a new password, edit the Password line (10 to 128 characters, no spaces) and restart the app. That is also the way back in. A different name on the Username line adds that administrator too. Every restart signs out all browsers. LinOTP needs a user source before tokens can be given to people: LDAP, SQL, or a user list in passwd format put into DockerAppData/plainkit-linotp/users and added under LinOTP Config, UserIdResolvers as Flatfile with the path /users/ and the file name, then a realm under Realms. Services check codes at <a href="http://NAS-IP:18219/validate/check">http://NAS-IP:18219/validate/check</a> (user and pass = PIN followed by the code). That address needs no sign-in, by design, so keep port 18219 inside your network. data/encKey decrypts the token secrets: back it up together with the database. The pages use plain HTTP. The user self-service portal is a separate upstream project and not included. LinOTP connects only to the servers you set up in it. Memory use is about 110 MB.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18219</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-linotp/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/LinOTP/LinOTP">https://github.com/LinOTP/LinOTP</a> (AGPL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://linotp.org/doc/latest/index.html">https://linotp.org/doc/latest/index.html</a></td></tr><tr><td>Version</td><td>4.0.1</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-linotp/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

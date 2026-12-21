@@ -1,0 +1,144 @@
+version: "3.8"
+
+services:
+  # Helper, same image as LinOTP, as 1000:1000.
+  # - On the first start runs upstream's "linotp init all": the database
+  #   (data/linotp.db and data/linotp.db_audit), the key that encrypts token
+  #   secrets (data/encKey) and the key pair that signs the audit trail.
+  #   At later starts only "linotp init database" (schema updates).
+  # - Writes login/admin-password.txt (644, Username admin and a random
+  #   Password) when the file is missing, and stops with a message when a
+  #   line is missing or wrong. Upstream's image makes a random password and
+  #   prints it to the log instead.
+  # - Adds that name as a LinOTP local administrator when missing and, when
+  #   the file differs from the last applied one, sets its password (passed
+  #   on standard input, not on the command line).
+  # Then it idles.
+  plainkit-linotp-init:
+    image: linotp/linotp:4.0.1
+    container_name: plainkit-linotp-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-linotp/data:/data
+      - /Volume1/DockerAppData/plainkit-linotp/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /cache:mode=1777
+    environment:
+      - HOME=/tmp
+      - LINOTP_AUDIT_DATABASE_URI=sqlite:////data/linotp.db_audit
+    working_dir: /app
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        rm -f /tmp/ready
+        umask 077
+        F=/login/admin-password.txt; K=/data/.plainkit
+        mkdir -p "$$K"
+        if [ ! -s "$$F" ]; then
+          P="Lo-$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'LinOTP (http://NAS-IP:18219/manage/)\nUsername: admin\nPassword: %s\n\nTo set a new password, edit the Password line (10 to 128 characters, no\nspaces) and restart the app. A different name on the Username line (1 to\n64 letters, digits or . _ -) adds that administrator too, the old one\nstays. A password changed in LinOTP is kept until this file is edited.\nEvery restart signs out all browsers.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+        fi
+        U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        if ! printf '%s' "$$U" | grep -Eqx '[A-Za-z0-9._-]{1,64}' || ! printf '%s' "$$P" | grep -Eqx '[^[:space:]]{10,128}'; then
+          echo "PlainKit: login/admin-password.txt needs a line 'Username: <name>' (1 to 64 letters, digits or . _ -) and a line 'Password: <10 to 128 characters, no spaces>'. Fix the file and restart the app."
+          sleep 20; exit 1
+        fi
+        if [ ! -s /data/encKey ]; then
+          C="init all"
+        else
+          C="init database"
+        fi
+        if ! linotp $$C > /tmp/init.log 2>&1; then
+          cat /tmp/init.log; sleep 20; exit 1
+        fi
+        if ! linotp local-admins list 2>/dev/null | grep -qx "$$U"; then
+          linotp local-admins add "$$U" > /tmp/init.log 2>&1 || { cat /tmp/init.log; sleep 20; exit 1; }
+        fi
+        H=$$(printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -d ' ' -f 1)
+        if [ "$$(cat "$$K/applied" 2>/dev/null || true)" != "$$H" ]; then
+          if ! printf '%s\n%s\n' "$$P" "$$P" | linotp local-admins password "$$U" > /tmp/init.log 2>&1; then
+            echo "PlainKit: the password could not be set"; sleep 20; exit 1
+          fi
+          printf '%s\n' "$$H" > "$$K/applied"
+          echo "PlainKit: login/admin-password.txt applied to $$U"
+        fi
+        rm -f /tmp/init.log
+        unset P
+        touch /tmp/ready
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # LinOTP: multi-factor authentication server (Python, gunicorn, SQLite).
+  # - Runs as 1000:1000 with a read-only root file system, all capabilities
+  #   dropped and no-new-privileges, /tmp and LinOTP's cache on tmpfs.
+  # - Starts gunicorn the way upstream's entrypoint does (one worker), but
+  #   directly: the entrypoint calls doas to add CA certificates as root,
+  #   which a non-root container without new privileges cannot do.
+  # - Plain HTTP on the LAN: the session cookie is not limited to HTTPS
+  #   (LINOTP_SESSION_COOKIE_SECURE=false). Behind an HTTPS reverse proxy it
+  #   can be set back to true.
+  # - The key that signs sign-ins is made new at every start, so every
+  #   restart signs out all browsers.
+  # - users/ is mounted read-only on /users for user lists in passwd format
+  #   (Flatfile user source). LinOTP connects only to the LDAP, SQL, mail,
+  #   SMS or RADIUS servers you set up in it.
+  plainkit-linotp:
+    image: linotp/linotp:4.0.1
+    container_name: plainkit-linotp
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-linotp-init:
+        condition: service_healthy
+    ports:
+      - "18219:18219"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-linotp/data:/data
+      - /Volume1/DockerAppData/plainkit-linotp/users:/users:ro
+    tmpfs:
+      - /tmp:mode=1777
+      - /cache:mode=1777
+    environment:
+      - HOME=/tmp
+      - LINOTP_AUDIT_DATABASE_URI=sqlite:////data/linotp.db_audit
+      - LINOTP_SESSION_COOKIE_SECURE=false
+    working_dir: /app
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        exec gunicorn --bind 0.0.0.0:18219 --worker-tmp-dir=/dev/shm --workers=1 --threads=5 --worker-class=gthread --log-file=- "linotpapp:create_app()"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:18219/healthcheck/status || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+      start_interval: 3s
+
+x-app-meta:
+  web:
+    port: 18219
+    protocol: http
