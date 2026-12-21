@@ -1,0 +1,305 @@
+version: "3.8"
+
+services:
+  # Creates the database password on first start, then idles.
+  plainkit-raytha-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-raytha-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-raytha/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # PostgreSQL 18 (Raytha's database).
+  plainkit-raytha-db:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-raytha-db
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-raytha-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-raytha/db:/var/lib/postgresql
+      - /Volume1/DockerAppData/plainkit-raytha/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=raytha
+      - POSTGRES_USER=raytha
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U raytha -d raytha"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Raytha (ASP.NET), port 8080 inside the app network only.
+  # - Runs as 1000:1000 with a read-only root file system, all capabilities
+  #   dropped and no-new-privileges, /tmp on tmpfs. Uploaded files go to
+  #   uploads/ (upstream's local file storage), up to 20 MB each (upstream's
+  #   limit) and 10 GB in all. The database may grow to 10 GB. Upstream's
+  #   defaults for both totals are 1 GB.
+  # - ENFORCE_HTTPS=false: upstream otherwise redirects to HTTPS, which the
+  #   app does not serve on the LAN.
+  # - Upstream applies its database migrations at start.
+  plainkit-raytha:
+    image: raythahq/raytha:2.0.1
+    container_name: plainkit-raytha
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-raytha-db:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-raytha/uploads:/data
+      - /Volume1/DockerAppData/plainkit-raytha/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - ASPNETCORE_HTTP_PORTS=8080
+      - ENFORCE_HTTPS=false
+      - FILE_STORAGE_PROVIDER=Local
+      - FILE_STORAGE_LOCAL_DIRECTORY=/data/user-uploads
+      - FILE_STORAGE_MAX_TOTAL_DISK_SPACE=10000000000
+      - FILE_STORAGE_USE_DIRECT_UPLOAD_TO_CLOUD=false
+      - DATABASE_MAX_SIZE=10000000000
+      - DOTNET_CLI_TELEMETRY_OPTOUT=1
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        ConnectionStrings__DefaultConnection="Host=plainkit-raytha-db;Port=5432;Username=raytha;Database=raytha;Password=$$(cat /secrets/db_password)"
+        export ConnectionStrings__DefaultConnection
+        exec dotnet Raytha.Web.dll
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8080/raytha/api/auth/setup"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  # Helper (PostgreSQL image, for psql), as 1000:1000. It waits until the
+  # database and Raytha answer (also after a NAS restart, when Docker starts
+  # all containers at once).
+  # - Writes login/admin-password.txt (644, Email admin@example.com and a
+  #   random Password) when the file is missing, and stops with a message
+  #   when a line is missing or wrong.
+  # - First start: creates the first administrator from the file through
+  #   upstream's own first-time setup (POST /raytha/api/auth/setup). The web
+  #   server starts only after this, so nobody else can do that setup.
+  # - When the file differs from the last applied one: sets that account's
+  #   password the way Raytha stores it (SHA-256 of password and a new random
+  #   salt) and makes it an active administrator with the Super Admin role,
+  #   creating it if needed.
+  plainkit-raytha-init:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-raytha-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-raytha:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-raytha/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-raytha/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - PGHOST=plainkit-raytha-db
+      - PGUSER=raytha
+      - PGDATABASE=raytha
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        rm -f /tmp/ready
+        trap 'exit 0' TERM INT
+        F=/login/admin-password.txt
+        fail() { echo "$$1"; sleep 20; exit 1; }
+        umask 077
+        if [ ! -s "$$F" ]; then
+          P="Ry-$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'Raytha (website http://NAS-IP:18223, administration at http://NAS-IP:18223/raytha)\nEmail: admin@example.com\nPassword: %s\n\nTo set a new password, edit the Password line (10 to 128 characters, no\nspaces, quotes or backslashes) and restart the app. A different address on\nthe Email line makes that account an administrator too, creating it if\nneeded. A password changed in Raytha is kept until this file is edited.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+        fi
+        E=$$(sed -n 's/^Email:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        BAD="PlainKit: login/admin-password.txt needs a line 'Email: <e-mail address>' and a line 'Password: <10 to 128 characters, no spaces, quotes or backslashes>'. Fix the file and restart the app."
+        printf '%s' "$$E" | grep -Eqx '[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}' || fail "$$BAD"
+        printf '%s' "$$P" | grep -Eqx '[^[:space:]"\]{10,128}' || fail "$$BAD"
+        PGPASSWORD=$$(cat /secrets/db_password); export PGPASSWORD
+        n=0
+        until pg_isready -q -t 3 && wget -q -O /dev/null http://plainkit-raytha:8080/raytha/api/auth/setup 2>/dev/null; do
+          n=$$((n+1))
+          [ "$$n" -lt 200 ] || fail "PlainKit: the database or Raytha did not answer for 10 minutes. Trying again."
+          sleep 3
+        done
+        printf '%s' "$$P" > /tmp/pk-pass
+        printf '%s' "$$E" > /tmp/pk-email
+        printf '%s' "$${E%%@*}" > /tmp/pk-first
+        HASH=$$(printf '%s\n%s' "$$E" "$$P" | sha256sum | cut -d ' ' -f 1)
+        if wget -qO- http://plainkit-raytha:8080/raytha/api/auth/setup | grep -q '"required":true'; then
+          printf '{"email":"%s","password":"%s","firstName":"%s","lastName":"Admin","websiteUrl":"http://127.0.0.1:18223"}' "$$E" "$$P" "$${E%%@*}" > /tmp/pk-body
+          if ! wget -qO /tmp/pk-out --header 'Content-Type: application/json' --post-file /tmp/pk-body http://plainkit-raytha:8080/raytha/api/auth/setup; then
+            rm -f /tmp/pk-*
+            fail "PlainKit: Raytha's first-time setup failed. It runs again at the next start."
+          fi
+          printf '%s\n' "$$HASH" > /secrets/login-applied
+          echo "PlainKit: first administrator $$E created"
+        fi
+        if [ "$$(cat /secrets/login-applied 2>/dev/null || true)" != "$$HASH" ]; then
+          psql -q -v ON_ERROR_STOP=1 <<'EOF' || { rm -f /tmp/pk-*; fail "PlainKit: login/admin-password.txt could not be applied (see above)."; }
+        \set pw `cat /tmp/pk-pass`
+        \set em `cat /tmp/pk-email`
+        \set fn `cat /tmp/pk-first`
+        BEGIN;
+        UPDATE "Users" SET "Salt" = x.s, "PasswordHash" = sha256(convert_to(:'pw', 'UTF8') || x.s),
+          "IsAdmin" = true, "IsActive" = true, "LastModificationTime" = now()
+        FROM (SELECT decode(md5(random()::text || clock_timestamp()::text), 'hex') AS s) x
+        WHERE lower("EmailAddress") = lower(:'em');
+        INSERT INTO "Users" ("Id", "IsAdmin", "IsActive", "Salt", "PasswordHash", "SsoId", "AuthenticationSchemeId",
+          "FirstName", "LastName", "EmailAddress", "IsEmailAddressConfirmed", "CreationTime")
+        SELECT u.id, true, true, u.s, sha256(convert_to(:'pw', 'UTF8') || u.s),
+          rtrim(translate(encode(decode(substr(u.h,7,2)||substr(u.h,5,2)||substr(u.h,3,2)||substr(u.h,1,2)||substr(u.h,11,2)||substr(u.h,9,2)||substr(u.h,15,2)||substr(u.h,13,2)||substr(u.h,17,16), 'hex'), 'base64'), '+/', '-_'), '='),
+          (SELECT "Id" FROM "AuthenticationSchemes" WHERE "DeveloperName" = 'email_and_password'),
+          :'fn', 'Admin', :'em', true, now()
+        FROM (SELECT g AS id, replace(g::text, '-', '') AS h, decode(md5(random()::text || clock_timestamp()::text), 'hex') AS s
+              FROM gen_random_uuid() g) u
+        WHERE NOT EXISTS (SELECT 1 FROM "Users" WHERE lower("EmailAddress") = lower(:'em'));
+        INSERT INTO "RoleUser" ("RolesId", "UsersId")
+        SELECT r."Id", us."Id" FROM "Roles" r, "Users" us
+        WHERE r."DeveloperName" = 'super_admin' AND lower(us."EmailAddress") = lower(:'em')
+        ON CONFLICT DO NOTHING;
+        COMMIT;
+        EOF
+          printf '%s\n' "$$HASH" > /secrets/login-applied
+          echo "PlainKit: login/admin-password.txt applied to $$E"
+        fi
+        rm -f /tmp/pk-*
+        unset P PGPASSWORD
+        touch /tmp/ready
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 600s
+
+  # Web server (nginx, 1000:1000) on 18223, the only published port, in front
+  # of Raytha:
+  # - removes the Secure flag from Raytha's cookies, which upstream sets even
+  #   on plain HTTP, where browsers would drop them and signing in would fail;
+  # - removes the Google Fonts links from the administration page, so it
+  #   loads nothing from other hosts (the system font is used instead);
+  # - uploads up to 21 MB per request.
+  plainkit-raytha-web:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+    container_name: plainkit-raytha-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-raytha-init:
+        condition: service_healthy
+    ports:
+      - "18223:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr error;
+        events {}
+        http {
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          access_log off;
+          server_tokens off;
+          absolute_redirect off;
+          client_max_body_size 21m;
+          map $$http_upgrade $$connection_upgrade {
+            default upgrade;
+            '' close;
+          }
+          server {
+            listen 8080;
+            resolver 127.0.0.11 valid=10s ipv6=off;
+            set $$raytha http://plainkit-raytha:8080;
+            location / {
+              proxy_pass $$raytha;
+              proxy_http_version 1.1;
+              proxy_set_header Host $$http_host;
+              proxy_set_header X-Forwarded-For $$remote_addr;
+              proxy_set_header X-Forwarded-Proto $$scheme;
+              proxy_set_header Upgrade $$http_upgrade;
+              proxy_set_header Connection $$connection_upgrade;
+              proxy_set_header Accept-Encoding "";
+              proxy_redirect off;
+              proxy_read_timeout 300s;
+              proxy_cookie_flags ~ nosecure;
+              sub_filter_once off;
+              sub_filter '<link rel="preconnect" href="https://fonts.googleapis.com" />' '';
+              sub_filter '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />' '';
+              sub_filter 'href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap"' 'href="data:text/css,"';
+            }
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/raytha/api/auth/setup"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18223
+    protocol: http
