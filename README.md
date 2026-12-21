@@ -144,6 +144,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Alerta](apps/plainkit-alerta) | [alerta/alerta](https://github.com/alerta/alerta) | Apache-2.0 | 18212 |
 | [Ralph](apps/plainkit-ralph) | [allegro/ralph](https://github.com/allegro/ralph) | Apache-2.0 | 18213 |
 | [Goploy](apps/plainkit-goploy) | [zhenorzz/goploy](https://github.com/zhenorzz/goploy) | GPL-3.0 | 18214 |
+| [Espial](apps/plainkit-espial) | [jonschoning/espial](https://github.com/jonschoning/espial) | AGPL-3.0 | 18215 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

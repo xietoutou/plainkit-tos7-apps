@@ -1,0 +1,162 @@
+version: "3.8"
+
+services:
+  # Helper (alpine): Espial's image has only a minimal shell (cat, cp, ls,
+  # mkdir, rm), so the login file and the secrets are handled here.
+  # - Creates secrets/session_key (96 random bytes, base64) for Espial's
+  #   session cookies once.
+  # - Writes login/admin-password.txt (644, Username admin and a random
+  #   Password) when the file is missing, and stops with a message when a
+  #   line is missing or wrong.
+  # - When the file differs from the last applied one (sha256 in
+  #   data/.plainkit/applied), leaves the name and password for Espial in
+  #   data/.plainkit/pending-* (600). plainkit-espial sets them with
+  #   upstream's "migration createuser" at its start and removes them.
+  # Then it idles.
+  plainkit-espial-init:
+    image: alpine:3.25.0
+    container_name: plainkit-espial-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-espial/data:/data
+      - /Volume1/DockerAppData/plainkit-espial/login:/login
+      - /Volume1/DockerAppData/plainkit-espial/secrets:/secrets
+    tmpfs:
+      - /tmp:mode=1777
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        F=/login/admin-password.txt; K=/data/.plainkit
+        mkdir -p "$$K"
+        rm -f /tmp/ready
+        [ -s /secrets/session_key ] || head -c 96 /dev/urandom | base64 -w 0 > /secrets/session_key
+        if [ ! -s "$$F" ]; then
+          P="Es-$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'Espial (http://NAS-IP:18215)\nUsername: admin\nPassword: %s\n\nTo set a new password, edit the Password line (10 to 128 characters, no\nspaces) and restart the app. A different name on the Username line (2 to 30\nletters, digits or . _ -) creates that account too, the old one stays. A\npassword changed in Espial is kept until this file is edited.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+        fi
+        U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        if ! printf '%s' "$$U" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._-]{1,29}' || ! printf '%s' "$$P" | grep -Eqx '[^[:space:]]{10,128}'; then
+          echo "PlainKit: login/admin-password.txt needs a line 'Username: <name>' (2 to 30 letters, digits or . _ -) and a line 'Password: <10 to 128 characters, no spaces>'. Fix the file and restart the app."
+          sleep 20; exit 1
+        fi
+        H=$$(printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -d ' ' -f 1)
+        if [ "$$(cat "$$K/applied" 2>/dev/null || true)" != "$$H" ]; then
+          printf '%s' "$$P" > "$$K/pending-password"
+          printf '%s' "$$U" > "$$K/pending-user"
+          printf '%s\n' "$$H" > "$$K/applied"
+          echo "PlainKit: login/admin-password.txt will be applied to $$U"
+        fi
+        unset P
+        touch /tmp/ready
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  # Espial: bookmarks and notes (Haskell, SQLite in data/espial.sqlite3).
+  # - Runs as 1000:1000 with a read-only root file system, all capabilities
+  #   dropped and no-new-privileges, /tmp on tmpfs.
+  # - Archiving to the Wayback Machine or ArchiveBox is off (upstream's
+  #   default), so Espial makes no connections of its own. Request logging
+  #   is off (it would log every page with the client address).
+  # - At start, when plainkit-espial-init left a name and password, the
+  #   database tables are created or updated and upstream's "migration
+  #   createuser" creates that account or sets its password. The settings
+  #   of an existing account (private by default, tag suggestions and so on)
+  #   are read with "migration showuser" first and passed again, so they are
+  #   kept (the interface language goes back to the default). New accounts
+  #   start with "private by default" on: a bookmark is public on the
+  #   account's page only when it is marked so.
+  # - The image has no curl or wget: the health check reads
+  #   /proc/net/tcp for the listening socket on 18215 (0x4727).
+  plainkit-espial:
+    image: jonschoning/espial:0.0.42
+    container_name: plainkit-espial
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-espial-init:
+        condition: service_healthy
+    ports:
+      - "18215:18215"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-espial/data:/app/data
+      - /Volume1/DockerAppData/plainkit-espial/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - PORT=18215
+      - SQLITE_DATABASE=/app/data/espial.sqlite3
+      - ARCHIVE_BACKEND=disabled
+      - REQUEST_LOGGING=false
+      - IP_FROM_HEADER=false
+      - SOURCE_CODE_URI=https://github.com/jonschoning/espial
+    stop_grace_period: 20s
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        umask 077
+        cd /app
+        K=/app/data/.plainkit
+        if cat "$$K/pending-user" > /dev/null 2>&1; then
+          U=$$(cat "$$K/pending-user")
+          ./migration createdb --silent True > /dev/null
+          PD=True; AD=False; ST=True; SR=True; PL=False; TC=False; PN=True
+          ./migration showuser --userName "$$U" > /tmp/user.txt || true
+          while read -r k v; do
+            case "$$k" in
+              privateDefault:) PD=$$v ;;
+              archiveDefault:) AD=$$v ;;
+              suggestTags:) ST=$$v ;;
+              suggestTagsUseReturnKey:) SR=$$v ;;
+              privacyLock:) PL=$$v ;;
+              publicTagCloud:) TC=$$v ;;
+              previewNotes:) PN=$$v ;;
+            esac
+          done < /tmp/user.txt
+          rm -f /tmp/user.txt
+          ./migration createuser --userName "$$U" --userPasswordFile "$$K/pending-password" \
+            --privateDefault "$$PD" --archiveDefault "$$AD" --suggestTags "$$ST" --suggestTagsUseReturnKey "$$SR" \
+            --privacyLock "$$PL" --publicTagCloud "$$TC" --previewNotes "$$PN"
+          rm -f "$$K/pending-password" "$$K/pending-user"
+          cat <<EOF
+        PlainKit: login/admin-password.txt applied to $$U
+        EOF
+        fi
+        CLIENT_SESSION_KEY=$$(cat /secrets/session_key)
+        export CLIENT_SESSION_KEY
+        exec ./espial +RTS -T
+    healthcheck:
+      test: ["CMD-SHELL", "case \"$$(cat /proc/net/tcp)\" in *':4727 00000000:0000 0A'*) exit 0 ;; esac; exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+      start_interval: 3s
+
+x-app-meta:
+  web:
+    port: 18215
+    protocol: http
