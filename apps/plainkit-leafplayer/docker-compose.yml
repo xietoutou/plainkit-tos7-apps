@@ -1,0 +1,173 @@
+version: "3.8"
+
+services:
+  # Helper, same image as Leafplayer, as 1000:1000.
+  # - Creates secrets/app_secret once (APP_SECRET, required by Leafplayer).
+  # - Writes login/admin-password.txt (644, Username admin and a random
+  #   Password) when the file is missing, and stops with a message when a
+  #   line is missing or wrong.
+  # - Creates or updates the database tables (upstream's "db:migrate") and
+  #   adds music/ (read-only on /music) as the music folder when missing.
+  # - When the file differs from the last applied one, creates that account
+  #   or sets its password (bcrypt over sha256, as Leafplayer does) and ends
+  #   that account's sessions. Upstream makes accounts only on the command
+  #   line or with invitation codes from the command line.
+  # - Leafplayer reads new music only when its scanner runs, which upstream
+  #   offers only on the command line: the helper scans music/ at every start
+  #   and then every 15 minutes (only new or changed files are read), and
+  #   then removes songs whose files are gone (skipped while music/ is empty).
+  plainkit-leafplayer-init:
+    image: paulschwoerer/leafplayer:1.4.0
+    container_name: plainkit-leafplayer-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-leafplayer/data:/app/.local
+      - /Volume1/DockerAppData/plainkit-leafplayer/music:/music:ro
+      - /Volume1/DockerAppData/plainkit-leafplayer/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-leafplayer/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - NODE_ENV=lan
+    working_dir: /app
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        rm -f /tmp/ready
+        umask 077
+        [ -s /secrets/app_secret ] || head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/app_secret
+        APP_SECRET=$$(cat /secrets/app_secret); export APP_SECRET
+        F=/login/admin-password.txt; K=/app/.local/.plainkit
+        mkdir -p "$$K"
+        if [ ! -s "$$F" ]; then
+          P="Lp-$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'Leafplayer (http://NAS-IP:18221)\nUsername: admin\nPassword: %s\n\nTo set a new password, edit the Password line (10 to 128 characters, no\nspaces) and restart the app. A different name on the Username line (1 to\n64 letters, digits or . _ -) creates that account too, the old one stays.\nA password changed in Leafplayer is kept until this file is edited.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+        fi
+        U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        if ! printf '%s' "$$U" | grep -Eqx '[A-Za-z0-9._-]{1,64}' || ! printf '%s' "$$P" | grep -Eqx '[^[:space:]]{10,128}'; then
+          echo "PlainKit: login/admin-password.txt needs a line 'Username: <name>' (1 to 64 letters, digits or . _ -) and a line 'Password: <10 to 128 characters, no spaces>'. Fix the file and restart the app."
+          sleep 20; exit 1
+        fi
+        # Upstream's command line ends with exit code 1 even on success, so
+        # the output is checked instead.
+        node main.js db:migrate > /tmp/init.log 2>&1 || true
+        if ! grep -q 'Migrations finished' /tmp/init.log; then
+          cat /tmp/init.log; sleep 20; exit 1
+        fi
+        if ! node main.js library:dir 2>/dev/null | grep -q "'/music'"; then
+          node main.js library:dir --add /music > /tmp/init.log 2>&1 || true
+          if ! node main.js library:dir 2>/dev/null | grep -q "'/music'"; then
+            cat /tmp/init.log; sleep 20; exit 1
+          fi
+        fi
+        H=$$(printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -d ' ' -f 1)
+        if [ "$$(cat "$$K/applied" 2>/dev/null || true)" != "$$H" ]; then
+          cat > /tmp/pk-user.js <<'EOF'
+        const { initializeDatabase } = require("/app/lib/database");
+        const { createPasswordHash } = require("/app/lib/helpers/passwords");
+        const { generateUuid } = require("/app/lib/helpers/uuid");
+        (async () => {
+          const db = initializeDatabase({ file: "/app/.local/storage.db", type: "sqlite3" });
+          const name = process.env.PK_USER;
+          const hash = createPasswordHash(process.env.PK_PASS);
+          const user = await db("users").where({ username: name }).first();
+          if (user) {
+            await db("users").where({ id: user.id }).update({ password: hash });
+            await db("sessions").where({ userId: user.id }).delete();
+          } else {
+            await db("users").insert({ id: generateUuid(), username: name, displayName: name, password: hash });
+          }
+          await db.destroy();
+        })().catch((e) => { console.error("PlainKit: the account could not be set: " + e.message); process.exit(1); });
+        EOF
+          PK_USER="$$U" PK_PASS="$$P" node /tmp/pk-user.js
+          rm -f /tmp/pk-user.js
+          printf '%s\n' "$$H" > "$$K/applied"
+          echo "PlainKit: login/admin-password.txt applied to $$U, its other sign-ins ended"
+        fi
+        unset P
+        touch /tmp/ready
+        trap 'exit 0' TERM INT
+        while :; do
+          node main.js library:scan > /tmp/scan.log 2>&1 || true
+          if grep -q 'Shutting down due to error' /tmp/scan.log; then cat /tmp/scan.log; fi
+          # Songs whose files are gone are removed (upstream's library:clean),
+          # but never while music/ is empty, as when a drive is missing.
+          if [ -n "$$(find /music -type f | head -n 1)" ]; then
+            node main.js library:clean > /tmp/clean.log 2>&1 || true
+            if grep -q 'Shutting down due to error' /tmp/clean.log; then cat /tmp/clean.log; fi
+          fi
+          sleep 900 & wait $$!
+        done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # Leafplayer: music streaming server (Node.js, SQLite in data/storage.db).
+  # - Runs as 1000:1000 with a read-only root file system, all capabilities
+  #   dropped and no-new-privileges, /tmp on tmpfs.
+  # - NODE_ENV=lan instead of production: in production Leafplayer marks its
+  #   sign-in cookie Secure, which browsers drop on plain HTTP, so signing in
+  #   from the LAN would not work. The other two differences: the data folder
+  #   is ./.local (data/ is mounted there), and error messages of failed
+  #   requests are not replaced by a generic text.
+  # - music/ is mounted read-only. Leafplayer makes no outside connections.
+  plainkit-leafplayer:
+    image: paulschwoerer/leafplayer:1.4.0
+    container_name: plainkit-leafplayer
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-leafplayer-init:
+        condition: service_healthy
+    ports:
+      - "18221:18221"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-leafplayer/data:/app/.local
+      - /Volume1/DockerAppData/plainkit-leafplayer/music:/music:ro
+      - /Volume1/DockerAppData/plainkit-leafplayer/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - NODE_ENV=lan
+      - HOST=0.0.0.0
+      - PORT=18221
+    working_dir: /app
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        APP_SECRET=$$(cat /secrets/app_secret); export APP_SECRET
+        exec node main.js serve
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:18221/ || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+      start_interval: 3s
+
+x-app-meta:
+  web:
+    port: 18221
+    protocol: http
