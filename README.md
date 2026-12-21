@@ -164,6 +164,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Airstation](apps/plainkit-airstation) | [cheatsnake/airstation](https://github.com/cheatsnake/airstation) | MIT | 18232 |
 | [Wally](apps/plainkit-wally) | [polius/Wally](https://github.com/polius/Wally) | MIT | 18233 |
 | [Knitting Library](apps/plainkit-knitting) | [ZeetLex/knitting-library](https://github.com/ZeetLex/knitting-library) | MIT | 18234 |
+| [nuget-server](apps/plainkit-nuget) | [kekyo/nuget-server](https://github.com/kekyo/nuget-server) | MIT | 18235 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

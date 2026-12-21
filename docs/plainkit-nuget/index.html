@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>nuget-server - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>nuget-server</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-nuget</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>nuget-server is a private NuGet package feed for .NET work. dotnet restore, Visual Studio and other NuGet clients get packages from it over the NuGet V3 API, and you publish packages by uploading .nupkg files in the browser (several at once by drag and drop) or by an HTTP POST from scripts and build servers. The web UI lists the packages with icons, descriptions, tags and all versions, with a filter and a download for each version. Users with read, publish or admin rights, API passwords for clients, two-step sign-in, light and dark theme, English and Japanese. Packages are kept as plain files, no database.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18235">http://NAS-IP:18235</a> and sign in with Username and Password from the file DockerAppData/plainkit-nuget/login/login.txt (open it with File Manager). On the first start the admin account is created from this file, you can change the two lines before that. Change your password and add users in the user menu (top right). For NuGet clients make an API Password in the user menu and add the source with it: dotnet nuget add source <a href="http://NAS-IP:18235/v3/index.json">http://NAS-IP:18235/v3/index.json</a> -n nas -u USER -p API-PASSWORD --protocol-version 3 --store-password-in-clear-text --allow-insecure-connections. Sign-in is needed for everything (authMode full in data/config.json, write publish there and restart to allow reading without sign-in). Forgotten password: write the user name and a new password on the two lines, add the line Reset: yes and restart the app. Passwords that are too easy to guess are refused. Packages are in DockerAppData/plainkit-nuget/packages, users and settings in DockerAppData/plainkit-nuget/data (config.json, users.json). The app contacts no other host. Uses about 75 MB of memory.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18235</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-nuget/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/kekyo/nuget-server">https://github.com/kekyo/nuget-server</a> (MIT license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://github.com/kekyo/nuget-server#readme">https://github.com/kekyo/nuget-server#readme</a></td></tr><tr><td>Version</td><td>1.14.0</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-nuget/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>

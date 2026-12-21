@@ -1,0 +1,136 @@
+version: "3.8"
+
+services:
+  # nuget-server (one container, uid 1000): a private NuGet package feed with a
+  # web UI. dotnet and other NuGet clients restore from it over the NuGet V3
+  # API, packages are published by upload in the browser or by HTTP POST.
+  # - Sign-in: upstream starts without any sign-in (anybody on the network can
+  #   read and publish). Here config.json is written on the first start with
+  #   authMode full (sign-in for everything) and a random session secret, and
+  #   the admin account is created from login/login.txt (a random password is
+  #   written there when the file is missing). NuGet clients use an API
+  #   password made in the web UI. Later the login file is read only for a
+  #   reset: write a new password, add the line Reset: yes and restart.
+  # - Web fonts: the UI page asks fonts.googleapis.com for the Roboto font. At
+  #   each start the app (about 4 MB, without its node_modules) is copied to
+  #   /tmp and these lines are removed, the page uses the system font.
+  # - Data: packages/ holds the packages (.nupkg and .nuspec files), data/
+  #   config.json, users.json and totp.key (two-step sign-in).
+  plainkit-nuget:
+    image: kekyo/nuget-server:1.14.0
+    container_name: plainkit-nuget
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18235:5963"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-nuget/data:/data
+      - /Volume1/DockerAppData/plainkit-nuget/packages:/packages
+      - /Volume1/DockerAppData/plainkit-nuget/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - NODE_ENV=production
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        F=/login/login.txt
+        C=/data/config.json
+        U=/data/users.json
+        rm -rf /tmp/dist /tmp/node_modules
+        cp -R /app/dist /tmp/dist
+        ln -s /app/node_modules /tmp/node_modules
+        sed -i '/fonts\.googleapis\.com\|fonts\.gstatic\.com/d' /tmp/dist/ui/index.html
+        if grep -rq 'fonts\.googleapis\|fonts\.gstatic' /tmp/dist/ui/index.html /tmp/dist/ui/login.html; then
+          echo "PlainKit: could not remove the web font address"; exit 1
+        fi
+        if [ ! -s "$$C" ]; then
+          S="$$(head -c 24 /dev/urandom | base64 | tr -d '/+=' | cut -c1-32)"
+          printf '{\n  "authMode": "full",\n  "sessionSecret": "%s",\n  "realm": "nuget-server",\n  "maxUploadSizeMb": 100\n}\n' "$$S" > "$$C.tmp"
+          chmod 600 "$$C.tmp"; mv "$$C.tmp" "$$C"
+          unset S
+          echo "PlainKit: data/config.json written (sign-in for everything)"
+        fi
+        if [ ! -s "$$F" ]; then
+          P="Nu-$$(head -c 18 /dev/urandom | base64 | tr -d '/+=' | cut -c1-20)"
+          printf 'nuget-server (http://NAS-IP:18235)\nUsername: admin\nPassword: %s\n\nOn the first start the admin account is created from this file (user name:\nletters, digits and . _ -, password: 12 to 64 characters, no spaces or\nquotes). You can change both lines before that. After that change the\npassword in the web UI (user menu) and add users there.\nForgotten password: write the user name and a new password on the two\nlines, add the line Reset: yes and restart the app. The new password must\nnot be too easy to guess (the app checks it).\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+          unset P
+          echo "PlainKit: a random password was written to login/login.txt"
+        fi
+        node - <<'JS' || { sleep 30; exit 1; }
+        const fs = require("fs"), crypto = require("crypto"), cp = require("child_process");
+        const F = "/login/login.txt", U = "/data/users.json";
+        const text = fs.readFileSync(F, "utf8").replace(/\r/g, "");
+        const field = (k) => { const m = text.match(new RegExp("^" + k + ":[ \\t]*(.*?)[ \\t]*$$", "mi")); return m ? m[1] : null; };
+        const user = field("Username"), password = field("Password"), reset = (field("Reset") || "").toLowerCase();
+        const first = !fs.existsSync(U);
+        if (!first && reset !== "yes") process.exit(0);
+        const problems = [];
+        if (!user || !/^[A-Za-z0-9._-]{1,50}$$/.test(user)) problems.push("the line 'Username: <letters, digits and . _ ->'");
+        if (!password || !/^[^\s"\\]{12,64}$$/.test(password)) problems.push("the line 'Password: <12 to 64 characters, no spaces or quotes>'");
+        if (problems.length) {
+          console.log("PlainKit: login/login.txt needs " + problems.join(" and ") + ". Fix the file and restart the app.");
+          process.exit(2);
+        }
+        const setPassword = () => {
+          const r = cp.spawnSync("node", ["/tmp/dist/cli.mjs", "--config-file", "/data/config.json", "--password-reset", user],
+                                 { input: password + "\n" + password + "\n", encoding: "utf8", timeout: 120000 });
+          const out = ((r.stdout || "") + (r.stderr || "")).split("\n").filter((l) => l.trim()).slice(-1)[0] || "";
+          return r.status === 0 ? "" : out.replace(/^.*Failed to reset password: (Error: )?/, "");
+        };
+        if (first) {
+          // The account is made with a random password, then upstream's own reset command sets the
+          // password from the file, so that upstream's password strength check applies to it too.
+          const salt = crypto.randomBytes(16).toString("base64");
+          const hash = "scrypt$$32768$$8$$3$$" + crypto.scryptSync(crypto.randomBytes(24).toString("base64"), salt, 32, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 }).toString("hex");
+          const now = new Date().toISOString();
+          const users = [{ id: crypto.randomUUID(), username: user, passwordHash: hash, salt, apiPasswords: [], role: "admin", createdAt: now, updatedAt: now }];
+          fs.writeFileSync(U + ".tmp", JSON.stringify(users, null, 2), { mode: 0o600 });
+          fs.renameSync(U + ".tmp", U);
+          const err = setPassword();
+          if (err) {
+            fs.unlinkSync(U);
+            console.log("PlainKit: the password in login/login.txt was not accepted: " + err + ". Choose another one and restart the app.");
+            process.exit(2);
+          }
+          console.log("PlainKit: the admin account was created from login/login.txt");
+          if (reset !== "yes") process.exit(0);
+        }
+        if (reset === "yes") {
+          let result;
+          const err = first ? "" : setPassword();
+          if (!err) {
+            result = "done";
+            console.log("PlainKit: the password of " + user + " was reset from login/login.txt");
+          } else {
+            result = "failed, see the app log";
+            console.log("PlainKit: the reset did not work: " + err);
+          }
+          const updated = text.replace(/^Reset:[ \t]*yes[ \t]*$$/mi, "Reset: " + result);
+          fs.writeFileSync(F + ".tmp", updated, { mode: 0o644 });
+          fs.renameSync(F + ".tmp", F);
+        }
+        JS
+        cd /tmp
+        exec node /tmp/dist/cli.mjs --config-file /data/config.json --package-dir /packages
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5963/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+x-app-meta:
+  web:
+    port: 18235
+    protocol: http
