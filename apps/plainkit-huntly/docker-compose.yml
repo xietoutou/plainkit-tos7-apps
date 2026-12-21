@@ -1,0 +1,149 @@
+version: "3.8"
+
+services:
+  # Huntly (one container, uid 1000): an RSS reader, read-later library and
+  # highlights hub, fed by its browser extension. Everything it keeps (SQLite
+  # database, search index, the key that signs sign-ins) is in data/.
+  # - Account: Huntly has one user, and upstream lets the first visitor of the
+  #   page create it. Here the account is created from login/login.txt (a
+  #   random password is written there when the file is missing) on the first
+  #   start, while Huntly answers only inside the container, so nobody else
+  #   can take it. After that, the user name and password are changed in
+  #   Huntly (Settings > Account). A forgotten password is reset with the
+  #   file: new password and a line "Reset: yes", then restart.
+  # - Sign-in tokens: upstream signs them with a fixed key from its public
+  #   source code, so anybody could make one. Here each install gets its own
+  #   random key (data/.plainkit/jwt-secret), replaced at a password reset so
+  #   everybody is signed out.
+  # - Java heap limited to 384 MB (upstream: 1 GB). /tmp allows running code
+  #   because the SQLite driver unpacks its native library there. Huntly runs
+  #   in data/, where it also keeps its feed cache and the Markdown export.
+  plainkit-huntly:
+    image: lcomplete/huntly:0.6.6
+    container_name: plainkit-huntly
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18231:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-huntly/data:/data
+      - /Volume1/DockerAppData/plainkit-huntly/login:/login
+    tmpfs:
+      - /tmp:exec,mode=1777
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -eu
+        D=/data
+        F=/login/login.txt
+        K=/data/.plainkit/jwt-secret
+        M=/data/.plainkit/user-created
+        mkdir -p /data/lucene /data/.plainkit
+        cd /data
+        java_args=(-Xms32m -Xmx384m -XX:+UseSerialGC -Duser.timezone=UTC -Djava.io.tmpdir=/tmp -jar /app/server.jar --spring.profiles.active=default --server.port=8080 --huntly.dataDir=/data/ --huntly.luceneDir=/data/lucene)
+        read_login() {
+          U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+          P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+          if ! printf '%s' "$$U" | grep -Eqx '[A-Za-z0-9._@-]{1,64}' || ! printf '%s' "$$P" | grep -Eqx '[^[:space:]"\\]{8,64}'; then
+            echo "PlainKit: login/login.txt needs the lines 'Username: <letters, digits, . _ - @>' and 'Password: <8 to 64 characters, no spaces, no \" or \\>'. Fix the file and restart the app."
+            sleep 30; exit 1
+          fi
+        }
+        new_key() {
+          (umask 077; head -c 64 /dev/urandom | base64 -w0 > "$$K.tmp")
+          mv "$$K.tmp" "$$K"
+        }
+        [ -s "$$K" ] || new_key
+        if [ ! -f "$$M" ]; then
+          if [ ! -s "$$F" ]; then
+            P="Hu-$$(head -c 15 /dev/urandom | base64 | tr -d '/+=' | cut -c1-20)"
+            printf 'Huntly (http://NAS-IP:18231)\nUsername: admin\nPassword: %s\n\nThis account is created on the first start. You can change the two lines\nbefore that first start (user name: letters, digits and . _ - @, at most\n64 characters, password: 8 to 64 characters, no spaces, no " or \\).\nAfter that, change the user name and password in Huntly (Settings >\nAccount), this file is not updated.\n\nForgotten password: write a user name and a new password on the two lines\nabove, add a line "Reset: yes" and restart the app. The account gets that\nname and password, everybody is signed out (also the browser extension)\nand the line becomes "Reset: done".\n' "$$P" > "$$F.tmp"
+            chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+            unset P
+            echo "PlainKit: a random password was written to login/login.txt"
+          fi
+          read_login
+          echo "PlainKit: first start, creating the account (Huntly answers only inside the container until then)"
+          HUNTLY_JWTSECRET="$$(cat "$$K")" java "$${java_args[@]}" --server.address=127.0.0.1 > /tmp/first-start.log 2>&1 &
+          J=$$!
+          n=0
+          until curl -fsS http://127.0.0.1:8080/api/health > /dev/null 2>&1; do
+            if ! kill -0 "$$J" 2> /dev/null || [ "$$n" -ge 300 ]; then
+              tail -n 30 /tmp/first-start.log
+              echo "PlainKit: Huntly did not start, the account was not created"
+              kill "$$J" 2> /dev/null || true
+              sleep 30; exit 1
+            fi
+            sleep 1; n=$$((n+1))
+          done
+          if curl -fsS http://127.0.0.1:8080/api/auth/isUserSet | grep -q '"data":false'; then
+            R=$$(curl -sS -H 'Content-Type: application/json' -d "{\"username\":\"$$U\",\"password\":\"$$P\"}" http://127.0.0.1:8080/api/auth/signup)
+            if ! printf '%s' "$$R" | grep -q '"code":0'; then
+              echo "PlainKit: creating the account failed: $$R"
+              kill "$$J"; wait "$$J" || true
+              sleep 30; exit 1
+            fi
+            echo "PlainKit: the account from login/login.txt was created"
+          else
+            echo "PlainKit: the database already has an account, login/login.txt was not used"
+          fi
+          unset U P
+          kill "$$J"; wait "$$J" || true
+          touch "$$M"
+        elif grep -Eq '^Reset:[[:space:]]*yes[[:space:]]*$$' "$$F"; then
+          read_login
+          rm -rf /tmp/pk; mkdir -p /tmp/pk; cd /tmp/pk
+          jar xf /app/server.jar $$(jar tf /app/server.jar | grep -E '^BOOT-INF/lib/(sqlite-jdbc|spring-security-crypto|spring-jcl)-[0-9.]+\.jar$$')
+          cat > Reset.java <<'JAVA'
+        import java.sql.*;
+        import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+        public class Reset {
+          public static void main(String[] a) throws Exception {
+            try (Connection c = DriverManager.getConnection("jdbc:sqlite:/data/db.sqlite")) {
+              long id;
+              try (ResultSet r = c.createStatement().executeQuery("select min(id) from users")) {
+                r.next(); id = r.getLong(1); if (r.wasNull()) System.exit(3);
+              }
+              try (PreparedStatement s = c.prepareStatement("update users set username = ?, password = ? where id = ?")) {
+                s.setString(1, System.getenv("HU_U"));
+                s.setString(2, new BCryptPasswordEncoder().encode(System.getenv("HU_P")));
+                s.setLong(3, id);
+                if (s.executeUpdate() != 1) System.exit(4);
+              }
+            }
+          }
+        }
+        JAVA
+          if HU_U="$$U" HU_P="$$P" java -Djava.io.tmpdir=/tmp -cp "$$(ls BOOT-INF/lib/*.jar | tr '\n' ':')" Reset.java; then
+            new_key
+            sed 's/^Reset:[[:space:]]*yes[[:space:]]*$$/Reset: done/' "$$F" > "$$F.tmp" && chmod 644 "$$F.tmp" && mv "$$F.tmp" "$$F"
+            echo "PlainKit: the user name and password were reset from login/login.txt, everybody is signed out"
+          else
+            echo "PlainKit: login/login.txt asks for a password reset, but it failed (no account in the database?)"
+            sleep 30; exit 1
+          fi
+          cd /data; rm -rf /tmp/pk
+          unset U P
+        fi
+        export HUNTLY_JWTSECRET="$$(cat "$$K")"
+        exec java "$${java_args[@]}"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /data/.plainkit/user-created && curl -fsS http://127.0.0.1:8080/api/health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+
+x-app-meta:
+  web:
+    port: 18231
+    protocol: http

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Huntly - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Huntly</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-huntly</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Huntly is a personal reading hub: an RSS reader with folders, unread counts and OPML import and export, a read-later library (My List, Read Later, Starred, Archive, Collections) with highlights, and full-text search over everything, also in Chinese. Its browser extension for Chrome saves web pages and X posts to it, and it can sync your GitHub stars. Optional AI summaries and translations use your own AI provider. The library can be exported as Markdown files, and an MCP server lets AI assistants search it. One account. The interface is in English and Chinese.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18231">http://NAS-IP:18231</a> and sign in with the user name and password from the file DockerAppData/plainkit-huntly/login/login.txt (open it with File Manager). This account is created on the first start, which takes a little longer: you can change the two lines before that. After that, change the user name and password in Huntly under Settings &gt; Account, the file is not read again. Forgotten password: write a user name and a new password on the two lines, add the line Reset: yes and restart the app, everybody is signed out. Huntly has only this one account, sign-up is closed. To save pages, install the Huntly extension from the Chrome Web Store, enter the server address <a href="http://NAS-IP:18231">http://NAS-IP:18231</a> and sign in. Huntly fetches the feeds and pages you add from their sites. AI features need your own API key under Settings &gt; Huntly AI and send the article text to that provider. Data is in DockerAppData/plainkit-huntly/data (database, search index, Markdown exports and .plainkit/jwt-secret, the sign-in key: do not share it). Uses about 400 MB of memory.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18231</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-huntly/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/lcomplete/huntly">https://github.com/lcomplete/huntly</a> (Apache-2.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://huntly.codelc.com/docs">https://huntly.codelc.com/docs</a></td></tr><tr><td>Version</td><td>0.6.6</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-huntly/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>
