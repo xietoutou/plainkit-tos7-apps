@@ -1,0 +1,132 @@
+version: "3.8"
+
+services:
+  # OmniSight (one container, uid 1000): a monitoring dashboard for Proxmox,
+  # Docker, Kubernetes, NAS boxes, SNMP devices, Linux and Windows agents and
+  # more. Everything it keeps (settings, accounts, sessions, history, SSH keys,
+  # the key that encrypts saved passwords) is in data/.
+  # - Accounts: on the first start the administrator account is created from
+  #   login/login.txt (a random password is written there when the file is
+  #   missing), so upstream's setup page, which lets the first visitor create
+  #   the administrator, is never open. Self-registration (upstream lets anyone
+  #   create a read-only account) is switched off in the first data/config.yaml.
+  #   After that, passwords are changed and more users are added in OmniSight
+  #   (Profile, Settings > Users & roles). A forgotten password is reset with
+  #   the file: new password and a line "Reset: yes", then restart (upstream's
+  #   reset command only works for its older single-user file).
+  # - Nothing is loaded from other hosts unless you set it up: upstream's code
+  #   is copied to /tmp at each start and, in the copy, the Google Fonts link is
+  #   removed (the system font is used), platform icons come from data/icons/
+  #   instead of cdn.jsdelivr.net (the built-in icons are shown otherwise), and
+  #   the update check (GitHub) answers that there is no update. The public IP
+  #   lookup (api.ipify.org) is switched off with upstream's
+  #   OMNISIGHT_PUBLIC_IP_LOOKUP option.
+  # - Ping checks run BusyBox's ping, which uses the kernel's unprivileged
+  #   ICMP sockets (upstream's ping needs the NET_RAW capability, which this
+  #   container does not have).
+  plainkit-omnisight:
+    image: caglaryalcin/omnisight:v2.7.10
+    container_name: plainkit-omnisight
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18229:3000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-omnisight/data:/app/data
+      - /Volume1/DockerAppData/plainkit-omnisight/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - PORT=3000
+      - TZ=UTC
+      - OMNISIGHT_PUBLIC_IP_LOOKUP=false
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        D=/app/data
+        F=/login/login.txt
+        read_login() {
+          U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+          P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+          if ! printf '%s' "$$U" | grep -Eqx '[A-Za-z0-9._@-]{1,64}' || ! printf '%s' "$$P" | grep -Eqx '[^[:space:]]{8,64}' || ! printf '%s' "$$P" | grep -q '[a-z]' || ! printf '%s' "$$P" | grep -q '[A-Z]'; then
+            echo "PlainKit: login/login.txt needs the lines 'Username: <letters, digits, . _ - @>' and 'Password: <8 to 64 characters, no spaces, with a lowercase and an uppercase letter>'. Fix the file and restart the app."
+            sleep 30; exit 1
+          fi
+        }
+        if [ ! -f "$$D/users.yaml" ] && [ ! -f "$$D/auth.yaml" ]; then
+          if [ ! -s "$$F" ]; then
+            P="Om-$$(head -c 15 /dev/urandom | base64 | tr -d '/+=' | cut -c1-20)"
+            printf 'OmniSight (http://NAS-IP:18229)\nUsername: admin\nPassword: %s\n\nThis administrator account is created on the first start. You can change\nthe two lines before that first start (user name: letters, digits and\n. _ - @, at most 64 characters; password: 8 to 64 characters, no spaces,\nwith a lowercase and an uppercase letter). After that, change passwords in\nOmniSight (Profile); this file is not updated.\n\nForgotten password: write the user name and a new password on the two\nlines above, add a line "Reset: yes" and restart the app. The password is\nset, two-factor sign-in of that user is switched off, everyone is signed\nout, and the line becomes "Reset: done".\n' "$$P" > "$$F.tmp"
+            chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+            unset P
+            echo "PlainKit: a random administrator password was written to login/login.txt"
+          fi
+          read_login
+          OS_U="$$U" OS_P="$$P" node -e '
+          const crypto = require("crypto"), fs = require("fs"), yaml = require("/app/node_modules/js-yaml");
+          const salt = crypto.randomBytes(16).toString("hex"), now = Date.now();
+          const user = { id: crypto.randomUUID(), username: process.env.OS_U, role: "admin", disabled: false,
+            hash: crypto.scryptSync(process.env.OS_P, salt, 64).toString("hex"), salt,
+            passwordChangedAt: now, mustChangePassword: false, createdAt: now };
+          if (!fs.existsSync("/app/data/config.yaml")) {
+            fs.writeFileSync("/app/data/config.yaml", yaml.dump({ security: { selfRegistrationEnabled: false } }), { mode: 0o600 });
+          }
+          fs.writeFileSync("/app/data/users.yaml.tmp", yaml.dump({ users: [user] }), { mode: 0o600 });
+          fs.renameSync("/app/data/users.yaml.tmp", "/app/data/users.yaml");'
+          unset U P
+          echo "PlainKit: the administrator account from login/login.txt was created"
+        elif [ -f "$$D/users.yaml" ] && grep -Eq '^Reset:[[:space:]]*yes[[:space:]]*$$' "$$F" 2>/dev/null; then
+          read_login
+          if OS_U="$$U" OS_P="$$P" node -e '
+          const crypto = require("crypto"), fs = require("fs"), yaml = require("/app/node_modules/js-yaml");
+          const doc = yaml.load(fs.readFileSync("/app/data/users.yaml", "utf8")) || {};
+          const users = Array.isArray(doc) ? doc : (doc.users || []);
+          const u = users.find(x => x && String(x.username || "").toLowerCase() === process.env.OS_U.toLowerCase());
+          if (!u) process.exit(3);
+          u.salt = crypto.randomBytes(16).toString("hex");
+          u.hash = crypto.scryptSync(process.env.OS_P, u.salt, 64).toString("hex");
+          u.passwordChangedAt = Date.now(); u.mustChangePassword = false; u.disabled = false; delete u.totp;
+          fs.writeFileSync("/app/data/users.yaml.tmp", yaml.dump({ users }, { lineWidth: -1 }), { mode: 0o600 });
+          fs.renameSync("/app/data/users.yaml.tmp", "/app/data/users.yaml");
+          fs.rmSync("/app/data/sessions.yaml", { force: true });'; then
+            sed 's/^Reset:[[:space:]]*yes[[:space:]]*$$/Reset: done/' "$$F" > "$$F.tmp" && chmod 644 "$$F.tmp" && mv "$$F.tmp" "$$F"
+            echo "PlainKit: the password of the user in login/login.txt was reset"
+          else
+            echo "PlainKit: login/login.txt asks for a password reset, but there is no OmniSight user with that name. Fix the Username line and restart the app."
+            sleep 30; exit 1
+          fi
+          unset U P
+        fi
+        rm -rf /tmp/app; mkdir -p /tmp/app
+        cp -R /app/server.js /app/package.json /app/src /app/public /app/agent /tmp/app/
+        ln -s /app/node_modules /tmp/app/node_modules
+        ln -s /app/data /tmp/app/data
+        mkdir /tmp/app/bin; ln -s /bin/busybox /tmp/app/bin/ping
+        export PATH="/tmp/app/bin:$$PATH"
+        cd /tmp/app
+        sed -i '/fonts\.googleapis\.com/d' public/*.html
+        sed -i -E 's#https://cdn\.jsdelivr\.net/gh/homarr-labs/dashboard-icons/(svg|png|webp|\$$\{ext\})/#/api/icons/#g' public/*.html
+        sed -i 's#res\.json(await checkForAppUpdate(force));#res.json({ currentVersion: appVersion(), latestVersion: null, updateAvailable: false });#' server.js
+        if grep -Eq 'fonts\.(googleapis|gstatic)|cdn\.jsdelivr' public/*.html || grep -q 'checkForAppUpdate(force)' server.js; then
+          echo "PlainKit: could not change OmniSight's copy so that it loads nothing from other hosts"; exit 1
+        fi
+        exec node --openssl-legacy-provider server.js
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18229
+    protocol: http
