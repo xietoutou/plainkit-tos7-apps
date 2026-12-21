@@ -1,0 +1,131 @@
+version: "3.8"
+
+services:
+  # Knitting Library (one container, uid 1000): a personal knitting pattern
+  # library. PDF and image patterns in a searchable grid, page notes, projects
+  # with a row counter, a yarn inventory, several users.
+  # - Sign-in: upstream shows a setup page to the first visitor, who creates
+  #   the admin account (until then anybody on the network can claim it). Here
+  #   the admin is created on the first start, before the app answers, from
+  #   login/login.txt (a random password is written there when the file is
+  #   missing). Later the file is read only for a reset: write a new password,
+  #   add the line Reset: yes and restart the app.
+  # - Update check: upstream asks api.github.com for new releases every six
+  #   hours. At each start the app code (under 1 MB) is copied to /tmp and that
+  #   address is replaced with one that goes nowhere, so the app contacts no
+  #   other host on its own. The optional AI pattern scan uses the AI service
+  #   you set up in the admin settings.
+  # - Data: data/ holds the database, the patterns (recipes) and yarn photos.
+  #   The log is kept in /tmp (shown in the container log and the admin page).
+  plainkit-knitting:
+    image: zeetlex/knitting-library:1.0.4
+    container_name: plainkit-knitting
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18234:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-knitting/data:/data
+      - /Volume1/DockerAppData/plainkit-knitting/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - PYTHONDONTWRITEBYTECODE=1
+      - KNITTING_DATA_DIR=/data
+      - KNITTING_LOG_DIR=/tmp/logs
+      - KNITTING_STATIC_DIR=/app/frontend/build
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        F=/login/login.txt
+        mkdir -p /data/.plainkit /tmp/logs
+        rm -rf /tmp/backend; cp -R /app/backend /tmp/backend
+        R=/tmp/backend/app/core/foundation.py
+        sed -i 's#^GITHUB_RELEASES_URL = "https://api.github.com/repos/ZeetLex/knitting-library/releases"#GITHUB_RELEASES_URL = "http://127.0.0.1:9/plainkit-update-check-off"#' "$$R"
+        if ! grep -q '^GITHUB_RELEASES_URL = "http://127.0.0.1:9/plainkit-update-check-off"' "$$R" || grep -rq 'api\.github\.com' /tmp/backend/app; then
+          echo "PlainKit: could not turn off the update check"; exit 1
+        fi
+        if [ ! -s "$$F" ]; then
+          P="Kn-$$(head -c 18 /dev/urandom | base64 | tr -d '/+=' | cut -c1-20)"
+          printf 'Knitting Library (http://NAS-IP:18234)\nUsername: admin\nPassword: %s\n\nOn the first start the admin account is created from this file (user name:\nletters, digits and . _ @ -, password: 12 to 64 characters, no spaces or\nquotes). You can change both lines before that. After that change the\npassword in the app (your profile), add users in the admin settings.\nForgotten password: write the user name and a new password on the two\nlines, add the line Reset: yes and restart the app. That user is signed\nout everywhere.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+          unset P
+          echo "PlainKit: a random password was written to login/login.txt"
+        fi
+        cd /tmp/backend
+        python3 - <<'PY' || { sleep 30; exit 1; }
+        import os, re, sys, uuid
+        from datetime import datetime, timezone
+        sys.path.insert(0, "/tmp/backend")
+        F = "/login/login.txt"
+        MARK = "/data/.plainkit/admin-created"
+        text = open(F, encoding="utf-8").read().replace("\r", "")
+        def field(key):
+            m = re.search(r"(?mi)^" + key + r":[ \t]*(.*?)[ \t]*$$", text)
+            return m.group(1) if m else None
+        user, password, reset = field("Username"), field("Password"), (field("Reset") or "").lower()
+        first = not os.path.exists(MARK)
+        if not first and reset != "yes":
+            sys.exit(0)
+        problems = []
+        if not (user and re.fullmatch(r"[A-Za-z0-9._@-]{1,64}", user)):
+            problems.append("the line 'Username: <letters, digits and . _ @ ->'")
+        if not (password and re.fullmatch(r'[^\s"\\]{12,64}', password)):
+            problems.append("the line 'Password: <12 to 64 characters, no spaces or quotes>'")
+        if problems:
+            print("PlainKit: login/login.txt needs " + " and ".join(problems) + ". Fix the file and restart the app.", flush=True)
+            sys.exit(2)
+        from app.core.foundation import init_db, get_db, _hash_password
+        from app.core.paths import DB_PATH
+        init_db()
+        if first:
+            conn = get_db()
+            if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0:
+                conn.execute("INSERT INTO users (id, username, password_hash, is_admin, created_date) VALUES (?,?,?,1,?)",
+                             (str(uuid.uuid4()), user, _hash_password(password), datetime.now(timezone.utc).replace(tzinfo=None).isoformat()))
+                conn.commit()
+                print("PlainKit: the admin account was created from login/login.txt", flush=True)
+            else:
+                print("PlainKit: the database already has users, login/login.txt was not used for them", flush=True)
+            conn.close()
+            open(MARK, "w").close()
+        if reset == "yes":
+            from app.cli import reset_password, PasswordResetError
+            try:
+                reset_password(DB_PATH, user, password)
+                result = "done"
+                print("PlainKit: the password of " + user + " was reset from login/login.txt, that user is signed out", flush=True)
+            except PasswordResetError as e:
+                result = "failed, " + str(e).replace("'", "")
+                print("PlainKit: the reset did not work: " + str(e), flush=True)
+            new = re.sub(r"(?mi)^Reset:[ \t]*yes[ \t]*$$", "Reset: " + result, text)
+            with open(F + ".tmp", "w", encoding="utf-8") as out:
+                out.write(new)
+            os.chmod(F + ".tmp", 0o644)
+            os.replace(F + ".tmp", F)
+        PY
+        sed 's#cd /app/backend#cd /tmp/backend#g' /entrypoint.sh > /tmp/entrypoint.sh
+        if [ "$$(grep -c 'cd /tmp/backend' /tmp/entrypoint.sh)" != 2 ] || grep -q 'cd /app/backend' /tmp/entrypoint.sh; then
+          echo "PlainKit: could not set up the start script"; exit 1
+        fi
+        exec /bin/sh /tmp/entrypoint.sh
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+x-app-meta:
+  web:
+    port: 18234
+    protocol: http
