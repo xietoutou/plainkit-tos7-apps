@@ -1,0 +1,99 @@
+version: "3.8"
+
+services:
+  # Airstation (one container, uid 1000): your own internet radio station.
+  # Upload music in the studio (/studio/), build a queue or playlists, and
+  # listeners hear the same stream in the player page (the start page, open
+  # to everybody on the network, that is its purpose).
+  # - Studio sign-in: upstream needs a secret key and a key that signs the
+  #   sessions in environment variables. Here the secret key is read from
+  #   login/login.txt at every start (a random one is written when the file is
+  #   missing) and the session key is generated (data/.plainkit/jwt-sign).
+  #   When the secret key in the file changes, a new session key is made, so
+  #   everybody signed in to the studio is signed out.
+  # - The studio page loads nothing from other hosts: at each start the studio
+  #   files are copied to /tmp, the Google Fonts link is removed and the
+  #   font fallback is set to sans-serif (the system font is used).
+  # - Upstream's relative data paths are kept (the playlist URLs are built
+  #   from them), the app runs in /app.
+  # - Data: data/ holds the database (tracks, queue, playlists, history,
+  #   station settings), music/ the uploaded tracks (music/tracks) and the
+  #   stream segments (music/tmp).
+  plainkit-airstation:
+    image: cheatsnake/airstation:1.4.1
+    container_name: plainkit-airstation
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18232:7331"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-airstation/data:/app/storage
+      - /Volume1/DockerAppData/plainkit-airstation/music:/app/static
+      - /Volume1/DockerAppData/plainkit-airstation/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - AIRSTATION_STUDIO_DIR=/tmp/studio
+      - AIRSTATION_HTTP_PORT=7331
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        F=/login/login.txt
+        K=/app/storage/.plainkit/jwt-sign
+        H=/app/storage/.plainkit/secret-hash
+        mkdir -p /app/storage/.plainkit /app/static/tracks /app/static/tmp
+        if [ ! -s "$$F" ]; then
+          S="As-$$(head -c 18 /dev/urandom | base64 | tr -d '/+=' | cut -c1-24)"
+          printf 'Airstation studio (http://NAS-IP:18232/studio/)\nSecret key: %s\n\nThe studio asks only for this secret key. To change it, edit the line\n(10 to 64 characters, no spaces) and restart the app: everybody signed\nin to the studio is signed out. Listeners use http://NAS-IP:18232\nwithout signing in.\n' "$$S" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+          unset S
+          echo "PlainKit: a random secret key was written to login/login.txt"
+        fi
+        S=$$(sed -n 's/^Secret key:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        if ! printf '%s' "$$S" | grep -Eqx '[^[:space:]]{10,64}'; then
+          echo "PlainKit: login/login.txt needs the line 'Secret key: <10 to 64 characters, no spaces>'. Fix the file and restart the app."
+          sleep 30; exit 1
+        fi
+        SH=$$(printf '%s' "$$S" | sha256sum | cut -d' ' -f1)
+        new_key() {
+          (umask 077; head -c 48 /dev/urandom | base64 | tr -d '\n' > "$$K.tmp")
+          mv "$$K.tmp" "$$K"
+          printf '%s\n' "$$SH" > "$$H"
+        }
+        if [ ! -s "$$K" ]; then
+          new_key
+        elif [ "$$(cat "$$H" 2>/dev/null || true)" != "$$SH" ]; then
+          new_key
+          echo "PlainKit: the secret key changed, everybody signed in to the studio is signed out"
+        fi
+        rm -rf /tmp/studio; cp -R /app/web/studio/dist /tmp/studio
+        sed -i '/^[[:space:]]*<link[[:space:]]*$$/,/\/>/d; /fonts\.googleapis\.com/d; /fonts\.gstatic\.com/d' /tmp/studio/index.html
+        sed -i 's/"Exo 2", serif/"Exo 2", sans-serif/g' /tmp/studio/assets/index-*.js
+        if grep -q 'fonts\.g' /tmp/studio/index.html || ! grep -q 'assets/index-.*\.css' /tmp/studio/index.html || grep -q '"Exo 2", serif' /tmp/studio/assets/index-*.js; then
+          echo "PlainKit: could not change the studio page so that it loads nothing from other hosts"; exit 1
+        fi
+        export AIRSTATION_SECRET_KEY="$$S"
+        export AIRSTATION_JWT_SIGN="$$(cat "$$K")"
+        unset S SH
+        cd /app
+        exec ./main
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7331/api/v1/station/info >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18232
+    protocol: http
