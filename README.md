@@ -153,6 +153,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Leafplayer](apps/plainkit-leafplayer) | [paulschwoerer/leafplayer](https://github.com/paulschwoerer/leafplayer) | MIT | 18221 |
 | [MyBB](apps/plainkit-mybb) | [mybb/mybb](https://github.com/mybb/mybb) | LGPL-3.0 | 18222 |
 | [Raytha](apps/plainkit-raytha) | [RaythaHQ/raytha](https://github.com/RaythaHQ/raytha) | MIT | 18223 |
+| [Winter CMS](apps/plainkit-winter) | [wintercms/winter](https://github.com/wintercms/winter) | MIT | 18224 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
