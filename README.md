@@ -151,6 +151,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [LinOTP](apps/plainkit-linotp) | [LinOTP/LinOTP](https://github.com/LinOTP/LinOTP) | AGPL-3.0 | 18219 |
 | [django-ca](apps/plainkit-django-ca) | [mathiasertl/django-ca](https://github.com/mathiasertl/django-ca) | GPL-3.0 | 18220 |
 | [Leafplayer](apps/plainkit-leafplayer) | [paulschwoerer/leafplayer](https://github.com/paulschwoerer/leafplayer) | MIT | 18221 |
+| [MyBB](apps/plainkit-mybb) | [mybb/mybb](https://github.com/mybb/mybb) | LGPL-3.0 | 18222 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep

@@ -1,0 +1,411 @@
+version: "3.8"
+
+services:
+  # Creates the database passwords on first start, then idles.
+  plainkit-mybb-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-mybb-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mybb/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password db_root_password; do
+          [ -s /secrets/$$f ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/db_root_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # MySQL 8.4 (MyBB's main database). Binary log and performance schema are
+  # off, which saves memory on a NAS.
+  plainkit-mybb-db:
+    image: mysql:8.4.13
+    container_name: plainkit-mybb-db
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-mybb-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mybb/db:/var/lib/mysql
+      - /Volume1/DockerAppData/plainkit-mybb/secrets:/secrets:ro
+    environment:
+      - MYSQL_DATABASE=mybb
+      - MYSQL_USER=mybb
+      - MYSQL_PASSWORD_FILE=/secrets/db_password
+      - MYSQL_ROOT_PASSWORD_FILE=/secrets/db_root_password
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--skip-log-bin", "--performance-schema=OFF"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 300s
+
+  # Helper, MyBB image, as 1000:1000.
+  # - Copies MyBB into html/ on the first start (upstream's image does the
+  #   same, as root).
+  # - Writes login/admin-password.txt (644, Username admin and a random
+  #   Password) when the file is missing, and stops with a message when a
+  #   line is missing or wrong.
+  # - First start: runs upstream's install wizard (install/index.php, through
+  #   PHP's own web server on 127.0.0.1 inside this container) with MySQL,
+  #   the board name Forums and the account from the file. New members are
+  #   then activated by an administrator (registration type "admin"), as the
+  #   app sends no e-mail.
+  # - Every start: puts the small plugin inc/plugins/plainkit_lanurl.php in
+  #   place and turns it on. MyBB writes the Board URL into every link, and
+  #   the plugin sets it to the address the board is opened with, so it works
+  #   from every address of the NAS.
+  # - When the file differs from the last applied one, creates that
+  #   administrator or sets its password with MyBB's own user code, and ends
+  #   that account's sessions.
+  plainkit-mybb-init:
+    image: mybb/mybb:1.8.41
+    container_name: plainkit-mybb-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-mybb-db:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mybb/html:/var/www/html
+      - /Volume1/DockerAppData/plainkit-mybb/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-mybb/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    working_dir: /var/www/html
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        rm -f /tmp/ready
+        H=/var/www/html; F=/login/admin-password.txt
+        fail() { echo "$$1"; sleep 20; exit 1; }
+        umask 077
+        if [ ! -s "$$F" ]; then
+          P="Mb-$$(head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          printf 'MyBB (http://NAS-IP:18222, administration at http://NAS-IP:18222/admin/)\nUsername: admin\nPassword: %s\n\nTo set a new password, edit the Password line (10 to 30 characters, no\nspaces, not containing the name) and restart the app. A different name on\nthe Username line (3 to 15 letters, digits or . _ -) creates that\nadministrator too, the old one stays. A password changed in MyBB is kept\nuntil this file is edited.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+        fi
+        U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        BAD="PlainKit: login/admin-password.txt needs a line 'Username: <name>' (3 to 15 letters, digits or . _ -) and a line 'Password: <10 to 30 characters, no spaces, not containing the name>'. Fix the file and restart the app."
+        printf '%s' "$$U" | grep -Eqx '[A-Za-z0-9._-]{3,15}' || fail "$$BAD"
+        printf '%s' "$$P" | grep -Eqx '[^[:space:]]{10,30}' || fail "$$BAD"
+        case "$$P" in *"$$U"*) fail "$$BAD" ;; esac
+        umask 022
+        if [ ! -f "$$H/inc/class_core.php" ]; then
+          cp -R "/usr/src/mybb-mybb_$$MYBB_VERSION/." "$$H/"
+          echo "PlainKit: MyBB $$MYBB_VERSION copied to html/"
+        fi
+        cat > /tmp/pk-boot.php <<'EOF'
+        <?php
+        define('IN_MYBB', 1);
+        define('NO_ONLINE', 1);
+        chdir('/var/www/html');
+        require_once '/var/www/html/inc/init.php';
+        EOF
+        if [ ! -f /secrets/installed ]; then
+          rm -f "$$H/inc/config.php" "$$H/install/lock"
+          php -S 127.0.0.1:8099 -t "$$H" > /tmp/php-server.log 2>&1 &
+          SRV=$$!
+          for i in $$(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8099/install/index.php && break; sleep 1; done
+          printf '%s' "$$P" > /tmp/pk-pass
+          step() {
+            WANT=$$1; shift
+            curl -sS -o /tmp/step.html "$$@" http://127.0.0.1:8099/install/index.php || true
+            if ! grep -q "$$WANT" /tmp/step.html; then
+              sed 's/<[^>]*>/ /g' /tmp/step.html | tr -s ' \t\n' ' ' | tail -c 1500; echo
+              kill "$$SRV" 2>/dev/null || true; rm -f /tmp/pk-pass
+              fail "PlainKit: the MyBB install wizard stopped (see above). It runs again at the next start."
+            fi
+          }
+          step 'mybb_usertitles...done' -d action=create_tables -d dbengine=mysqli \
+            --data-urlencode 'config[mysqli][dbhost]=plainkit-mybb-db' --data-urlencode 'config[mysqli][dbname]=mybb' \
+            --data-urlencode 'config[mysqli][dbuser]=mybb' --data-urlencode 'config[mysqli][dbpass]@/secrets/db_password' \
+            --data-urlencode 'config[mysqli][tableprefix]=mybb_' --data-urlencode 'config[mysqli][encoding]=utf8mb4'
+          step 'default data has successfully been inserted' -d action=populate_tables
+          step 'have been successfully inserted' -d action=templates
+          step 'initial administrator account' -d action=adminuser -d bbname=Forums -d bburl=http://127.0.0.1:18222 \
+            -d websitename=Forums -d websiteurl=http://127.0.0.1:18222/ -d cookiedomain= -d cookiepath=/ \
+            -d contactemail=admin@example.com -d pin=
+          step 'successfully been installed' -d action=final --data-urlencode "adminuser=$$U" \
+            --data-urlencode 'adminpass@/tmp/pk-pass' --data-urlencode 'adminpass2@/tmp/pk-pass' \
+            --data-urlencode "adminemail=$$(printf '%s' "$$U" | tr 'A-Z' 'a-z')@example.com"
+          rm -f /tmp/pk-pass
+          kill "$$SRV" 2>/dev/null || true
+          chmod 600 "$$H/inc/config.php"
+          cat /tmp/pk-boot.php - > /tmp/pk-settings.php <<'EOF'
+        $$db->update_query('settings', array('value' => 'admin'), "name='regtype'");
+        rebuild_settings();
+        EOF
+          php /tmp/pk-settings.php
+          (umask 077; printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -d ' ' -f 1 > /secrets/login-applied)
+          touch /secrets/installed
+          echo "PlainKit: MyBB installed, administrator $$U"
+        fi
+        cat > "$$H/inc/plugins/plainkit_lanurl.php" <<'EOF'
+        <?php
+        // PlainKit: the Board URL follows the address the board is opened with.
+        if(!defined('IN_MYBB'))
+        {
+            die('Direct initialization of this file is not allowed.');
+        }
+
+        function plainkit_lanurl_info()
+        {
+            return array(
+                'name' => 'PlainKit board address',
+                'description' => 'Uses the address the board is opened with (for example http://NAS-IP:18222) for all links, so the board works from every address of the NAS. Keep it active: the app turns it on again at every start.',
+                'website' => '',
+                'author' => 'PlainKit',
+                'authorsite' => '',
+                'version' => '1.0',
+                'compatibility' => '18*',
+                'codename' => 'plainkit_lanurl',
+            );
+        }
+
+        function plainkit_lanurl_apply()
+        {
+            global $$mybb;
+            $$host = isset($$_SERVER['HTTP_HOST']) ? $$_SERVER['HTTP_HOST'] : '';
+            if(!preg_match('/^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]{1,253})(:[0-9]{1,5})?$$/', $$host))
+            {
+                return;
+            }
+            $$https = isset($$_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower($$_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https';
+            $$url = ($$https ? 'https' : 'http').'://'.$$host;
+            $$mybb->settings['bburl'] = $$url;
+            $$mybb->settings['homeurl'] = $$url.'/';
+            $$mybb->asset_url = $$mybb->get_asset_url();
+        }
+
+        plainkit_lanurl_apply();
+        EOF
+        cat /tmp/pk-boot.php - > /tmp/pk-plugin.php <<'EOF'
+        $$active = $$cache->read('plugins');
+        if(!is_array($$active))
+        {
+            $$active = array();
+        }
+        if(empty($$active['active']['plainkit_lanurl']))
+        {
+            $$active['active']['plainkit_lanurl'] = 'plainkit_lanurl';
+            $$cache->update('plugins', $$active);
+            echo "PlainKit: board address plugin turned on\n";
+        }
+        EOF
+        php /tmp/pk-plugin.php
+        HASH=$$(printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -d ' ' -f 1)
+        if [ "$$(cat /secrets/login-applied 2>/dev/null || true)" != "$$HASH" ]; then
+          cat /tmp/pk-boot.php - > /tmp/pk-user.php <<'EOF'
+        require_once MYBB_ROOT.'inc/functions_user.php';
+        require_once MYBB_ROOT.'inc/datahandlers/user.php';
+        $$name = getenv('PK_USER');
+        $$pass = getenv('PK_PASS');
+        $$user = get_user_by_username($$name, array('fields' => array('uid', 'usergroup')));
+        if($$user)
+        {
+            $$handler = new UserDataHandler('update');
+            $$handler->set_data(array('uid' => $$user['uid'], 'password' => $$pass, 'usergroup' => 4));
+        }
+        else
+        {
+            $$handler = new UserDataHandler('insert');
+            $$handler->set_data(array(
+                'username' => $$name,
+                'password' => $$pass,
+                'email' => strtolower($$name).'@example.com',
+                'usergroup' => 4,
+                'regip' => '127.0.0.1',
+                'lastip' => '127.0.0.1',
+            ));
+        }
+        if(!$$handler->validate_user())
+        {
+            file_put_contents('php://stderr', 'PlainKit: the account could not be set: '.strip_tags(implode(' ', $$handler->get_friendly_errors()))."\n");
+            exit(1);
+        }
+        if($$user)
+        {
+            $$handler->update_user();
+            $$uid = (int)$$user['uid'];
+            $$db->delete_query('sessions', "uid='{$$uid}'");
+            $$db->delete_query('adminsessions', "uid='{$$uid}'");
+        }
+        else
+        {
+            $$handler->insert_user();
+        }
+        EOF
+          PK_USER="$$U" PK_PASS="$$P" php /tmp/pk-user.php || fail "PlainKit: login/admin-password.txt could not be applied (see above)."
+          (umask 077; printf '%s\n' "$$HASH" > /secrets/login-applied)
+          echo "PlainKit: login/admin-password.txt applied to $$U, its other sign-ins ended"
+        fi
+        unset P
+        rm -f /tmp/pk-*.php
+        touch /tmp/ready
+        # The image's stop signal is SIGQUIT (php-fpm's graceful stop).
+        trap 'exit 0' TERM INT QUIT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 120s
+
+  # MyBB in PHP-FPM, port 9000 inside the app network only.
+  # - Runs as 1000:1000 with a read-only root file system, all capabilities
+  #   dropped and no-new-privileges, /tmp on tmpfs. html/ is writable, as MyBB
+  #   writes its settings, theme style sheets, uploads and backups there.
+  # - PHP errors go to the log, not into the pages. Uploads up to 32 MB.
+  plainkit-mybb:
+    image: mybb/mybb:1.8.41
+    container_name: plainkit-mybb
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-mybb-init:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mybb/html:/var/www/html
+    tmpfs:
+      - /tmp:mode=1777
+    working_dir: /var/www/html
+    entrypoint:
+      - php-fpm
+      - -d
+      - display_errors=0
+      - -d
+      - log_errors=1
+      - -d
+      - expose_php=0
+      - -d
+      - upload_max_filesize=32M
+      - -d
+      - post_max_size=33M
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit(@fsockopen(\"127.0.0.1\", 9000) ? 0 : 1);'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Web server (nginx, 1000:1000) on 18222, the only published port: files
+  # from html/ (read-only) and PHP through plainkit-mybb. The folders MyBB
+  # keeps private (inc, install, admin/backups, cache except theme style
+  # sheets) and hidden files are not served, nor PHP in uploads and cache.
+  plainkit-mybb-web:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+    container_name: plainkit-mybb-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-mybb:
+        condition: service_healthy
+    ports:
+      - "18222:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-mybb/html:/var/www/html:ro
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cat > /tmp/nginx.conf <<'EOF'
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr error;
+        events {}
+        http {
+          include /etc/nginx/mime.types;
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          access_log off;
+          server_tokens off;
+          absolute_redirect off;
+          client_max_body_size 33m;
+          server {
+            listen 8080;
+            root /var/www/html;
+            index index.php index.html;
+            add_header X-Frame-Options SAMEORIGIN always;
+            add_header X-Content-Type-Options nosniff always;
+            add_header Referrer-Policy same-origin always;
+            location ~ /\. {
+              return 404;
+            }
+            location ~ ^/(inc|install|admin/backups|admin/inc|admin/modules)/ {
+              return 404;
+            }
+            location ~ ^/cache/(?!themes/) {
+              return 404;
+            }
+            location ~ ^/(uploads|cache|images|jscripts)/.*\.php {
+              return 404;
+            }
+            location ~ \.php(/|$$) {
+              fastcgi_split_path_info ^(.+?\.php)(/.*)$$;
+              set $$path_info $$fastcgi_path_info;
+              try_files $$fastcgi_script_name =404;
+              include /etc/nginx/fastcgi_params;
+              fastcgi_param SCRIPT_FILENAME $$document_root$$fastcgi_script_name;
+              fastcgi_param PATH_INFO $$path_info;
+              fastcgi_param HTTP_PROXY "";
+              fastcgi_pass plainkit-mybb:9000;
+            }
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/images/logo.png"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18222
+    protocol: http
