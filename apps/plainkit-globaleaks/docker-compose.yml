@@ -1,0 +1,186 @@
+version: "3.8"
+
+services:
+  # Helper (GlobaLeaks image), as 1000:1000.
+  # - First start: writes login/admin-password.txt (644) with random passwords
+  #   for an admin account and a recipient account, then runs GlobaLeaks'
+  #   setup wizard on a private copy of the server inside this container (no
+  #   published port), so the platform is never open for a stranger to claim.
+  #   Wizard settings: English, site name GlobaLeaks, encryption with the
+  #   admin escrow key on (upstream's default), no exception reports to the
+  #   GlobaLeaks developers, no hostname (the platform answers on any address).
+  #   The two accounts have no e-mail address yet, so their e-mail
+  #   notifications are turned off (otherwise GlobaLeaks retries mails with no
+  #   address forever). Each user turns them on in Preferences after adding
+  #   an address.
+  # - Later starts: nothing to do. GlobaLeaks encrypts each user's keys with
+  #   that user's password, so passwords are changed and recovered in
+  #   GlobaLeaks itself, not from the file.
+  plainkit-globaleaks-init:
+    image: globaleaks/globaleaks:v5.0.101
+    container_name: plainkit-globaleaks-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-globaleaks/data:/var/globaleaks
+      - /Volume1/DockerAppData/plainkit-globaleaks/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+      - /run/globaleaks:mode=1777
+    environment:
+      - HOME=/tmp
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        rm -f /tmp/ready
+        trap 'exit 0' TERM INT
+        fail() { echo "$$1"; sleep 20; exit 1; }
+        done_check() {
+          python3 -c 'import sqlite3,sys
+        try:
+            c = sqlite3.connect("file:/var/globaleaks/globaleaks.db?mode=ro", uri=True).cursor()
+            c.execute("SELECT value FROM config WHERE tid=1 AND var_name=?", ("wizard_done",))
+            r = c.fetchone()
+            sys.exit(0 if r and r[0] in ("true", "1", 1, True) else 1)
+        except Exception:
+            sys.exit(1)'
+        }
+        if ! done_check; then
+          F=/login/admin-password.txt
+          if [ ! -s "$$F" ]; then
+            gen() { python3 -c 'import secrets,string
+        a = string.ascii_letters + string.digits
+        while True:
+            p = "".join(secrets.choice(a) for _ in range(20))
+            if any(c.islower() for c in p) and any(c.isupper() for c in p) and any(c.isdigit() for c in p):
+                print("Gl-" + p); break'; }
+            printf 'GlobaLeaks (https://NAS-IP:18227), sign in with Username and Password\nUsername: admin\nPassword: %s\nRecipient username: recipient\nRecipient password: %s\n\nThese two accounts were created at the first start with these passwords.\nChange them in GlobaLeaks (Preferences, Password) and save each account'"'"'s\nAccount Recovery Key (Preferences). GlobaLeaks encrypts the reports with\nkeys protected by the passwords, so this file cannot reset a password: a\nforgotten password is recovered with the Account Recovery Key, or an admin\nresets it in Users.\n' "$$(gen)" "$$(gen)" > "$$F.tmp"
+            chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+          fi
+          val() { sed -n "s/^$$1:[[:space:]]*//p" "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//'; }
+          AU=$$(val Username); AP=$$(val Password); RU=$$(val 'Recipient username'); RP=$$(val 'Recipient password')
+          BAD="PlainKit: login/admin-password.txt needs the lines 'Username: <name>', 'Password: <12 to 64 characters, no spaces>', 'Recipient username: <name>' and 'Recipient password: <12 to 64 characters, no spaces>' (names: 3 to 30 letters, digits or . _ -, different from each other). Fix the file and restart the app."
+          for u in "$$AU" "$$RU"; do printf '%s' "$$u" | grep -Eqx '[A-Za-z0-9._-]{3,30}' || fail "$$BAD"; done
+          for p in "$$AP" "$$RP"; do printf '%s' "$$p" | grep -Eqx '[^[:space:]]{12,64}' || fail "$$BAD"; done
+          [ "$$AU" != "$$RU" ] || fail "$$BAD"
+          echo "PlainKit: running the GlobaLeaks setup wizard on a private copy of the server"
+          /usr/bin/python3 /usr/bin/globaleaks --working-path=/var/globaleaks/ -n > /tmp/gl-setup.log 2>&1 &
+          gl=$$!
+          n=0
+          until curl -sk -o /dev/null https://127.0.0.1:8443/api/health; do
+            n=$$((n+1))
+            if [ "$$n" -ge 90 ] || ! kill -0 "$$gl" 2>/dev/null; then
+              tail -n 20 /tmp/gl-setup.log; kill "$$gl" 2>/dev/null || true
+              fail "PlainKit: GlobaLeaks did not start for the setup (see above). Trying again."
+            fi
+            sleep 2
+          done
+          printf '%s\n%s\n%s\n%s\n' "$$AU" "$$AP" "$$RU" "$$RP" > /tmp/pk-cred
+          if ! python3 - <<'PY'
+        import json, sqlite3, ssl, sys, urllib.request
+        from globaleaks.utils.crypto import GCE, Base64Encoder
+        au, ap, ru, rp = open("/tmp/pk-cred").read().split("\n")[:4]
+        ctx = ssl._create_unverified_context()
+        B = "https://127.0.0.1:8443"
+        def call(path, body, headers=None):
+            h = {"Content-Type": "application/json", "Host": "127.0.0.1"}
+            h.update(headers or {})
+            req = urllib.request.Request(B + path, data=json.dumps(body).encode(), method="POST", headers=h)
+            try:
+                r = urllib.request.urlopen(req, context=ctx, timeout=60)
+                return r.status, r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, e.read()
+        c = sqlite3.connect("file:/var/globaleaks/globaleaks.db?mode=ro", uri=True).cursor()
+        c.execute("SELECT value FROM config WHERE tid=1 AND var_name='receipt_salt'")
+        salt = json.loads(c.fetchone()[0])
+        def key(pw, user):
+            return GCE.derive_key(pw, GCE.generate_salt(salt + ":" + user))
+        st, t = call("/api/auth/token", {})
+        t = json.loads(t)
+        i = 0
+        while Base64Encoder.decode(GCE.argon2id(t["id"].encode() + str(i).encode(), t["salt"].encode(), 1, 1 << 20))[31] != 0:
+            i += 1
+        body = {"node_language": "en", "node_name": "GlobaLeaks", "profile": "default",
+                "admin_username": au, "admin_name": au, "admin_password": key(ap, au),
+                "admin_mail_address": "", "admin_escrow": True,
+                "receiver_username": ru, "receiver_name": ru, "receiver_password": key(rp, ru),
+                "receiver_mail_address": "",
+                "skip_admin_account_creation": False, "skip_recipient_account_creation": False,
+                "enable_developers_exception_notification": False}
+        st, out = call("/api/wizard", body, {"x-token": "%s:%d" % (t["id"], i)})
+        if st != 201:
+            print("PlainKit: the setup wizard answered", st, out[:300].decode("utf-8", "replace"))
+            sys.exit(1)
+        PY
+          then
+            rm -f /tmp/pk-cred; kill "$$gl" 2>/dev/null || true; wait "$$gl" 2>/dev/null || true
+            fail "PlainKit: the GlobaLeaks setup wizard failed (see above). Trying again."
+          fi
+          rm -f /tmp/pk-cred
+          unset AP RP
+          kill "$$gl"; wait "$$gl" 2>/dev/null || true
+          python3 -c 'import sqlite3
+        c = sqlite3.connect("/var/globaleaks/globaleaks.db")
+        c.execute("UPDATE user SET notification=0")
+        c.commit()' || fail "PlainKit: could not turn off e-mail notifications for the new accounts."
+          done_check || fail "PlainKit: the setup wizard did not finish. Trying again."
+          echo "PlainKit: setup done, accounts $$AU (admin) and $$RU (recipient) from login/admin-password.txt"
+        fi
+        touch /tmp/ready
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 300s
+
+  # GlobaLeaks: upstream's server (Twisted) with its bundled Tor, as upstream's
+  # image runs it. HTTPS on 8443 inside, published as 18227, the only published
+  # port (upstream answers plain HTTP only with a redirect to HTTPS on 443).
+  # The certificate is GlobaLeaks' self-signed one until an admin uploads
+  # another in Network, HTTPS.
+  # - Tor: GlobaLeaks starts Tor, which connects to the Tor network and makes
+  #   the platform reachable as an onion service (upstream's default, it can
+  #   be turned off in Network, Tor).
+  plainkit-globaleaks:
+    image: globaleaks/globaleaks:v5.0.101
+    container_name: plainkit-globaleaks
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-globaleaks-init:
+        condition: service_healthy
+    ports:
+      - "18227:8443"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-globaleaks/data:/var/globaleaks
+    tmpfs:
+      - /tmp:mode=1777
+      - /run/globaleaks:mode=1777
+    environment:
+      - HOME=/tmp
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/api/health | grep -q '^200$$'"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18227
+    protocol: https

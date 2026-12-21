@@ -156,6 +156,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [Winter CMS](apps/plainkit-winter) | [wintercms/winter](https://github.com/wintercms/winter) | MIT | 18224 |
 | [Vito](apps/plainkit-vito) | [vitodeploy/vito](https://github.com/vitodeploy/vito) | AGPL-3.0 | 18225 |
 | [Habitat](apps/plainkit-habitat) | [carlnewton/habitat](https://github.com/carlnewton/habitat) | AGPL-3.0 | 18226 |
+| [GlobaLeaks](apps/plainkit-globaleaks) | [globaleaks/globaleaks-whistleblowing-software](https://github.com/globaleaks/globaleaks-whistleblowing-software) | AGPL-3.0 | 18227 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
