@@ -1,0 +1,160 @@
+version: "3.8"
+
+services:
+  # Weight Tracker (one container, uid 1000): a personal health log for weight,
+  # body fat, sleep, blood pressure, water, steps, medication and injections,
+  # with charts, goals, photos and CSV export. Several people can use one
+  # install, each with their own data.
+  # - Sign-in: upstream creates the account admin / changeme on the first
+  #   start. Here the admin account is created instead from login/login.txt
+  #   (a random password is written there when the file is missing), so the
+  #   known default password never exists. At each start users.json is
+  #   checked: when it cannot be read the app does not start (upstream would
+  #   replace a broken file with admin / changeme). Later the login file is
+  #   read only for a reset: write a new password, add the line Reset: yes
+  #   and restart (all sessions are signed out).
+  # - Upstream starts as root to change file owners (PUID / PGID) and then
+  #   runs as that user. Here the app runs as uid 1000 from the start and
+  #   that step is skipped.
+  # - Session cookie: changing the nickname or the user name marks the new
+  #   session cookie Secure (https only), so on http the change is lost and
+  #   the old session goes on. At each start the server code (about 9 MB) is
+  #   copied to /tmp and these two routes use the rule of the sign-in route:
+  #   Secure only with SECURE_COOKIES=true.
+  # - Data: config/ holds users.json, the session key, API tokens and one
+  #   folder per user with the entries and photos.
+  plainkit-weighttracker:
+    image: yusseiin/weighttracker:v0.0.40
+    container_name: plainkit-weighttracker
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18236:3000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-weighttracker/config:/config
+      - /Volume1/DockerAppData/plainkit-weighttracker/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - NODE_ENV=production
+      - CONFIG_PATH=/config
+      - HOSTNAME=0.0.0.0
+      - PORT=3000
+      - NEXT_TELEMETRY_DISABLED=1
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        F=/login/login.txt
+        if [ ! -s "$$F" ]; then
+          P="Wt-$$(head -c 18 /dev/urandom | base64 | tr -d '/+=' | cut -c1-20)"
+          printf 'Weight Tracker (http://NAS-IP:18236)\nUsername: admin\nPassword: %s\n\nOn the first start the admin account is created from this file (user name:\n3 to 32 letters, digits, _ or -, password: 12 to 64 characters, no spaces\nor quotes). You can change both lines before that. After that change the\npassword in the app (Settings) and add users there.\nForgotten password: write the user name and a new password on the two\nlines, add the line Reset: yes and restart the app. All sessions are\nsigned out.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+          unset P
+          echo "PlainKit: a random password was written to login/login.txt"
+        fi
+        mkdir -p /config/users
+        node - <<'JS' || { sleep 30; exit 1; }
+        const fs = require("fs");
+        const F = "/login/login.txt", U = "/config/users/users.json", LEGACY = "/config/users.json";
+        const text = fs.readFileSync(F, "utf8").replace(/\r/g, "");
+        const field = (k) => { const m = text.match(new RegExp("^" + k + ":[ \\t]*(.*?)[ \\t]*$$", "mi")); return m ? m[1] : null; };
+        const user = field("Username"), password = field("Password"), reset = (field("Reset") || "").toLowerCase();
+        const write = (file, data, mode) => { fs.writeFileSync(file + ".tmp", data, { mode }); fs.renameSync(file + ".tmp", file); };
+        let users = null;
+        if (fs.existsSync(U)) {
+          try {
+            users = JSON.parse(fs.readFileSync(U, "utf8"));
+            if (!Array.isArray(users) || !users.length || !users.every((u) => u && typeof u.username === "string" && typeof u.password === "string")) throw new Error("no user list");
+          } catch (e) {
+            console.log("PlainKit: config/users/users.json cannot be read (" + e.message + "). The app does not start, because upstream would replace the file with the account admin / changeme. Restore the file from a backup, or delete it to create the admin account again from login/login.txt.");
+            process.exit(2);
+          }
+        } else if (fs.existsSync(LEGACY)) {
+          process.exit(0); // an older install: upstream moves config/users.json itself
+        }
+        const first = users === null;
+        if (!first && reset !== "yes") process.exit(0);
+        const problems = [];
+        if (!user || !/^[A-Za-z0-9_-]{3,32}$$/.test(user)) problems.push("the line 'Username: <3 to 32 letters, digits, _ or ->'");
+        if (!password || !/^[^\s"\\]{12,64}$$/.test(password)) problems.push("the line 'Password: <12 to 64 characters, no spaces or quotes>'");
+        if (problems.length) {
+          console.log("PlainKit: login/login.txt needs " + problems.join(" and ") + ". Fix the file and restart the app.");
+          process.exit(2);
+        }
+        // The password is stored as given, the app turns it into a bcrypt hash when it next reads
+        // the file (a sign-in check is sent right after the start, see below).
+        if (first) {
+          write(U, JSON.stringify([{ username: user, password, nickname: "Administrator", role: "admin", createdAt: new Date().toISOString() }], null, 2), 0o600);
+          console.log("PlainKit: the admin account was created from login/login.txt");
+        } else {
+          const u = users.find((x) => x.username === user);
+          let result;
+          if (u) {
+            u.password = password;
+            write(U, JSON.stringify(users, null, 2), 0o600);
+            try { fs.unlinkSync("/config/.session-secret"); } catch (e) {}
+            result = "done";
+            console.log("PlainKit: the password of " + user + " was reset from login/login.txt, all sessions are signed out");
+          } else {
+            result = "failed, no user " + user;
+            console.log("PlainKit: the reset did not work, there is no user " + user);
+          }
+          write(F, text.replace(/^Reset:[ \t]*yes[ \t]*$$/mi, "Reset: " + result), 0o644);
+        }
+        JS
+        # The routes that change the nickname or the user name always mark the new session cookie
+        # Secure, the browser drops it on http. The server code (about 9 MB) is copied to /tmp and
+        # these two routes use the same rule as the sign-in route (SECURE_COOKIES=true for https).
+        rm -rf /tmp/app; mkdir /tmp/app
+        for x in /app/* /app/.[!.]*; do
+          n="$${x##*/}"
+          case "$$n" in .next|server.js) ;; *) ln -s "$$x" "/tmp/app/$$n" ;; esac
+        done
+        cp /app/server.js /tmp/app/server.js
+        cp -R /app/.next /tmp/app/.next
+        OLD='httpOnly:!0,secure:!0,sameSite:"lax"'
+        grep -rl "$$OLD" /tmp/app/.next/server/chunks | xargs -r sed -i 's/httpOnly:!0,secure:!0,sameSite:"lax"/httpOnly:!0,secure:"true"===process.env.SECURE_COOKIES,sameSite:"lax"/g'
+        if grep -rq "$$OLD" /tmp/app/.next/server || [ "$$(grep -rl 'secure:"true"===process.env.SECURE_COOKIES' /tmp/app/.next/server/chunks | wc -l)" -lt 3 ]; then
+          echo "PlainKit: could not change the session cookie setting"; sleep 30; exit 1
+        fi
+        cat > /tmp/plainkit-start.js <<'JS'
+        // Starts the app, then sends one failed sign-in so that the app reads users.json at once
+        // and stores a new password from login/login.txt as a bcrypt hash.
+        process.chdir("/tmp/app");
+        for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => process.exit(0));
+        require("/tmp/app/server.js");
+        (async () => {
+          for (let i = 0; i < 240; i++) {
+            try {
+              await fetch("http://127.0.0.1:3000/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ username: "plainkit-start-check", password: "-" }) });
+              const fs = require("fs");
+              const plain = JSON.parse(fs.readFileSync("/config/users/users.json", "utf8")).filter((u) => !/^\$$2[aby]\$$\d{2}\$$/.test(u.password));
+              if (plain.length) console.log("PlainKit: a password in users.json is not hashed yet");
+              return;
+            } catch (e) { await new Promise((r) => setTimeout(r, 500)); }
+          }
+        })();
+        JS
+        cd /tmp/app
+        exec node /tmp/plainkit-start.js
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/auth/me').then((r) => process.exit(r.status < 500 ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+x-app-meta:
+  web:
+    port: 18236
+    protocol: http
