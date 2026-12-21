@@ -1,0 +1,205 @@
+version: "3.8"
+
+services:
+  # Creates the database password and the key that signs Cashbook's sign-in
+  # tokens on first start, owner-only, then idles.
+  plainkit-cashbook-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-cashbook-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-cashbook/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password auth_secret; do
+          [ -s /secrets/$$f ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/auth_secret"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # PostgreSQL 18 (Cashbook's database).
+  plainkit-cashbook-db:
+    image: postgres:18.7-alpine3.25
+    container_name: plainkit-cashbook-db
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-cashbook-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-cashbook/db:/var/lib/postgresql
+      - /Volume1/DockerAppData/plainkit-cashbook/secrets:/secrets:ro
+    environment:
+      - POSTGRES_DB=cashbook
+      - POSTGRES_USER=cashbook
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cashbook -d cashbook"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Cashbook (uid 1000). Cashbook creates and updates its tables itself at
+  # every start.
+  # - Admin back end (/admin, users, books, settings): its user name and
+  #   password come from login/admin-password.txt, read at every start (upstream
+  #   takes them from two environment variables, the password as Cashbook's
+  #   SHA-256 hash, which is computed here). A random password is written when
+  #   the file is missing. The bookkeeping users are added in the back end.
+  # - Upstream's /api/register creates an account for anyone, even when
+  #   registration is switched off in the back end (only the sign-in page hides
+  #   the link). In the copy used here it checks that switch first (off by
+  #   default), so only the admin adds users unless registration is opened.
+  # - Upstream's book API trusts the bookId it is sent: a signed-in user could
+  #   read and change the books of others by their ID, and receipt pictures
+  #   are read and deleted by a file name the browser sends (any file the app
+  #   can read, such as the login file). In the copy used here a check before
+  #   every book request (and in the picture upload) allows only books the
+  #   user holds (own or joined with a share key) and pictures of flows in
+  #   them, with plain file names.
+  # - Upstream's pages ask api.github.com for the latest release on every
+  #   visit. In the copy used here that request goes to Cashbook itself and
+  #   finds nothing (an address of the same length, because Cashbook serves
+  #   its files with their original sizes), so the browser loads nothing from
+  #   other hosts.
+  # - Upstream's code is copied to /tmp at each start for these changes,
+  #   the root file system stays read-only. The entrypoint stops with a
+  #   message if upstream's files no longer match.
+  plainkit-cashbook:
+    image: dingdangdog/cashbook:4.3.14
+    container_name: plainkit-cashbook
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-cashbook-db:
+        condition: service_healthy
+    ports:
+      - "18230:9090"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-cashbook/data:/app/data
+      - /Volume1/DockerAppData/plainkit-cashbook/login:/login
+      - /Volume1/DockerAppData/plainkit-cashbook/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - PORT=9090
+      - NUXT_DATA_PATH=/app/data
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        fail() { echo "$$1"; sleep 30; exit 1; }
+        F=/login/admin-password.txt
+        if [ ! -s "$$F" ]; then
+          P="Cb-$$(head -c 15 /dev/urandom | base64 | tr -d '/+=' | cut -c1-20)"
+          printf 'Cashbook admin back end (http://NAS-IP:18230/admin)\nUsername: admin\nPassword: %s\n\nThe back end adds and removes users, shows all books and holds the\nsettings (registration is off). Bookkeeping users sign in on the main page\n(http://NAS-IP:18230) with the accounts added there.\nTo change the back end sign-in, edit the two lines (user name: letters,\ndigits and . _ - @, at most 64 characters, password: 8 to 64 characters,\nno spaces) and restart the app.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+          unset P
+          echo "PlainKit: a random admin password was written to login/admin-password.txt"
+        fi
+        U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        if ! printf '%s' "$$U" | grep -Eqx '[A-Za-z0-9._@-]{1,64}' || ! printf '%s' "$$P" | grep -Eqx '[^[:space:]]{8,64}'; then
+          fail "PlainKit: login/admin-password.txt needs the lines 'Username: <letters, digits, . _ - @>' and 'Password: <8 to 64 characters, no spaces>'. Fix the file and restart the app."
+        fi
+        NUXT_ADMIN_USERNAME="$$U"
+        NUXT_ADMIN_PASSWORD=$$(printf '%s%s' "$$U" "$$P" | sha256sum | cut -d ' ' -f 1)
+        unset U P
+        n=0
+        until [ -s /secrets/db_password ] && [ -s /secrets/auth_secret ]; do
+          n=$$((n+1)); [ "$$n" -lt 60 ] || fail "PlainKit: the secrets were not created yet. Trying again."
+          sleep 2
+        done
+        NUXT_AUTH_SECRET=$$(cat /secrets/auth_secret)
+        DATABASE_URL="postgresql://cashbook:$$(cat /secrets/db_password)@plainkit-cashbook-db:5432/cashbook?schema=public"
+        export NUXT_ADMIN_USERNAME NUXT_ADMIN_PASSWORD NUXT_AUTH_SECRET DATABASE_URL
+        rm -rf /tmp/app; mkdir -p /tmp/app
+        cp -R /app/nitro.json /app/prisma /app/public /app/server /tmp/app/
+        R=/tmp/app/server/chunks/routes/api/register.mjs
+        [ "$$(grep -c '^  const body = await readBody(event);$$' "$$R")" = 1 ] || fail "PlainKit: Cashbook's register route is not the expected one. The app was not started."
+        sed -i 's/^  const body = await readBody(event);$$/  const body = await readBody(event);\n  const plainkitSetting = await prisma.systemSetting.findUnique({ where: { id: 1 } });\n  if (!plainkitSetting || !plainkitSetting.openRegister) {\n    return error("Registration is closed");\n  }/' "$$R"
+        grep -q 'plainkitSetting.openRegister' "$$R" || fail "PlainKit: could not change Cashbook's register route. The app was not started."
+        N=/tmp/app/server/chunks/nitro/nitro.mjs
+        [ "$$(grep -c '^      jwt.verify(token, secretKey);$$' "$$N")" = 1 ] || fail "PlainKit: Cashbook's sign-in check is not the expected one. The app was not started."
+        sed -i 's/^      jwt.verify(token, secretKey);$$/      const plainkitUser = jwt.verify(token, secretKey);\n      if (await plainkitBookDenied(event, url, plainkitUser)) {\n        return noPermissions("Forbidden: this book is not yours");\n      }/' "$$N"
+        cat >> "$$N" <<'JS'
+
+        // PlainKit: a signed-in user may only use the books he or she holds
+        // (own or joined with a share key) and only receipt pictures of flows
+        // in those books. Upstream trusts any bookId and any picture name.
+        async function plainkitBookDenied(event, url, user) {
+          const userId = Number(user && user.id || 0);
+          if (!userId) return true;
+          const q = getQuery(event);
+          let b = null;
+          if (["POST", "PUT", "PATCH", "DELETE"].includes(event.method) && !String(event.node.req.headers["content-type"] || "").startsWith("multipart/form-data")) {
+            b = await readBody(event);
+          }
+          if (!b || typeof b !== "object") b = {};
+          const owns = async (id) => (typeof id === "string" || typeof id === "number") && await prisma.book.count({ where: { bookId: String(id), userId } }) > 0;
+          for (const id of [q.bookId, b.bookId]) {
+            if (id !== undefined && id !== null && id !== "" && !(await owns(id))) return true;
+          }
+          for (const inv of [q.invoice, b.invoice]) {
+            if (inv === undefined || inv === null || inv === "") continue;
+            if (typeof inv !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$$/.test(inv)) return true;
+            const flows = await prisma.flow.findMany({ where: { invoice: { contains: inv } }, select: { bookId: true, invoice: true } });
+            let ok = false;
+            for (const f of flows) {
+              if (String(f.invoice || "").split(",").includes(inv) && await owns(f.bookId)) { ok = true; break; }
+            }
+            if (!ok) return true;
+          }
+          return false;
+        }
+        JS
+        grep -q 'if (await plainkitBookDenied(event, url, plainkitUser))' "$$N" && grep -q '^async function plainkitBookDenied' "$$N" || fail "PlainKit: could not add the book check to Cashbook. The app was not started."
+        UP=/tmp/app/server/chunks/routes/api/entry/flow/invoice/upload.mjs
+        [ "$$(grep -c '^import { d as defineEventHandler, j as readFormData, ' "$$UP")" = 1 ] && [ "$$(grep -c '^    const bookId = String(formdata.get("bookId"));$$' "$$UP")" = 1 ] || fail "PlainKit: Cashbook's picture upload is not the expected one. The app was not started."
+        sed -i -e 's/^import { d as defineEventHandler, j as readFormData, /import { d as defineEventHandler, g as getUserId, j as readFormData, /' -e 's/^    const bookId = String(formdata.get("bookId"));$$/    const bookId = String(formdata.get("bookId"));\n    if (await prisma.book.count({ where: { bookId, userId: await getUserId(event) } }) < 1) {\n      return error("Forbidden: this book is not yours");\n    }/' "$$UP"
+        grep -q 'g as getUserId' "$$UP" && grep -q 'Forbidden: this book is not yours' "$$UP" || fail "PlainKit: could not add the book check to Cashbook's picture upload. The app was not started."
+        grep -rl 'https://api.github.com/repos/dingdangdog/cashbook/releases/latest' /tmp/app/public/_nuxt | while read -r J; do
+          S0=$$(wc -c < "$$J")
+          sed -i 's#https://api.github.com/repos/dingdangdog/cashbook/releases/latest#/api/plainkit-update-check-is-off-in-this-package-xxxxxxxxxxxxxxx#g' "$$J"
+          [ "$$(wc -c < "$$J")" = "$$S0" ] || fail "PlainKit: could not turn off Cashbook's update check. The app was not started."
+        done
+        if grep -rq 'api\.github\.com' /tmp/app/public; then fail "PlainKit: could not turn off Cashbook's update check. The app was not started."; fi
+        cd /tmp/app
+        exec node /tmp/app/server/index.mjs
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9090/api/config >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18230
+    protocol: http

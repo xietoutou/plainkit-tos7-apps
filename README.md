@@ -159,6 +159,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 | [GlobaLeaks](apps/plainkit-globaleaks) | [globaleaks/globaleaks-whistleblowing-software](https://github.com/globaleaks/globaleaks-whistleblowing-software) | AGPL-3.0 | 18227 |
 | [wikmd](apps/plainkit-wikmd) | [Linbreux/wikmd](https://github.com/Linbreux/wikmd) | MIT | 18228 |
 | [OmniSight](apps/plainkit-omnisight) | [caglaryalcin/OmniSight](https://github.com/caglaryalcin/OmniSight) | GPL-2.0 | 18229 |
+| [Cashbook](apps/plainkit-cashbook) | [dingdangdog/cashbook](https://github.com/dingdangdog/cashbook) | MIT | 18230 |
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
