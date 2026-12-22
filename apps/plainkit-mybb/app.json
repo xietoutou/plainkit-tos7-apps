@@ -1,7 +1,7 @@
 {
   "id": "plainkit-mybb",
   "app_version": "1.8.41",
-  "pkg_rev": "",
+  "pkg_rev": "1",
   "image": "mybb/mybb:1.8.41",
   "images": [
     "mybb/mybb:1.8.41",
@@ -13,7 +13,7 @@
   "arches": [
     "x86_64"
   ],
-  "help": "https://docs.mybb.com/1.8/",
+  "help": "https://docs.mybb.com/",
   "official": "https://mybb.com/",
   "upstream_repo": "https://github.com/mybb/mybb",
   "upstream_license": "LGPL-3.0",
