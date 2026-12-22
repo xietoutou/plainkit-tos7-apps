@@ -170,9 +170,7 @@ open-source project's official Docker Hub image and adds only the TOS 7 packagin
 
 Packages are published as GitHub Release assets (`<id>_x86_64.tar.gz`, `<id>_aarch64.tar.gz` + `.sha256`).
 All apps run as a non-root user (`1000:1000`), without privileged mode or host networking, and keep
-their data under `/Volume<N>/DockerAppData/<id>/`. One exception, noted in its README: the Goploy
-container starts as root only to add that user to `/etc/passwd` (its ssh client needs it), then
-switches to `1000:1000`.
+their data under `/Volume<N>/DockerAppData/<id>/`.
 
 Build: `python build.py [id]`. The packaging files in this repository are MIT licensed; each upstream
 application keeps its own license.

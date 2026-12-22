@@ -19,7 +19,7 @@ Packaged by PlainKit. Support and feedback: https://github.com/xietoutou/plainki
 |---|---|
 | Network: Port `18214` | Web UI access (container port mapped to host port 18214) |
 | File System: `DockerAppData/plainkit-goploy/` | Runtime data storage |
-| User: `1000:1000` (non-root); `plainkit-goploy` starts as root only to add uid 1000 to `/etc/passwd` (the ssh client used for rsync and git needs it), then switches to `1000:1000` (capabilities SETUID and SETGID only, no-new-privileges) | Isolated service execution |
+| User: `1000:1000` (non-root) | Isolated service execution |
 | Shared Folder: None | No user data access required |
 
 ## Runtime files

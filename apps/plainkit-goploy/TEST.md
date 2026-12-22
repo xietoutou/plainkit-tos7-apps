@@ -12,16 +12,18 @@ All projects, servers and people in the screenshots were made up for this test.
 
 ## Packaging notes
 
-- Four containers, all capabilities dropped, `no-new-privileges`:
+- Five containers, all running as 1000:1000 with all capabilities dropped and `no-new-privileges`. No container
+  starts as root:
   - `plainkit-goploy-secrets` (alpine, 1000:1000, read-only root): creates the database passwords once, then idles.
+  - `plainkit-goploy-etc` (the Goploy image, 1000:1000, read-only root): copies the image's `/etc` into `etc/` at
+    every start and adds the line `goploy:x:1000:1000` (home `/data/home`) to `passwd` and `group`, then idles.
   - `plainkit-goploy-db` (MySQL 8.4, 1000:1000, binary log and performance schema off).
   - `plainkit-goploy-reset` (the MySQL image for its client, 1000:1000, read-only root): see Sign-in, then idles.
-  - `plainkit-goploy` on 18214, the only published port.
-- upstream's image runs Goploy as root on port 80. Here the start command runs as root only to add the user
-  `goploy` (uid 1000, home `/data/home`) to `/etc/passwd`, which OpenSSH's `ssh` needs ("No user exists for uid
-  1000" otherwise, so rsync transfers and git over SSH would fail), then switches to that user with `su`. Goploy,
-  git, rsync and ssh run as 1000:1000 with CapEff 0. Only SETUID and SETGID are kept in the bounding set, for that
-  switch. The root file system stays writable for the `/etc/passwd` line.
+  - `plainkit-goploy` on 18214, the only published port (1000:1000, read-only root, `/tmp` on tmpfs).
+- upstream's image runs Goploy as root on port 80. Here Goploy, git, rsync and ssh run as 1000:1000 from the
+  start. OpenSSH's `ssh` needs a line for its uid in `/etc/passwd` ("No user exists for uid 1000" otherwise, so
+  rsync transfers and git over SSH would fail): `plainkit-goploy` mounts the `etc/` copy made by
+  `plainkit-goploy-etc` read-only on `/etc`. Nothing else in it is changed.
 - First start: Goploy's own installer creates the tables, then the start command replaces the `goploy.toml` it
   wrote: port 18214, a random JWT key (upstream uses the time of day, and the key also signs the `extLogin`
   tokens), five failed sign-ins lock an account for 15 minutes (upstream writes 0, which locks at the first one),
@@ -43,13 +45,18 @@ All projects, servers and people in the screenshots were made up for this test.
   - `plainkit-goploy-reset` makes the second case work when the password was changed in Goploy and then lost: when
     the file differs from the last applied one, it puts back upstream's initial password hash for user 1, makes
     it active and super manager. Goploy is not listening on 18214 until the new password is set.
-- Health checks: the secrets exist, MySQL answers ping, the reset helper finished, Goploy answers `/` on 18214.
+- Health checks: the secrets exist, the `/etc` copy is ready, MySQL answers ping, the reset helper finished, Goploy answers `/` on 18214.
 
 ## Results (x86_64)
 
+Package 1.19.1.1 (all containers non-root from the start, `/etc` copy from `plainkit-goploy-etc`): fresh install,
+sign-in, rsync and SFTP deploys over SSH, password file changes, restart, kill, down and up, stop, logs and network
+were run again on this version. The member and web terminal rows are from the 1.19.1 run (Goploy itself and its
+settings are unchanged).
+
 | Test | Result |
 |---|---|
-| Fresh install: all four containers healthy about 30 seconds after the first start. Goploy, MySQL and the helpers run as uid 1000, CapEff 0, NoNewPrivs 1 (Goploy is PID 1 as user goploy) | PASS |
+| Fresh install: all five containers healthy about 33 seconds after the first start. Goploy, MySQL and the helpers run as uid 1000 from the start (no container starts as root), CapEff 0, NoNewPrivs 1 (Goploy is PID 1 as user goploy). Writing to `/etc` or `/opt` in the Goploy container fails (read-only) | PASS |
 | `login/admin-password.txt` created (mode 644). Sign-in with it works in the web page and through the API. upstream's `admin!@#` and wrong passwords are rejected | PASS |
 | Server added with the generated key (check: "Connected"). Projects from a git repository deployed with rsync (OpenSSH as uid 1000) and with SFTP, build script and after-deploy script run, deploy state "Success". Files on the target are 644 | PASS |
 | Web SSH terminal to the server opens and runs commands (WebSocket through the LAN address) | PASS |

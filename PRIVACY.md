@@ -54,9 +54,7 @@ you, correct or erase on our side.
 ## Security measures
 
 - Every container runs as the non-root user `1000:1000`, without privileged mode, without added
-  Linux capabilities and without host networking. One exception: the Goploy app container starts as
-  root only to add that user to `/etc/passwd` (its ssh client needs it), keeping only the SETUID and
-  SETGID capabilities for that step, then switches to `1000:1000` before Goploy starts.
+  Linux capabilities and without host networking.
 - There are no default passwords. Administrator and database passwords are generated at random on
   the first start and stored only in the app's data folder on your NAS.
 - Images are pinned to fixed upstream versions from Docker Hub.

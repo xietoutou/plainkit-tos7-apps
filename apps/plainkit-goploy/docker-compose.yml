@@ -30,6 +30,49 @@ services:
       timeout: 5s
       retries: 5
 
+  # /etc for plainkit-goploy (same image as Goploy, as 1000:1000).
+  # OpenSSH's ssh client stops with "No user exists for uid 1000" when that
+  # uid has no line in /etc/passwd (rsync and git over SSH would fail). This
+  # helper copies the image's /etc into etc/ and adds the line
+  # "goploy:x:1000:1000" (home /data/home) to passwd and group.
+  # plainkit-goploy mounts that folder read-only on /etc. Nothing else in it
+  # is changed, and it is copied again from the image at every start. Then
+  # it idles.
+  plainkit-goploy-etc:
+    image: zhenorzz/goploy:v1.19.1
+    container_name: plainkit-goploy-etc
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-goploy/etc:/pk-etc
+    tmpfs:
+      - /tmp:mode=1777
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        rm -f /tmp/ready
+        cp -r /etc/. /pk-etc/ 2>/dev/null || true
+        rm -f /pk-etc/shadow /pk-etc/gshadow /pk-etc/crontabs/root
+        cp /etc/passwd /pk-etc/passwd
+        cp /etc/group /pk-etc/group
+        printf 'goploy:x:1000:1000:goploy:/data/home:/bin/bash\n' >> /pk-etc/passwd
+        printf 'goploy:x:1000:\n' >> /pk-etc/group
+        touch /tmp/ready
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
   # MySQL 8.4 (Goploy supports MySQL only). Binary log and performance
   # schema are off, which saves memory on a NAS.
   plainkit-goploy-db:
@@ -121,12 +164,11 @@ services:
 
   # Goploy: web deployment (git / svn, build scripts, rsync, sftp or custom
   # transfer to servers over SSH), server terminal and monitoring, cron.
-  # - upstream's image runs as root on port 80. Here the start command runs
-  #   as root only to add the user goploy (uid 1000, home /data/home) to
-  #   /etc/passwd, which the ssh client needs, then switches to that user
-  #   (su): Goploy, git, rsync and ssh run as 1000:1000 with no capabilities
-  #   (only SETUID and SETGID are kept, for that switch; no-new-privileges).
-  #   The root file system stays writable for that /etc/passwd line.
+  # - upstream's image runs as root on port 80. Here Goploy, git, rsync and
+  #   ssh run as 1000:1000 (user goploy, home /data/home) on port 18214, with
+  #   a read-only root file system, all capabilities dropped and
+  #   no-new-privileges, /tmp on tmpfs. /etc is the copy made by
+  #   plainkit-goploy-etc, read-only.
   # - Goploy's files are in data: goploy.toml (its settings), repository
   #   (checked out projects, build output, terminal recordings) and home
   #   (.ssh with the key pair created on first start, id_ed25519.pub is the
@@ -152,14 +194,15 @@ services:
     image: zhenorzz/goploy:v1.19.1
     container_name: plainkit-goploy
     restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
     cap_drop:
       - ALL
-    cap_add:
-      - SETUID
-      - SETGID
     security_opt:
       - no-new-privileges:true
     depends_on:
+      plainkit-goploy-etc:
+        condition: service_healthy
       plainkit-goploy-db:
         condition: service_healthy
       plainkit-goploy-reset:
@@ -169,6 +212,7 @@ services:
     extra_hosts:
       - "api.github.com:127.0.0.1"
     volumes:
+      - /Volume1/DockerAppData/plainkit-goploy/etc:/etc:ro
       - /Volume1/DockerAppData/plainkit-goploy/data:/data
       - /Volume1/DockerAppData/plainkit-goploy/login:/login
       - /Volume1/DockerAppData/plainkit-goploy/secrets:/secrets:ro
@@ -180,8 +224,6 @@ services:
       - -c
       - |
         set -eu
-        grep -q '^goploy:' /etc/passwd || echo 'goploy:x:1000:1000:goploy:/data/home:/bin/bash' >> /etc/passwd
-        grep -q '^goploy:' /etc/group || echo 'goploy:x:1000:' >> /etc/group
         cat > /tmp/pk-start.sh <<'EOF'
         set -eu
         umask 077
@@ -323,7 +365,7 @@ services:
         umask 022
         exec /opt/goploy/goploy --asset-dir=/data
         EOF
-        exec su goploy -s /bin/bash -c 'exec /bin/bash /tmp/pk-start.sh'
+        exec /bin/bash /tmp/pk-start.sh
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:18214/"]
       interval: 15s

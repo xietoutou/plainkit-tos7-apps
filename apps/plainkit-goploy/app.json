@@ -1,7 +1,7 @@
 {
   "id": "plainkit-goploy",
   "app_version": "1.19.1",
-  "pkg_rev": "",
+  "pkg_rev": "1",
   "image": "zhenorzz/goploy:v1.19.1",
   "images": [
     "zhenorzz/goploy:v1.19.1",
@@ -23,10 +23,6 @@
   ],
   "name": "Goploy",
   "auth": "zhenorzz and Goploy contributors (packaged by PlainKit, not affiliated with the Goploy project)",
-  "root_start": {
-    "service": "plainkit-goploy",
-    "why": "add uid 1000 to `/etc/passwd` (the ssh client used for rsync and git needs it)"
-  },
   "icon_note": "The icon was drawn for this package (a paper plane flying to a stack of servers). It is not the Goploy logo.",
   "privacy_note": "Goploy keeps its data in the MySQL database in db/: projects (repository URLs, branches, scripts), servers (host, port, user, key path and, when entered, SSH passwords), users (account, name, bcrypt password hashes, API keys), namespaces and roles, publish logs, login logs (account, IP address, browser), operation logs, SFTP and terminal logs, monitors and cron jobs. data/ holds goploy.toml (settings, database password, owner-only), repository/ (checked-out projects, build output and recordings of web terminal sessions) and home/.ssh (the key pair Goploy uses for your servers). secrets/ holds the database passwords, login/ the admin password. Goploy connects only to the repositories, servers and notification addresses you set up. Its update check at start is pointed to the container itself, and the pages load nothing from other hosts (checked).",
   "data_paths": [
