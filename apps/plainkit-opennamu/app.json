@@ -1,7 +1,7 @@
 {
   "id": "plainkit-opennamu",
   "app_version": "4.22.0.4",
-  "pkg_rev": "",
+  "pkg_rev": "1",
   "image": "opennamu/opennamu:v4.22.0.4",
   "images": [
     "opennamu/opennamu:v4.22.0.4",

@@ -23,6 +23,11 @@ services:
   #   anonymous edits by default, and the ALTCHA widget only works in a secure
   #   context (HTTPS or localhost), so on http://NAS-IP nobody could sign in.
   #   The owner can take captcha_pass away again in the group settings.
+  # - Once (marker data/.plainkit/frontpage): when the wiki has no FrontPage
+  #   yet, a short welcome page is written as revision 1 by the owner account.
+  #   The address of the wiki redirects to /w/FrontPage, which answers 404
+  #   ("this page does not exist") on a new wiki. The page can be edited or
+  #   deleted like any other.
   plainkit-opennamu-setup:
     image: keinos/sqlite3:3.55.0
     container_name: plainkit-opennamu-setup
@@ -84,6 +89,22 @@ services:
             insert into other (name, data, coverage) select 'password_min_length', '10', '' where not exists (select 1 from other where name = 'password_min_length' and coverage = '');
             commit;" && touch "$$M/seeded" && echo "PlainKit: first-start settings applied"
         fi
+        if [ -e "$$M/seeded" ] && [ ! -e "$$M/frontpage" ]; then
+          if [ "$$(q "select count(*) from data where title = 'FrontPage'")" = 0 ]; then
+            N="$$(date -u '+%Y-%m-%d %H:%M:%S')"
+            q "begin immediate;
+              create temp table pk (t text);
+              insert into pk values ('Welcome to this wiki.' || char(10) || char(10) || 'Sign in with the owner account to edit this page, create new pages and change the wiki settings. The user name and password are in login/admin-password.txt in the data folder of this app on the NAS.');
+              insert into data (title, data, type) select 'FrontPage', t, '' from pk;
+              insert into history (id, title, data, date, ip, send, leng, hide, type) select '1', 'FrontPage', t, '$$N', '$$U', '', '+' || length(t), '', 'r1' from pk;
+              insert into data_set (doc_name, doc_rev, set_name, set_data) select 'FrontPage', '', 'last_edit', '$$N' union all select 'FrontPage', '', 'length', length(t) from pk union all select 'FrontPage', '', 'link_count', '0' union all select 'FrontPage', '', 'doc_type', '';
+              insert into rc (id, title, date, type) values ('1', 'FrontPage', '$$N', 'normal'), ('1', 'FrontPage', '$$N', 'r1');
+              update other set data = cast(cast(data as integer) + 1 as text) where name = 'count_all_title';
+              commit;" && echo "PlainKit: welcome FrontPage written" && touch "$$M/frontpage"
+          else
+            touch "$$M/frontpage"
+          fi
+        fi
         trap 'exit 0' TERM INT
         while :; do sleep 3600 & wait $$!; done
     healthcheck:
@@ -101,7 +122,7 @@ services:
   # - The binary self-updater stays off (its default) and could not write the
   #   read-only image anyway: updates come with a new package version.
   # - Health check: /api/version answers and the first-start settings above
-  #   are applied (data/.plainkit/seeded).
+  #   are applied (data/.plainkit/seeded, data/.plainkit/frontpage).
   plainkit-opennamu:
     image: opennamu/opennamu:v4.22.0.4
     container_name: plainkit-opennamu
@@ -123,7 +144,7 @@ services:
       - /tmp
     stop_grace_period: 30s
     healthcheck:
-      test: ["CMD", "bash", "-c", "test -e /data/.plainkit/seeded && exec 3<>/dev/tcp/127.0.0.1/3000 && printf 'GET /api/version HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
+      test: ["CMD", "bash", "-c", "test -e /data/.plainkit/seeded && test -e /data/.plainkit/frontpage && exec 3<>/dev/tcp/127.0.0.1/3000 && printf 'GET /api/version HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
       interval: 15s
       timeout: 5s
       retries: 5

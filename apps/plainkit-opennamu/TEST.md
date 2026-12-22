@@ -1,4 +1,4 @@
-# openNAMU 4.22.0.4 for TOS 7: test report
+# openNAMU 4.22.0.4 (package 4.22.0.4.1) for TOS 7: test report
 
 Package: `plainkit-opennamu` (x86_64 and aarch64). Images, used unmodified and pulled from Docker Hub for amd64 and
 arm64:
@@ -41,6 +41,22 @@ as `http://NAS-IP:18208`. The test script is `tools/opennamu_test.py`.
   `data/.plainkit/seeded` exists.
 - The binary self-updater is off by default upstream and the image is read-only, the external link checker is off
   by default. Sessions are kept in memory, users sign in again after a restart.
+
+## Package 4.22.0.4.1: welcome FrontPage
+
+The address of the wiki redirects to `/w/FrontPage`, and on a new wiki that page does not exist, so openNAMU answers
+it with HTTP 404 ("this page does not exist"). Opening the app right after installation therefore showed a 404
+status. Since 4.22.0.4.1 the setup container writes a short welcome FrontPage once (revision 1 by the owner account,
+marker `data/.plainkit/frontpage`) when the wiki has none, and the wiki's health check waits for it.
+
+| Check (x86_64) | Result |
+|---|---|
+| Fresh install, open `http://<LAN-IP>:18208/` | healthy after 10 s, redirect to `/w/FrontPage`, HTTP 200, welcome text shown (4.22.0.4: HTTP 404) |
+| FrontPage edited as owner | saved as r2, history shows r1 and r2, found by full-text search (`/search_data/`) |
+| Restart, down and up | healthy after 4 s, FrontPage not written again (still 2 revisions) |
+| Upgrade: 4.22.0.4 installed first (root answers 404), then 4.22.0.4.1 | welcome FrontPage written once, root answers 200 |
+| Stop and start | stop in 1 s, healthy after 4 s |
+| aarch64 (arm64 images under QEMU, `uname -m` aarch64, uid 1000): fresh install, open the address | healthy after 10 s, welcome FrontPage written, HTTP 200 |
 
 ## x86_64 results
 
