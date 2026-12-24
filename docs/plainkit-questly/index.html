@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Questly - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>Questly</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-questly</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>Questly is a family points-and-rewards app. Grown-ups set up quests (daily or weekly jobs, with steps if you like) and award points for them and for good behaviour. Kids spend the points in a shop of rewards you stock yourself, with prices and optional stock limits. Kids sign in by tapping their face and an optional 4 to 6 digit PIN, pick a colour theme and save up for a goal. Every point in or out is kept in a ledger with a running balance. Optional notifications through ntfy, Signal, Gotify, Telegram, Discord, Pushover or a webhook. Made for phones and tablets, it installs to the home screen.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18240">http://NAS-IP:18240</a>. Grown-ups sign in with Email and Password from DockerAppData/plainkit-questly/config/login.txt (open it with File Manager). The file is used only on the first start, to make the first grown-up account: change the email and password in Questly (Account) afterwards. Add kids and more grown-ups in Family. Kids sign in on the Who&#x27;s here page with their PIN, or without one if you set none, so give each kid a PIN if others can reach the app. For the daily and weekly resets write your time zone (for example Europe/Berlin) into config/timezone.txt and restart the app (UTC at first). Notifications contact only the services you set up. Uses about 300 MB of memory.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18240</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-questly/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/mahansford/questly">https://github.com/mahansford/questly</a> (AGPL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://github.com/mahansford/questly/blob/main/README.md">https://github.com/mahansford/questly/blob/main/README.md</a></td></tr><tr><td>Version</td><td>1.5.0</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-questly/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>
