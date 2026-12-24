@@ -1,0 +1,98 @@
+version: "3.8"
+
+services:
+  # Chaptarr (uid 1000): audiobook and ebook collection manager, a Readarr fork.
+  # - Sign-in: upstream starts with no sign-in method, the first visitor sets
+  #   the admin login and until then the page hands out the API key. Here the
+  #   first config.xml (made before the first start) has forms sign-in and a
+  #   random API key, and the user comes from config/login.txt (a random
+  #   password is written when the file is missing): it is set through the
+  #   app's API after the start, and again after a change to the file.
+  # - Library and downloads: data/ is mounted at /data (audiobooks/ and
+  #   ebooks/ are made in it for the root folders).
+  # - Upstream's entry script starts as root to change owners, it is not used.
+  #   The app files are read-only, so the in-app updater cannot install
+  #   anything: new versions come with the package.
+  plainkit-chaptarr:
+    image: chaptarr/chaptarr:0.9.1000
+    container_name: plainkit-chaptarr
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18243:8789"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-chaptarr/config:/config
+      - /Volume1/DockerAppData/plainkit-chaptarr/data:/data
+    tmpfs:
+      - /tmp:mode=1777
+    working_dir: /app
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+    stop_grace_period: 30s
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        stop() { echo "PlainKit: $$1"; sleep 30; exit 1; }
+        C=/config/config.xml
+        F=/config/login.txt
+        mkdir -p /config/.plainkit /data/audiobooks /data/ebooks
+        if [ ! -s "$$C" ]; then
+          umask 077
+          printf '<Config>\n  <BindAddress>*</BindAddress>\n  <Port>8789</Port>\n  <LaunchBrowser>False</LaunchBrowser>\n  <ApiKey>%s</ApiKey>\n  <AuthenticationMethod>Forms</AuthenticationMethod>\n  <AuthenticationRequired>Enabled</AuthenticationRequired>\n</Config>\n' "$$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$$C"
+          rm -f /config/.plainkit/applied
+          umask 022
+        fi
+        if [ ! -e "$$F" ]; then
+          printf 'Username: admin\nPassword: Ch%s\nNote: The sign-in for http://NAS-IP:18243. To change it, write a new username or password here (password 8 to 64 characters, no spaces) and restart the app. A password changed in Chaptarr (Settings, General) is kept until this file changes.\n' "$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$$F"
+        fi
+        U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
+        case "$$U$$P" in *[[:space:]]*) stop "the username and password in config/login.txt must not have spaces" ;; esac
+        [ -n "$$U" ] && [ $${#U} -le 64 ] || stop "the username in config/login.txt must have 1 to 64 characters"
+        [ $${#P} -ge 8 ] && [ $${#P} -le 64 ] || stop "the password in config/login.txt must have 8 to 64 characters"
+        H=$$(printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -c1-64)
+        dotnet /app/Chaptarr.dll -nobrowser -data=/config &
+        pid=$$!
+        trap 'kill "$$pid" 2>/dev/null; wait "$$pid" 2>/dev/null || true; exit 0' INT TERM
+        if [ "$$(cat /config/.plainkit/applied 2>/dev/null || true)" != "$$H" ]; then
+          printf '%s\n%s\n' "$$U" "$$P" | php -r '
+            $$u = trim(fgets(STDIN)); $$p = trim(fgets(STDIN));
+            preg_match("~<ApiKey>([0-9a-f]+)</ApiKey>~", file_get_contents("/config/config.xml"), $$m) or exit(3);
+            $$url = "http://127.0.0.1:8789/api/v1/config/host";
+            $$hdr = "X-Api-Key: " . $$m[1] . "\r\nContent-Type: application/json\r\n";
+            for ($$i = 0; $$i < 150; $$i++) {
+              $$r = @file_get_contents($$url, false, stream_context_create(["http" => ["header" => $$hdr, "timeout" => 10]]));
+              if ($$r !== false) break;
+              sleep(2);
+            }
+            $$h = json_decode((string) $$r, true) or exit(4);
+            $$h["authenticationMethod"] = "forms"; $$h["username"] = $$u;
+            $$h["password"] = $$p; $$h["passwordConfirmation"] = $$p;
+            $$c = stream_context_create(["http" => ["method" => "PUT", "header" => $$hdr, "content" => json_encode($$h), "timeout" => 30, "ignore_errors" => true]]);
+            @file_get_contents($$url, false, $$c);
+            exit(preg_match("~ 20[0-9] ~", $$http_response_header[0] ?? "") ? 0 : 5);
+          ' && { printf '%s\n' "$$H" > /config/.plainkit/applied; echo "PlainKit: sign-in set from config/login.txt"; } \
+            || echo "PlainKit: could not set the sign-in from config/login.txt, it is tried again at the next start"
+        fi
+        unset U P H
+        wait "$$pid" || exit 1
+        exit 1
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8789/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18243
+    protocol: http
