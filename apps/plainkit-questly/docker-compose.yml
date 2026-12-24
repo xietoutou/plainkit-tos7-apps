@@ -1,0 +1,158 @@
+version: "3.8"
+
+services:
+  # MongoDB 8.0 (uid 1000) for Questly. Not published on any port, only the
+  # Questly container reaches it. On the first start a random database
+  # password and the app's cookie signing key are written to secrets/ (600),
+  # MongoDB then makes its admin user "questly" with that password.
+  plainkit-questly-db:
+    image: mongo:8.0.40-noble
+    container_name: plainkit-questly-db
+    restart: unless-stopped
+    stop_grace_period: 30s
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-questly/db:/data/db
+      - /Volume1/DockerAppData/plainkit-questly/configdb:/data/configdb
+      - /Volume1/DockerAppData/plainkit-questly/secrets:/secrets
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - MONGO_INITDB_ROOT_USERNAME=questly
+      - MONGO_INITDB_ROOT_PASSWORD_FILE=/secrets/mongo_password
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        for f in mongo_password secret_key; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        exec docker-entrypoint.sh mongod --quiet
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --norc --eval \"db.adminCommand('ping').ok\" | grep -q 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  # Questly (uid 1000): family points-and-rewards app (Flask, gunicorn).
+  # - First grown-up account: upstream lets the first visitor of /setup make
+  #   it. Here it is made on the first start from config/login.txt (a random
+  #   password is written when the file is missing), so /setup is never open.
+  #   Later the email and password are changed in Questly.
+  # - Time zone for daily and weekly quest resets and shown times:
+  #   config/timezone.txt (UTC at first), checked at each start.
+  # - The pages load web fonts from fonts.googleapis.com. The app is copied to
+  #   /tmp at each start and these lines are taken out of the page template,
+  #   the browser then uses its own fonts. The start stops with a message if a
+  #   later image no longer has them.
+  plainkit-questly:
+    image: hansford909/questly:1.5.0
+    container_name: plainkit-questly
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-questly-db:
+        condition: service_healthy
+    ports:
+      - "18240:8000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-questly/config:/config
+      - /Volume1/DockerAppData/plainkit-questly/secrets:/secrets:ro
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+      - MONGO_DB=questly
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        stop() { echo "PlainKit: $$1"; sleep 30; exit 1; }
+        [ -s /secrets/mongo_password ] && [ -s /secrets/secret_key ] || stop "secrets/ is missing the database password or the cookie key"
+        umask 022
+        F=/config/login.txt
+        if [ ! -e "$$F" ]; then
+          P="Qy$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')7"
+          printf 'Name: Parent\nEmail: parent@questly.home\nPassword: %s\nNote: Used only on the first start, to make the first grown-up account. Change the email and password in Questly (Account) afterwards.\n' "$$P" > "$$F"
+        fi
+        [ -e /config/timezone.txt ] || printf 'UTC\n' > /config/timezone.txt
+        TZ=$$(head -n 1 /config/timezone.txt | tr -d '\r \t')
+        rm -rf /tmp/q; mkdir -p /tmp/q
+        cp -R /app/app /app/wsgi.py /tmp/q/
+        B=/tmp/q/app/templates/base.html
+        grep -q 'fonts.googleapis.com/css2' "$$B" || stop "the page template has changed, web fonts not removed"
+        sed -i '/fonts\.googleapis\.com\|fonts\.gstatic\.com/d' "$$B"
+        ! grep -rq 'fonts\.googleapis\|fonts\.gstatic' /tmp/q/app/templates || stop "could not remove the web font addresses"
+        export TZ
+        export SECRET_KEY="$$(cat /secrets/secret_key)"
+        export MONGO_URI="mongodb://questly:$$(cat /secrets/mongo_password)@plainkit-questly-db:27017/?authSource=admin"
+        cd /tmp/q
+        cat > /tmp/q/plainkit_first.py <<'PY'
+        import os, sys, time, zoneinfo
+        try:
+            zoneinfo.ZoneInfo(os.environ["TZ"])
+        except Exception:
+            print("PlainKit: config/timezone.txt has an unknown time zone (use a name like Europe/Berlin or Asia/Shanghai)")
+            sys.exit(2)
+        from app import create_app
+        from app.db import get_db, ensure_indexes
+        from app.models import has_any_parent, create_parent
+        vals = {}
+        with open("/config/login.txt", encoding="utf-8-sig") as f:
+            for line in f:
+                k, _, v = line.strip().partition(":")
+                vals[k.strip().lower()] = v.strip()
+        app = create_app()
+        with app.app_context():
+            db = get_db()
+            for _ in range(90):
+                try:
+                    db.command("ping")
+                    break
+                except Exception as e:
+                    err = e
+                    time.sleep(1)
+            else:
+                print("PlainKit: the database did not answer:", type(err).__name__)
+                sys.exit(1)
+            ensure_indexes(db)
+            if has_any_parent(db):
+                sys.exit(0)
+            name = vals.get("name") or "Parent"
+            email, pw = vals.get("email", ""), vals.get("password", "")
+            if "@" not in email or not 8 <= len(pw) <= 128 or len(name) > 60:
+                print("PlainKit: config/login.txt needs Email (with @) and Password (8 to 128 characters)")
+                sys.exit(2)
+            create_parent(db, name, email, pw)
+            print("PlainKit: made the first grown-up account from config/login.txt")
+        PY
+        python /tmp/q/plainkit_first.py || { sleep 30; exit 1; }
+        exec gunicorn --bind 0.0.0.0:8000 --workers 2 --threads 4 --access-logfile - --error-logfile - wsgi:app
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18240
+    protocol: http
