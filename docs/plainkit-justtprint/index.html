@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JusttPrint - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>JusttPrint</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-justtprint</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>JusttPrint is a self-hosted library for your 3D printing models (STL, 3MF, OBJ, STEP, ZIP and more). Put model files into a folder or upload them in the browser: the library is scanned, thumbnails are drawn and every model gets a page with a 3D view, tags, designer, license, rating, notes and print history. Also a print queue, printers with maintenance reminders, filament spools with what is left, collections, a duplicate finder, statistics and backups. Several users with viewer, editor and admin roles and optional two-factor sign-in. AI tagging, links from Printables, Thingiverse or MakerWorld and Bambu Lab printers contact those services only after you set them up.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18238">http://NAS-IP:18238</a> and sign in with Username and Password from DockerAppData/plainkit-justtprint/login/login.txt (open it with File Manager). This account takes the user name and password from the file on every start: to change the password, edit the file and restart the app. Put model files into DockerAppData/plainkit-justtprint/models (scanned at start and every hour, Scan Library scans at once) or use Add New Model &gt; Upload (saved in models/Uploads). Add other users in Settings &gt; Authentication. A new user name in the file makes another admin account, delete the old one there. Keep the listen port in Settings &gt; JusttPrint Backend at 5000. The update check and the translation of names and notes are off, turn them on in the settings if you want them. Uses about 380 MB of memory.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18238</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-justtprint/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/ngolston/JusttPrint">https://github.com/ngolston/JusttPrint</a> (MIT license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://github.com/ngolston/JusttPrint/blob/main/docs/GUIDE.md">https://github.com/ngolston/JusttPrint/blob/main/docs/GUIDE.md</a></td></tr><tr><td>Version</td><td>10.22.0</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-justtprint/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>
