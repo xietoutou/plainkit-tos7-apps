@@ -1,0 +1,133 @@
+version: "3.8"
+
+services:
+  # JusttPrint (one container, uid 1000): a library for 3D printing models
+  # (STL, 3MF, OBJ, STEP, ZIP and more) with thumbnails, tags, designers,
+  # print history, a print queue, filament spools, collections and users.
+  # - Models: put model files into models/ (File Manager) or upload them in
+  #   the browser. The folder is scanned on the first start and every hour.
+  # - Sign-in: the admin account takes its user name and password from
+  #   login/login.txt (a random password is written there when the file is
+  #   missing) on every start, with upstream's JUSTTPRINT_USERNAME and
+  #   JUSTTPRINT_PASSWORD. To change that password, edit the file and restart
+  #   (that account is then signed out everywhere). Other users are added in
+  #   the app (Settings > Users).
+  # - On the first start, before the app runs, the app's own database code
+  #   makes the database and turns off two settings that contact other hosts
+  #   by themselves: the update check (api.github.com, asked by every browser
+  #   after signing in) and the translation of model names and notes (the free
+  #   service api.mymemory.translated.net is upstream's default). Both can be
+  #   turned on again in the app's settings.
+  # - Without a session upstream sends only browsers to the sign-in page and
+  #   answers other requests for / with 401. A small file loaded before the
+  #   app changes that one check so every GET of / without a session is sent
+  #   to the sign-in page (the start stops with a message if a later image
+  #   has changed that line).
+  # - Thumbnails are drawn by the headless Chromium inside the image (software
+  #   WebGL, upstream's flags), Chromium keeps its files in /tmp. It only
+  #   needs the app at 127.0.0.1, but on its own it asks Google servers for
+  #   component updates, the time and accounts. JUSTTPRINT_CHROMIUM_ARGS adds
+  #   --disable-component-update and a proxy address where nothing listens,
+  #   for everything except 127.0.0.1, so these requests go nowhere.
+  plainkit-justtprint:
+    image: ace2123/justtprint:10.22.0
+    container_name: plainkit-justtprint
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18238:5000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-justtprint/data:/data
+      - /Volume1/DockerAppData/plainkit-justtprint/models:/models
+      - /Volume1/DockerAppData/plainkit-justtprint/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - NODE_ENV=production
+      - XDG_CONFIG_HOME=/tmp/.config
+      - JUSTTPRINT_USER_DATA=/data
+      - JUSTTPRINT_CHROMIUM=/usr/bin/chromium
+      - PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+      - JUSTTPRINT_CHROMIUM_ARGS=--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist --disable-component-update --disable-domain-reliability --no-pings --proxy-server=http://127.0.0.1:9 --proxy-bypass-list=127.0.0.1
+      - STL_HOME=/models
+    working_dir: /app
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        F=/login/login.txt
+        if [ ! -s "$$F" ]; then
+          P="Jp$$(head -c 18 /dev/urandom | base64 | tr -d '/+=' | cut -c1-20)7"
+          printf 'JusttPrint (http://NAS-IP:18238)\nUsername: admin\nPassword: %s\n\nThe admin account takes this user name and password on every start of the\napp (user name: a letter or digit, then up to 63 letters, digits or . _ @ -,\npassword: 12 to 64 characters, no spaces or quotes). To change the password,\nedit the line and restart the app. Add other users in the app.\n' "$$P" > "$$F.tmp"
+          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+          unset P
+          echo "PlainKit: a random password was written to login/login.txt"
+        fi
+        U=$$(sed -n 's/\r$$//; s/^Username:[ \t]*//p' "$$F" | head -n 1 | sed 's/[ \t]*$$//')
+        P=$$(sed -n 's/\r$$//; s/^Password:[ \t]*//p' "$$F" | head -n 1 | sed 's/[ \t]*$$//')
+        if ! printf '%s' "$$U" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$$'; then
+          echo "PlainKit: login/login.txt needs the line 'Username: <a letter or digit, then up to 63 letters, digits or . _ @ ->'. Fix the file and restart the app."
+          sleep 30; exit 1
+        fi
+        if [ $${#P} -lt 12 ] || [ $${#P} -gt 64 ] || printf '%s' "$$P" | grep -q "[[:space:]\"'\\\\]"; then
+          echo "PlainKit: login/login.txt needs the line 'Password: <12 to 64 characters, no spaces or quotes>'. Fix the file and restart the app."
+          sleep 30; exit 1
+        fi
+        # the browser's Upload puts new models into models/Uploads, which the app does not make itself
+        mkdir -p /data/.plainkit /models/Uploads
+        if [ ! -e /data/.plainkit/defaults ]; then
+          node -e '
+            const database = require("/app/src/core/database");
+            if (!require("/app/src/core/db-init").initializeDatabase()) process.exit(1);
+            const set = database.db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)");
+            set.run("autoUpdateCheck", "0");
+            set.run("translationOrder", "[]");
+            set.run("makerWorldTranslation", "off");
+            database.db.close();
+            process.exit(0);
+          ' || { echo "PlainKit: the database could not be prepared"; sleep 30; exit 1; }
+          date -u +%FT%TZ > /data/.plainkit/defaults
+          echo "PlainKit: update check and translation turned off on the first start"
+        fi
+        # Upstream answers a plain request for / without a session with 401 (JSON) and sends only browsers
+        # (Accept: text/html) to the sign-in page. This makes every GET of / without a session go there.
+        A="return req.method === 'GET' && String(req.headers.accept || '').includes('text/html');"
+        if ! grep -qF "$$A" /app/src/server/server-auth.js; then
+          echo "PlainKit: this image has changed, the sign-in redirect for / cannot be applied"; sleep 30; exit 1
+        fi
+        cat > /tmp/plainkit-root.js <<'JS'
+        const Module = require("module");
+        const T = "/app/src/server/server-auth.js";
+        const A = "return req.method === 'GET' && String(req.headers.accept || '').includes('text/html');";
+        const B = "return req.method === 'GET' && (String(req.headers.accept || '').includes('text/html') || (req.path === '/' && !String(req.headers.accept || '').includes('application/json')));";
+        const compile = Module.prototype._compile;
+        Module.prototype._compile = function (content, filename) {
+          if (filename === T) {
+            if (!content.includes(A)) { console.error("PlainKit: the sign-in redirect for / cannot be applied"); process.exit(1); }
+            content = content.replace(A, B);
+          }
+          return compile.call(this, content, filename);
+        };
+        JS
+        export JUSTTPRINT_USERNAME="$$U" JUSTTPRINT_PASSWORD="$$P"
+        unset U P A
+        exec node -r /tmp/plainkit-root.js --max-old-space-size=2048 --expose-gc src/server/index.js
+    healthcheck:
+      test: ["CMD", "node", "/app/src/server/healthcheck.js"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18238
+    protocol: http
