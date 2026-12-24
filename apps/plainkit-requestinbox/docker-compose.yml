@@ -1,0 +1,199 @@
+version: "3.8"
+
+services:
+  # Request Inbox, API (uid 1000): collects the HTTP requests sent to an
+  # inbox's address and answers with the response you set, optionally calling
+  # another service (callbacks). Upstream's image starts nginx and the API
+  # together as root with supervisord. Here the same image runs as two
+  # containers, both as uid 1000.
+  # - Sign-in: upstream offers only GitHub and Google sign-in, which need an
+  #   OAuth app of your own and are not set up. Everyone who can open the
+  #   page can create inboxes and see the listed ones, as on upstream's own
+  #   server without an account (keep the app on your LAN).
+  # - The session key (JWT_SECRET) and the token salt have fixed defaults in
+  #   upstream's code. Random ones are written to secrets/ on the first start.
+  # - The server's usage statistics (PostHog) are off by default and stay off
+  #   (ENABLED_MONITORING=false).
+  # - Callbacks may go to addresses on the internet and on the LAN (private
+  #   addresses, needed for services on the NAS or LAN). Loopback and
+  #   link-local addresses (169.254.x.x) are refused, redirects not followed.
+  plainkit-requestinbox-api:
+    image: jesusnoseq/request-inbox:1.2.0
+    container_name: plainkit-requestinbox-api
+    restart: unless-stopped
+    # The image's stop signal (SIGQUIT, for nginx) makes the API quit without
+    # closing its database. SIGTERM lets it shut down cleanly.
+    stop_signal: SIGTERM
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-requestinbox/data:/app/data
+      - /Volume1/DockerAppData/plainkit-requestinbox/secrets:/secrets
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - API_MODE=server
+      - API_HTTP_PORT=8080
+      - DB_ENGINE=badger
+      - DB_BADGER_PATH=/app/data
+      - GIN_MODE=release
+      - LOG_LEVEL=INFO
+      - PRINT_CONFIG=false
+      - ENABLED_MONITORING=false
+      - ENABLE_LISTING_PUBLIC_INBOX=true
+      - ENABLE_CALLBACK_URL_VALIDATION=true
+      - CALLBACK_ALLOW_PUBLIC_IPS=true
+      - CALLBACK_ALLOW_PRIVATE_IPS=true
+      - CALLBACK_ALLOW_LOOPBACK_IPS=false
+      - CALLBACK_ALLOW_LINK_LOCAL_IPS=false
+      - ENABLE_CALLBACK_FOLLOW_REDIRECTS=false
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        for f in jwt_secret jti_salt; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        export JWT_SECRET="$$(cat /secrets/jwt_secret)" USER_JTI_SALT="$$(cat /secrets/jti_salt)"
+        exec /app/api
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # Request Inbox, web (uid 1000): nginx with the web page from the same image,
+  # passing /api/ to the API container.
+  # - The page loads web fonts from fonts.googleapis.com and a site analytics
+  #   script from analytics.ahrefs.com (upstream's site statistics). At each
+  #   start the page (about 2 MB) is copied to /tmp and these lines are taken
+  #   out of index.html, the browser then uses its own fonts. The start stops
+  #   with a message if a later image still has them.
+  # - The page in the image was built without its API address, so it cannot
+  #   load an inbox. The copy is fixed to call /api/ on the same address.
+  # - Login and Sign up (GitHub or Google sign-in, not set up) are hidden.
+  # - The API page lists this server only (not upstream's online server).
+  # - The Origin header is not passed to the API, so its CORS list (made for
+  #   upstream's own domain) does not refuse the page on the NAS address.
+  plainkit-requestinbox:
+    image: jesusnoseq/request-inbox:1.2.0
+    container_name: plainkit-requestinbox
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-requestinbox-api:
+        condition: service_healthy
+    ports:
+      - "18239:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - TZ=UTC
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        rm -rf /tmp/html /tmp/nginx; mkdir -p /tmp/nginx
+        cp -R /usr/share/nginx/html /tmp/html
+        sed -i '/fonts\.googleapis\.com\|fonts\.gstatic\.com\|analytics\.ahrefs\.com/d' /tmp/html/index.html
+        if grep -rlq 'fonts\.googleapis\|fonts\.gstatic\|analytics\.ahrefs' /tmp/html/index.html; then
+          echo "PlainKit: could not remove the web font and analytics addresses"; sleep 30; exit 1
+        fi
+        # The image's page was built without its API address (it is "undefined",
+        # so every call goes to undefined/api/...). Set it to the page's own
+        # address, so the page calls /api/ there and shows full inbox URLs.
+        P='=void 0,([^=,]+=\{"Content-Type":"application/json"\},[^=,]+=async\([^)]*\)=>\{const\{method:)'
+        F=$$(grep -lE "$$P" /tmp/html/assets/*.js || true)
+        if [ "$$(echo "$$F" | grep -c .)" != 1 ] || [ "$$(grep -oE "$$P" "$$F" | wc -l)" != 1 ]; then
+          echo "PlainKit: could not find the API address in the web page"; sleep 30; exit 1
+        fi
+        sed -i -E "s#$$P#=window.location.origin,\\1#" "$$F"
+        # The API page (Swagger) would send "Try it out" calls to upstream's
+        # online server: list this server only.
+        sed -i -e 's#url: https://api.request-inbox.com/api/v1#url: /api/v1#' -e 's#Online Request Inbox server#This server#' -e '/url: http:\/\/localhost:8080\/api\/v1/{N;d;}' /tmp/html/openapi.yaml
+        if grep -q 'request-inbox.com\|localhost:8080' /tmp/html/openapi.yaml || ! grep -q 'url: /api/v1' /tmp/html/openapi.yaml; then
+          echo "PlainKit: could not set the server address on the API page"; sleep 30; exit 1
+        fi
+        # Hide Login, Sign up and the "Create Your Free Account" note: they
+        # lead to GitHub or Google sign-in, which is not set up here.
+        cat > /tmp/html/plainkit.js <<'JS'
+        (function () {
+          var names = /^(login|log in|sign in|sign up|sign up free)$/i;
+          function hide() {
+            document.querySelectorAll("button").forEach(function (b) {
+              if (!names.test(b.textContent.trim())) return;
+              b.style.display = "none";
+              var p = b.parentElement;
+              if (p && p.querySelectorAll("button,a").length === 1 && p.textContent.length < 120) p.style.display = "none";
+            });
+            document.querySelectorAll("[role=alert]").forEach(function (a) {
+              if (/create your free account/i.test(a.textContent)) a.style.display = "none";
+            });
+          }
+          new MutationObserver(hide).observe(document.documentElement, { childList: true, subtree: true });
+          document.addEventListener("DOMContentLoaded", hide);
+        })();
+        JS
+        grep -q '</head>' /tmp/html/index.html || { echo "PlainKit: unexpected web page layout"; sleep 30; exit 1; }
+        sed -i 's#</head>#<script src="/plainkit.js"></script></head>#' /tmp/html/index.html
+        cat > /tmp/nginx/nginx.conf <<'CONF'
+        worker_processes 1;
+        pid /tmp/nginx/nginx.pid;
+        error_log /dev/stderr warn;
+        events { worker_connections 256; }
+        http {
+          include /etc/nginx/mime.types;
+          default_type application/octet-stream;
+          access_log off;
+          client_body_temp_path /tmp/nginx/body;
+          proxy_temp_path /tmp/nginx/proxy;
+          fastcgi_temp_path /tmp/nginx/fastcgi;
+          uwsgi_temp_path /tmp/nginx/uwsgi;
+          scgi_temp_path /tmp/nginx/scgi;
+          client_max_body_size 10m;
+          server_tokens off;
+          server {
+            listen 8080;
+            root /tmp/html;
+            index index.html;
+            location / { try_files $$uri $$uri/ /index.html; }
+            location /api/ {
+              proxy_pass http://plainkit-requestinbox-api:8080;
+              proxy_http_version 1.1;
+              proxy_set_header Host $$host;
+              proxy_set_header Origin "";
+              proxy_set_header X-Real-IP $$remote_addr;
+              proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+              proxy_set_header X-Forwarded-Proto $$scheme;
+            }
+            location = /health { return 200 "healthy\n"; add_header Content-Type text/plain; }
+          }
+        }
+        CONF
+        exec nginx -c /tmp/nginx/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+x-app-meta:
+  web:
+    port: 18239
+    protocol: http
