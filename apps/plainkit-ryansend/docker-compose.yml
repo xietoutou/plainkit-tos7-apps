@@ -1,0 +1,93 @@
+version: "3.8"
+
+services:
+  # ryansend (uid 1000): shares single files through download links with a
+  # signed token that expires (one hour by default, single-use links too).
+  # - Port 18242: the admin panel (password), where you browse the files and
+  #   make links. Port 18241: the download links, the only port to open to the
+  #   internet if people outside your LAN should download.
+  # - Files to share go into files/ (File Manager), the app reads them only
+  #   (mounted read-only).
+  # - Admin password: config/login.txt (a random one is written when the file
+  #   is missing). Upstream sets it only with an interactive command
+  #   (set-password). Here a changed password in the file is set with that
+  #   command at the next start (its output, with the password, is discarded).
+  # - Upstream's entry script starts as root to change owners, it is not used.
+  # - ryansend has no handler for the stop signal, as process 1 it would wait
+  #   10 s to be killed. The shell here stays process 1 and stops it.
+  # - The admin page shows a ko-fi donation image from storage.ko-fi.com. It is
+  #   turned off in the first config (remove_kofi: true, can be changed in
+  #   Setup).
+  plainkit-ryansend:
+    image: ryanlittlefield/ryansend:1.12.8
+    container_name: plainkit-ryansend
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18241:3000"
+      - "18242:3001"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-ryansend/data:/data
+      - /Volume1/DockerAppData/plainkit-ryansend/files:/files:ro
+      - /Volume1/DockerAppData/plainkit-ryansend/config:/config
+    tmpfs:
+      - /tmp:mode=1777
+    working_dir: /data
+    environment:
+      - HOME=/tmp
+      - RYANSEND_PORT=3000
+      - RYANSEND_ADMIN_ENABLED=true
+      - RYANSEND_ADMIN_PORT=3001
+      - RYANSEND_ADMIN_SHARING_ROOT=/files
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        stop() { echo "PlainKit: $$1"; sleep 30; exit 1; }
+        cd /data
+        F=/config/login.txt
+        if [ ! -e "$$F" ]; then
+          printf 'Password: Rs%s\nNote: The admin password for http://NAS-IP:18242. To change it, write a new one here (15 to 64 characters, no spaces) and restart the app.\n' "$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$$F"
+        fi
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
+        case "$$P" in *[[:space:]]*|*\"*|*\'*|*\\*) stop "the password in config/login.txt must not have spaces, quotes or backslashes" ;; esac
+        [ $${#P} -ge 15 ] && [ $${#P} -le 64 ] || stop "the password in config/login.txt must have 15 to 64 characters"
+        umask 077
+        if [ ! -s config.yaml ]; then
+          RYANSEND_DEFAULT_ADMIN_PANEL=true ryansend init --base-url "http://NAS-IP:18241" --port 3000 >/dev/null 2>&1 || stop "could not make config.yaml"
+          sed -i 's/^remove_kofi: false$$/remove_kofi: true/' config.yaml
+          grep -q '^remove_kofi: true$$' config.yaml || stop "could not turn off the ko-fi image in config.yaml"
+          rm -f .plainkit/applied
+        fi
+        mkdir -p .plainkit
+        H=$$(printf '%s' "$$P" | sha256sum | cut -c1-64)
+        if [ "$$(cat .plainkit/applied 2>/dev/null || true)" != "$$H" ]; then
+          B=$$(sha256sum < config.yaml)
+          printf '%s\n' "$$P" | script -qec "ryansend set-password" /dev/null >/dev/null 2>&1 || stop "could not set the admin password from config/login.txt"
+          [ "$$(sha256sum < config.yaml)" != "$$B" ] || stop "the admin password was not changed"
+          printf '%s\n' "$$H" > .plainkit/applied
+          echo "PlainKit: admin password set from config/login.txt"
+        fi
+        unset P H B
+        ryansend start &
+        pid=$$!
+        trap 'kill "$$pid" 2>/dev/null; wait "$$pid" 2>/dev/null || true; exit 0' INT TERM
+        wait "$$pid" || exit 1
+        exit 1
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3001"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18242
+    protocol: http
