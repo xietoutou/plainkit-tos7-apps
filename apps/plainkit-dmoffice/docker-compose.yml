@@ -1,0 +1,112 @@
+version: "3.8"
+
+services:
+  # dmOffice (uid 1000, read-only root file system): mail, calendar, contacts, tasks, notes and files in the browser,
+  # with its own CalDAV, CardDAV and WebDAV server. One encrypted database per user.
+  # - data/: everything dmOffice keeps (users.json, server.json, the per-user databases, file contents, backups).
+  # - config/master-key.txt: the master key that wraps the database keys of every user, made on the first start.
+  #   Upstream wants it outside the data folder (the DMOFFICE_MASTER_KEY variable), so it lives here and is passed
+  #   to dmOffice at each start. Without it the data cannot be opened: keep a copy somewhere safe.
+  # - config/login.txt: the first account. Upstream lets the first visitor create the admin account with a one-time
+  #   code from the log. Here the first start runs dmOffice on 127.0.0.1 only, creates the admin account from this
+  #   file through upstream's own setup API, stops it, and only then opens the port. After that the account lives
+  #   in dmOffice (change the password there) and the file is not read again.
+  plainkit-dmoffice:
+    image: taloan/dmoffice:2.3.2
+    container_name: plainkit-dmoffice
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18250:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-dmoffice/data:/data
+      - /Volume1/DockerAppData/plainkit-dmoffice/config:/config
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - DMOFFICE_DATA=/data
+      - DMOFFICE_TRUSTED_PROXIES=
+      - DOTNET_CLI_TELEMETRY_OPTOUT=1
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -eu
+        umask 077
+        stop() { echo "PlainKit: $$1"; sleep 30; exit 1; }
+        K=/config/master-key.txt
+        L=/config/login.txt
+        if [ ! -f "$$K" ]; then
+          [ -f /data/users.json ] && stop "config/master-key.txt is missing but dmOffice already has data: put the file back from your copy (without it the data cannot be opened)"
+          M=$$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+          printf 'Key: %s\n\nThe master key of dmOffice. It wraps the keys of every user database.\nKeep a copy of this file somewhere safe: without it the data cannot be opened.\nDo not change it.\n' "$$M" > "$$K"
+          unset M
+          echo "PlainKit: created config/master-key.txt, keep a copy of it somewhere safe"
+        fi
+        DMOFFICE_MASTER_KEY=$$(sed -n 's/^Key:[[:space:]]*//p' "$$K" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+        printf '%s' "$$DMOFFICE_MASTER_KEY" | LC_ALL=C grep -Eqx '[[:graph:]]{24,512}' || stop "config/master-key.txt: the line Key: must hold the key (24 to 512 characters, no spaces)"
+        export DMOFFICE_MASTER_KEY
+        if [ ! -f /data/users.json ]; then
+          if [ ! -f "$$L" ]; then
+            P=$$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+            printf 'Username: admin\nPassword: %s\n\nThe first dmOffice account (the admin), set on the first start only.\nChange the password in dmOffice afterwards: this file is not read again.\n' "$$P" > "$$L"
+            unset P
+            echo "PlainKit: created config/login.txt"
+          fi
+          U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$L" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+          P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$L" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+          printf '%s' "$$U" | LC_ALL=C grep -Eqx '[a-z0-9][a-z0-9._-]{1,39}' || stop "config/login.txt: Username must be 2 to 40 lower case letters, digits, dots, dashes or underscores, starting with a letter or digit"
+          case "$$U" in *..*) stop "config/login.txt: Username must not contain two dots in a row" ;; esac
+          printf '%s' "$$P" | LC_ALL=C grep -Eqx '[[:graph:]]{8,128}' || stop "config/login.txt: Password must be 8 to 128 characters (letters, digits, symbols, no spaces)"
+          SC=$$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+          DMOFFICE_SETUP_CODE="$$SC" ASPNETCORE_URLS=http://127.0.0.1:8080 dotnet /app/DmOffice.Server.dll > /tmp/plainkit-first.log 2>&1 &
+          PID=$$!
+          if PK_USER="$$U" PK_PASSWORD="$$P" PK_CODE="$$SC" python3 -c '
+        import json, os, sys, time, urllib.request, urllib.error
+        base = "http://127.0.0.1:8080"
+        for _ in range(120):
+            try:
+                urllib.request.urlopen(base + "/api/health", timeout=5)
+                break
+            except Exception:
+                time.sleep(1)
+        else:
+            sys.exit("dmOffice did not start")
+        body = json.dumps({"login": os.environ["PK_USER"], "displayName": "", "password": os.environ["PK_PASSWORD"], "code": os.environ["PK_CODE"]}).encode()
+        req = urllib.request.Request(base + "/api/auth/setup", body, {"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=60)
+        except urllib.error.HTTPError as e:
+            sys.exit("setup answered " + str(e.code) + ": " + e.read().decode("utf-8", "replace")[:300])
+        '; then
+            kill "$$PID"; wait "$$PID" || true
+            [ -f /data/users.json ] || stop "the first account was not saved"
+            echo "PlainKit: first account $$U created from config/login.txt, it is the admin"
+          else
+            kill "$$PID" 2>/dev/null; wait "$$PID" || true
+            grep -v 'DMOFFICE_SETUP_CODE' /tmp/plainkit-first.log | tail -n 20
+            stop "the first account could not be created"
+          fi
+          rm -f /tmp/plainkit-first.log
+          unset U P SC PID
+        fi
+        exec dotnet /app/DmOffice.Server.dll
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18250
+    protocol: http
