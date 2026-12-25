@@ -1,0 +1,92 @@
+version: "3.8"
+
+services:
+  # Card-Hub (uid 1000, read-only root file system). Node server with the web app on port 8080.
+  # - data/: cardhub.db (SQLite), images/ (card pictures), backups/ (automatic backups) and
+  #   totp.key (seals the authenticator secrets of the second sign-in step).
+  # - config/login.txt: the first account (admin). Upstream makes the first account without a
+  #   password and prints a one-time setup code to the container log. Here the first start sets
+  #   the password from this file before the server starts, with upstream's own password hashing,
+  #   so no setup code is needed.
+  # - The server has no signal handler and ignores SIGTERM as process 1, so the start command
+  #   adds one that closes the database and exits.
+  plainkit-card-hub:
+    image: allornothing/card-hub:3.2.0
+    container_name: plainkit-card-hub
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18248:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-card-hub/data:/data
+      - /Volume1/DockerAppData/plainkit-card-hub/config:/config
+    tmpfs:
+      - /tmp:mode=1777
+    working_dir: /app/server
+    environment:
+      - DATA_DIR=/data
+      - PORT=8080
+      - TRUSTED_PROXIES=
+      - NODE_ENV=production
+      - HOME=/tmp
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -eu
+        umask 077
+        stop() { echo "PlainKit: $$1"; sleep 30; exit 1; }
+        if [ ! -f /data/.plainkit-first-account ]; then
+          L=/config/login.txt
+          if [ ! -f "$$L" ]; then
+            P=$$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+            printf 'Username: admin\nPassword: %s\n\nThe first Card-Hub account (admin), set on the first start only.\nChange the password afterwards in Card-Hub (Settings).\n' "$$P" > "$$L"
+            unset P
+            echo "PlainKit: created config/login.txt"
+          fi
+          U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$L" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+          P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$L" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+          printf '%s' "$$U" | LC_ALL=C grep -Eqx '[A-Za-z0-9._-]{3,64}' || stop "config/login.txt: Username must be 3 to 64 letters, digits, dots, dashes or underscores"
+          printf '%s' "$$P" | LC_ALL=C grep -Eqx '[[:graph:]]{12,128}' || stop "config/login.txt: Password must be 12 to 128 characters (letters, digits, symbols, no spaces)"
+          echo "PlainKit: new install, setting the first account from config/login.txt"
+          rc=0
+          AUTH_USERNAME="$$U" PK_PASSWORD="$$P" node -e '
+            const { db } = require("./src/db");
+            const signin = require("./lib/aon-signin/index.js");
+            (async () => {
+              const u = db.prepare("SELECT id, username, password_hash FROM users WHERE role = ? ORDER BY id LIMIT 1").get("admin");
+              if (!u) throw new Error("no admin account");
+              if (u.password_hash !== "") { console.log("PlainKit: the admin account " + u.username + " already has a password, nothing changed"); return; }
+              const hash = await signin.hashPassword(process.env.PK_PASSWORD);
+              db.prepare("UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ? AND password_hash = ?").run(hash, u.id, "");
+              console.log("PlainKit: admin account " + u.username + " is ready, sign in with config/login.txt");
+            })().then(() => db.close(), (e) => { console.error("PlainKit: " + e.message); process.exit(1); });
+          ' > /tmp/plainkit-first.log 2>&1 || rc=$$?
+          grep -v 'Claim it with the setup code' /tmp/plainkit-first.log || true
+          rm -f /tmp/plainkit-first.log
+          [ "$$rc" = 0 ] || stop "the first account could not be set"
+          unset U P
+          : > /data/.plainkit-first-account
+        fi
+        exec node -e '
+          const { db } = require("./src/db");
+          for (const s of ["SIGTERM", "SIGINT"]) process.on(s, () => { try { db.close(); } catch {} process.exit(0); });
+          require("./src/index.js");
+        '
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18248
+    protocol: http
