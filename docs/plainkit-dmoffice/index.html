@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>dmOffice - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>dmOffice</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-dmoffice</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>dmOffice is a self-hosted office suite in the browser: mail, calendar, contacts, tasks, notes and files in one app, with its own CalDAV, CardDAV and WebDAV server. Mail works with any IMAP and SMTP account (several per user), keeps a local copy with full-text search and has rules, a focused inbox, snooze and follow-ups. The calendar has day, week and month views, recurring events, invitations, subscriptions and shared calendars. Tasks, notes and contacts sync with phones (DAVx5, Thunderbird, Apple) through app passwords. Files are stored with previews, versions, a recycle bin, share links and text search, also in scanned PDFs (OCR). There is also a journal, a photo gallery, a document filing area, a vault with its own password and chat between users. Every user has an own encrypted database, with optional two-step sign-in. The interface is in English and German.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18250">http://NAS-IP:18250</a> and sign in with Username and Password from DockerAppData/plainkit-dmoffice/config/login.txt (open it with File Manager). This first account is the admin and is set on the first start only, change its password afterwards in Settings, Security. Add other users in Admin, Users. config/master-key.txt holds the master key of all user databases: keep a copy somewhere safe, without it the data cannot be opened. Phones and other programs connect to <a href="http://NAS-IP:18250/dav/">http://NAS-IP:18250/dav/</a> with an app password from Settings, Devices &amp; sync. Phones away from home and the Windows Explorer need HTTPS (a reverse proxy in front). Each new sign-in sends a notice to your own mailbox. Uses about 160 MB of memory.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18250</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-dmoffice/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/Taloan/dmOffice">https://github.com/Taloan/dmOffice</a> (AGPL-3.0 license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://github.com/Taloan/dmOffice/blob/master/docs/manual.md">https://github.com/Taloan/dmOffice/blob/master/docs/manual.md</a></td></tr><tr><td>Version</td><td>2.3.2</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-dmoffice/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>
