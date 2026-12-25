@@ -1,0 +1,102 @@
+version: "3.8"
+
+services:
+  # Trident Studio (uid 1000, read-only root file system): OrcaSlicer's engine run headless with a
+  # web UI on port 8000. The image's entrypoint starts Xvfb (for thumbnails) and then the API.
+  # - models/: uploaded models. output/: sliced G-code, jobs, saved printers and settings, and
+  #   the account database. orcaslicer/: OrcaSlicer's data folder (user profiles).
+  # - config/login.txt: the account. Upstream starts with no login at all (anyone who can reach
+  #   the port uses it) until the first visitor picks single-user or multi-user mode. Here the
+  #   first start creates this account and turns on multi-user mode before the server starts,
+  #   with upstream's own account store and password hashing. Upstream has no way to change a
+  #   password, so the password from this file is set again at each start.
+  plainkit-trident:
+    image: mugenoesis/trident:0.9.0
+    container_name: plainkit-trident
+    restart: unless-stopped
+    user: "1000:1000"
+    # The image's program files (/opt/api, /opt/orcaslicer, /entrypoint.sh) are readable by their
+    # owner and group root only. The supplementary group 0 lets uid 1000 read them. It gives no
+    # privileges (no capabilities, nothing on the volumes belongs to group 0).
+    group_add:
+      - "0"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18249:8000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-trident/models:/data/models
+      - /Volume1/DockerAppData/plainkit-trident/output:/data/output
+      - /Volume1/DockerAppData/plainkit-trident/orcaslicer:/data/orcaslicer-datadir
+      - /Volume1/DockerAppData/plainkit-trident/config:/config
+    tmpfs:
+      - /tmp:mode=1777
+    # The slicer writes its log (00000.log) to the current folder, so the app runs from /tmp.
+    working_dir: /tmp
+    environment:
+      - HOME=/tmp
+      - XDG_CACHE_HOME=/tmp/.cache
+      - XDG_CONFIG_HOME=/tmp/.config
+      - PYTHONDONTWRITEBYTECODE=1
+      - ORCA_API_EXPERIMENTAL_BAMBU_CLOUD=false
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -eu
+        umask 077
+        stop() { echo "PlainKit: $$1"; sleep 30; exit 1; }
+        L=/config/login.txt
+        if [ ! -f "$$L" ] && [ ! -f /data/output/users.sqlite3 ]; then
+          P=$$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+          printf 'Username: admin\nPassword: %s\n\nThe Trident Studio account. Sign-in is required (multi-user mode).\nThe password is set again from this file at each start: to change it,\nedit it here and restart the app. Add more accounts in Trident.\n' "$$P" > "$$L"
+          unset P
+          echo "PlainKit: created config/login.txt"
+        fi
+        if [ -f "$$L" ]; then
+          U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$L" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+          P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$L" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+          printf '%s' "$$U" | LC_ALL=C grep -Eqx '[A-Za-z0-9._-]{3,64}' || stop "config/login.txt: Username must be 3 to 64 letters, digits, dots, dashes or underscores"
+          printf '%s' "$$P" | LC_ALL=C grep -Eqx '[[:graph:]]{8,128}' || stop "config/login.txt: Password must be 8 to 128 characters (letters, digits, symbols, no spaces)"
+          cd /opt/api
+          PK_USER="$$U" PK_PASSWORD="$$P" /opt/api/.venv/bin/python -c '
+        import os
+        from app.userstore import store
+        from app.auth import hash_password, verify_password
+        user, password = os.environ["PK_USER"], os.environ["PK_PASSWORD"]
+        mode = store.get_auth_mode()
+        if mode == "unset":
+            store.create_user(username=user, password_hash=hash_password(password))
+            store.set_auth_mode("multi")
+            print("PlainKit: account " + user + " created from config/login.txt, sign-in is required (multi-user mode)")
+        elif mode == "multi":
+            found = store.get_user_by_username(user)
+            if found is None:
+                print("PlainKit: there is no account " + user + ", config/login.txt not used")
+            elif not verify_password(password, found[1]):
+                store.set_credentials(found[0].id, username=user, password_hash=hash_password(password))
+                print("PlainKit: password of " + user + " set from config/login.txt")
+        else:
+            print("PlainKit: Trident is in single-user mode (no sign-in), config/login.txt not used")
+        ' || stop "the account in config/login.txt could not be set"
+          unset U P
+          cd /tmp
+        else
+          echo "PlainKit: config/login.txt is missing, accounts left as they are"
+        fi
+        exec /entrypoint.sh serve
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "/opt/api/.venv/bin/python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=5).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18249
+    protocol: http
