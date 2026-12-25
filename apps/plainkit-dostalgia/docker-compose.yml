@@ -1,0 +1,220 @@
+version: "3.8"
+
+services:
+  # DOStalgia (uid 1000, read-only root file system). Upstream has no sign-in
+  # of its own, so the app is not published: only the sign-in gate below is.
+  # - data/: games/ (the .jsdos bundles and game.json files), artwork/, saves/
+  #   (in-game saves synced from the browser) and .tmp/ (uploads being
+  #   unpacked, emptied on each start, kept on disk instead of in memory).
+  # - config/igdb.txt: optional Twitch Client ID and Client Secret for IGDB
+  #   covers and descriptions, read on each start.
+  plainkit-dostalgia:
+    image: droideparanoico/dostalgia:0.1.4
+    container_name: plainkit-dostalgia
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-dostalgia/data:/data
+      - /Volume1/DockerAppData/plainkit-dostalgia/config:/config:ro
+    tmpfs:
+      - /tmp:mode=1777
+    working_dir: /app
+    environment:
+      - DOSTALGIA_DATA_DIR=/data
+      - QUARKUS_HTTP_BODY_UPLOADS_DIRECTORY=/data/.tmp/uploads
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /data/.tmp
+        find /data/.tmp -mindepth 1 -delete 2>/dev/null || true
+        I=/config/igdb.txt
+        ID=$$(sed -n 's/^Client ID:[[:space:]]*//p' "$$I" 2>/dev/null | head -n 1 | tr -d '\r ' || true)
+        SE=$$(sed -n 's/^Client Secret:[[:space:]]*//p' "$$I" 2>/dev/null | head -n 1 | tr -d '\r ' || true)
+        if [ -n "$$ID$$SE" ]; then
+          if printf '%s' "$$ID" | grep -Eqx '[A-Za-z0-9]{8,128}' && printf '%s' "$$SE" | grep -Eqx '[A-Za-z0-9]{8,128}'; then
+            export TWITCH_CLIENT_ID="$$ID" TWITCH_CLIENT_SECRET="$$SE"
+            echo "PlainKit: IGDB keys read from config/igdb.txt"
+          else
+            echo "PlainKit: config/igdb.txt not used, Client ID and Client Secret must be 8 to 128 letters or digits"
+          fi
+        fi
+        unset ID SE
+        # The shell stays process 1 and passes SIGTERM on, so a stop that
+        # Quarkus completes cleanly ends with exit 0 (the JVM itself exits 143).
+        java -Djava.io.tmpdir=/data/.tmp -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=20 -jar quarkus-run.jar &
+        pid=$$!
+        trap 'kill "$$pid" 2>/dev/null; wait "$$pid" 2>/dev/null || true; exit 0' INT TERM
+        wait "$$pid" || exit 1
+        exit 1
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8765/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  # Sign-in gate (nginx, uid 1000): every page and API call needs the
+  # username and password from config/login.txt (HTTP basic sign-in, a random
+  # password is written when the file is missing, read again on each start).
+  # The password is kept only as a SHA-512 crypt hash in memory (/tmp).
+  # Uploads up to 2 GB are passed through without buffering. Saving the Edit
+  # page goes through a small njs script that works around an upstream bug
+  # (see /tmp/edit.js below).
+  plainkit-dostalgia-web:
+    image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+    container_name: plainkit-dostalgia-web
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-dostalgia:
+        condition: service_healthy
+    ports:
+      - "18245:8080"
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - /Volume1/DockerAppData/plainkit-dostalgia/config:/config
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        stop() { echo "PlainKit: $$1"; sleep 30; exit 1; }
+        F=/config/login.txt
+        if [ ! -e "$$F" ]; then
+          umask 077
+          printf 'Username: admin\nPassword: Ds%s\nNote: The sign-in for http://NAS-IP:18245. To change it, write a new username or password here (username letters, digits and . _ - @, password 8 to 64 characters, no spaces) and restart the app.\n' "$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$$F"
+          umask 022
+        fi
+        if [ ! -e /config/igdb.txt ]; then
+          umask 077
+          printf 'Client ID:\nClient Secret:\nNote: Optional. For covers, descriptions, screenshots and videos from IGDB, register an application at https://dev.twitch.tv/console/apps (OAuth Redirect URL http://localhost, Category Other), write its Client ID and Client Secret here and restart the app.\n' > /config/igdb.txt
+          umask 022
+        fi
+        U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
+        P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
+        printf '%s' "$$U" | grep -Eqx '[A-Za-z0-9._@-]{1,64}' || stop "the username in config/login.txt must have 1 to 64 letters, digits or . _ - @"
+        printf '%s' "$$P" | grep -Eqx '[^[:space:]]{8,64}' || stop "the password in config/login.txt must have 8 to 64 characters and no spaces"
+        H=$$(printf '%s' "$$P" | cryptpw -m sha512)
+        umask 077
+        printf '%s:%s\n' "$$U" "$$H" > /tmp/htpasswd
+        umask 022
+        unset U P H
+        echo "PlainKit: sign-in set from config/login.txt"
+        cat > /tmp/edit.js <<'EOF'
+        // Upstream bug fix: the Edit page always sends "executable" with the
+        // other fields, and the app then reloads the game from disk after
+        // patching the bundle, so title, year, genre and the other fields
+        // are lost. Here the executable is sent on its own first (only when
+        // it changed), then the other fields.
+        function send(r, s) {
+          r.headersOut['Content-Type'] = s.headersOut['Content-Type'] || 'application/json';
+          r.return(s.status, s.responseText);
+        }
+        async function game(r) {
+          const base = '/plainkit-app' + r.uri;
+          const body = r.requestText;
+          if (r.method !== 'PATCH') {
+            send(r, await r.subrequest(base, { method: r.method, body: body }));
+            return;
+          }
+          let u = null;
+          try { u = JSON.parse(body || '{}'); } catch (e) { u = null; }
+          if (u === null || typeof u !== 'object' || Array.isArray(u) || !('executable' in u) || Object.keys(u).length < 2) {
+            send(r, await r.subrequest(base, { method: 'PATCH', body: body }));
+            return;
+          }
+          const exe = u.executable;
+          delete u.executable;
+          let cur = null;
+          const g = await r.subrequest(base, { method: 'GET' });
+          try { cur = JSON.parse(g.responseText).executable; } catch (e) { cur = null; }
+          if (exe && exe !== cur) {
+            const s1 = await r.subrequest(base, { method: 'PATCH', body: JSON.stringify({ executable: exe }) });
+            if (s1.status >= 300) { send(r, s1); return; }
+          }
+          send(r, await r.subrequest(base, { method: 'PATCH', body: JSON.stringify(u) }));
+        }
+        export default { game };
+        EOF
+        cat > /tmp/nginx.conf <<'EOF'
+        load_module modules/ngx_http_js_module.so;
+        pid /tmp/nginx.pid;
+        error_log /dev/stderr error;
+        events {}
+        http {
+          js_import edit from /tmp/edit.js;
+          client_body_temp_path /tmp/body;
+          proxy_temp_path /tmp/proxy;
+          fastcgi_temp_path /tmp/fastcgi;
+          uwsgi_temp_path /tmp/uwsgi;
+          scgi_temp_path /tmp/scgi;
+          access_log off;
+          server_tokens off;
+          # Docker DNS, so a recreated app container (new address) is found again
+          resolver 127.0.0.11 valid=10s ipv6=off;
+          client_max_body_size 2048m;
+          server {
+            listen 8080;
+            set $$app plainkit-dostalgia;
+            location = /plainkit-health {
+              auth_basic off;
+              proxy_pass http://$$app:8765/api/health;
+            }
+            location ~ ^/api/games/[A-Za-z0-9_-]+$$ {
+              auth_basic "DOStalgia";
+              auth_basic_user_file /tmp/htpasswd;
+              client_max_body_size 1m;
+              client_body_buffer_size 1m;
+              js_content edit.game;
+            }
+            location /plainkit-app/ {
+              internal;
+              rewrite ^/plainkit-app(/.*)$$ $$1 break;
+              proxy_pass http://$$app:8765;
+              proxy_http_version 1.1;
+              proxy_set_header Host $$http_host;
+              proxy_set_header Authorization "";
+              proxy_set_header Content-Type "application/json";
+              proxy_set_header X-Forwarded-For $$remote_addr;
+            }
+            location / {
+              auth_basic "DOStalgia";
+              auth_basic_user_file /tmp/htpasswd;
+              proxy_pass http://$$app:8765;
+              proxy_http_version 1.1;
+              proxy_set_header Host $$http_host;
+              proxy_set_header Authorization "";
+              proxy_set_header X-Forwarded-For $$remote_addr;
+              proxy_request_buffering off;
+              proxy_read_timeout 3600s;
+              proxy_send_timeout 3600s;
+            }
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/plainkit-health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18245
+    protocol: http
