@@ -1,0 +1,116 @@
+version: "3.8"
+
+services:
+  # Galleria (uid 1000, read-only root file system).
+  # - data/: gallery.db (SQLite: accounts, albums, sessions), config.json (the
+  #   settings you change in Galleria), photos/ (originals, one folder per
+  #   album), optimized/ (thumbnails and HLS video renditions) and backups.
+  # - config/login.txt: the first administrator. Upstream asks whoever opens
+  #   a new install first to create the administrator, so the first start
+  #   listens on 127.0.0.1 only, creates the account from login.txt through
+  #   the setup API and only then opens the port. After that the account
+  #   lives in Galleria and login.txt is no longer read.
+  # - config/address.txt: optional site address for invitation links and
+  #   e-mails (passed as DOMAIN), read on each start.
+  plainkit-galleria:
+    image: tedcharles/galleria:v1.3.0
+    container_name: plainkit-galleria
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18246:3000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-galleria/data:/data
+      - /Volume1/DockerAppData/plainkit-galleria/config:/config
+    tmpfs:
+      - /tmp:mode=1777
+    working_dir: /app
+    environment:
+      - GALLERIA_ROOT=/app
+      - DATA_DIR=/data
+      - PORT=3000
+      - BACKEND_PORT=3000
+      - GALLERIA_SUPERVISED=1
+      - GALLERIA_INSTALL_ANALYTICS=false
+      - TRUSTED_PROXIES=loopback
+      - HOME=/tmp
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        stop() { echo "PlainKit: $$1"; sleep 30; exit 1; }
+        L=/config/login.txt
+        if [ ! -f /data/config.json ]; then
+          if [ ! -f "$$L" ]; then
+            P=Gl$$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+            printf 'Username: admin\nPassword: %s\n\nThe first Galleria administrator, created on the first start only.\nChange the password afterwards in Galleria (your profile, Security).\n' "$$P" > "$$L"
+            unset P
+            echo "PlainKit: created config/login.txt"
+          fi
+          U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$L" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+          P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$L" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$$//')
+          printf '%s' "$$U" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9_.-]{2,63}' || stop "config/login.txt: Username must be 3 to 64 letters, digits, dots, underscores or hyphens"
+          case "$$P" in *[[:space:]]*|*'"'*|*'\'*) stop "config/login.txt: Password must not contain spaces, quotes or backslashes" ;; esac
+          [ "$${#P}" -ge 8 ] && [ "$${#P}" -le 72 ] || stop "config/login.txt: Password must be 8 to 72 characters"
+          echo "PlainKit: new install, creating the administrator from config/login.txt"
+          BIND_HOST=127.0.0.1 GALLERIA_DISABLE_BACKGROUND=1 /usr/local/bin/galleria serve &
+          pid=$$!
+          n=0
+          until curl -fsS --noproxy '*' -o /dev/null --max-time 2 http://127.0.0.1:3000/api/health 2>/dev/null; do
+            n=$$((n + 1))
+            if [ "$$n" -ge 90 ] || ! kill -0 "$$pid" 2>/dev/null; then kill "$$pid" 2>/dev/null || true; stop "Galleria did not start"; fi
+            sleep 1
+          done
+          if ! curl -fsS --noproxy '*' --max-time 5 http://127.0.0.1:3000/api/setup/status | grep -q '"setupComplete":true'; then
+            printf '{"siteName":"Galleria","authMethod":"password","adminUsername":"%s","adminName":"%s","adminPassword":"%s"}' "$$U" "$$U" "$$P" \
+              | curl -fsS --noproxy '*' --max-time 60 -o /dev/null -X POST -H 'Content-Type: application/json' \
+                  -H 'Host: localhost:18246' -H 'Origin: http://localhost:18246' --data-binary @- \
+                  http://127.0.0.1:3000/api/setup/initialize \
+              || { kill "$$pid" 2>/dev/null || true; wait "$$pid" 2>/dev/null || true; stop "the administrator could not be created"; }
+            echo "PlainKit: administrator $$U created"
+          fi
+          unset U P
+          kill "$$pid" 2>/dev/null || true
+          wait "$$pid" 2>/dev/null || true
+          [ -f /data/config.json ] || stop "setup did not complete"
+          # Setup saves the address it was called on as the site address and
+          # then refuses every other host name. Galleria has no setting for
+          # it, so clear it: the app then follows the address in the browser.
+          sed -i -e 's#"siteUrl": "http://localhost:18246"#"siteUrl": ""#' \
+            -e '/^ *"http:\/\/localhost:18246"$$/d' -e '/^ *"localhost:18246"$$/d' /data/config.json
+        fi
+        A=/config/address.txt
+        if [ ! -f "$$A" ]; then
+          printf 'Address: \n\nOptional. The address people use to open Galleria, for example\nhttp://192.168.1.20:18246 or https://photos.example.com\nInvitation links and e-mails use it. Leave it empty to follow the\naddress in the browser. Restart the app after a change.\n' > "$$A"
+        fi
+        D=$$(sed -n 's/^Address:[[:space:]]*//p' "$$A" | head -n 1 | tr -d '\r ')
+        if [ -n "$$D" ]; then
+          if printf '%s' "$$D" | grep -Eqx 'https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?'; then
+            export DOMAIN="$${D%/}"
+            echo "PlainKit: site address $$DOMAIN from config/address.txt"
+          else
+            echo "PlainKit: config/address.txt not used, write it like http://192.168.1.20:18246"
+          fi
+        fi
+        unset D
+        export BIND_HOST=0.0.0.0
+        exec /usr/local/bin/galleria serve
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "curl", "--noproxy", "*", "-fsS", "-o", "/dev/null", "--max-time", "5", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18246
+    protocol: http
