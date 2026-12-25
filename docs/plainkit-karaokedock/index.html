@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KaraokeDock - PlainKit TOS 7 help</title><style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:820px;margin:2rem auto;
+padding:0 1.2rem;color:#1f2933;background:#fff}h1{font-size:1.8rem;margin-bottom:.2rem}h2{font-size:1.25rem;
+margin-top:2rem;border-bottom:1px solid #e4e7eb;padding-bottom:.3rem}code{background:#f0f2f5;padding:.1rem .3rem;
+border-radius:4px;font-size:.92em;overflow-wrap:anywhere}a{color:#1d4ed8}.sub{color:#52606d;margin-top:0}
+li{margin:.3rem 0}table{border-collapse:collapse;width:100%}td{padding:.35rem .5rem;border-bottom:1px solid #e4e7eb;
+vertical-align:top}footer{margin-top:3rem;color:#7b8794;font-size:.9rem}</style></head><body>
+<h1>KaraokeDock</h1>
+<p class="sub">Help for the PlainKit package <code>plainkit-karaokedock</code> in the TerraMaster TOS 7 App Center</p>
+<h2>What it is</h2>
+<p>KaraokeDock runs a karaoke night from the browser. Singers scan the QR code on the Player screen, type their name and request songs from your own library (MP4, CDG with MP3 and ZIP karaoke tracks) or karaoke videos found online through Karaoke Nerds. The host page keeps a fair singer rotation, reorders the queue, starts and skips songs, changes the key and plays break music between singers. The Player page goes on the TV or projector and shows the video, who sings now and next, and the address for requests. Also included: bad track reports, saved break playlists, KaraFun Online, Google or Facebook sign-in for singers, SSO for hosts and encrypted backups.</p>
+<h2>Getting started and important notes</h2>
+<p>Open <a href="http://NAS-IP:18244/admin">http://NAS-IP:18244/admin</a> and sign in with Username and Password from DockerAppData/plainkit-karaokedock/config/login.txt (open it with File Manager). To change them write new ones there (password 8 to 64 characters, no spaces) and restart the app. Put your karaoke files in the karaoke/ folder of DockerAppData/plainkit-karaokedock, then in Admin, Media Libraries add /media/karaoke and scan it. Break music goes in breakmusic/ (the app only reads it, add /media/breakmusic in Admin, Break Music), saved playlists are written to playlists/. Host the night at /host and open /player on the TV, singers use /request or its QR code. The QR code shows the address the Player was opened with, a fixed one can be set in Admin, System. YouTube does not play embedded videos on pages opened by an IP address, the app then downloads a copy with yt-dlp into downloads/ (this and the Karaoke Nerds search can be switched off in Admin, System). Uses about 230 MB of memory.</p>
+<h2>Network and security</h2>
+<p>For a trusted local network: the web page uses plain HTTP, so for access from outside use the TOS reverse proxy with HTTPS or a VPN, and change any initial password after the first sign-in.</p>
+<h2>Details</h2>
+<table><tr><td>Open</td><td><code>http://&lt;NAS-IP&gt;:18244</code> (or the app icon in the TOS desktop)</td></tr><tr><td>Data folder</td><td><code>/Volume&lt;N&gt;/DockerAppData/plainkit-karaokedock/</code></td></tr><tr><td>Upstream project</td><td><a href="https://github.com/haggardj2/KaraokeDock">https://github.com/haggardj2/KaraokeDock</a> (MIT license)</td></tr><tr><td>Upstream documentation</td><td><a href="https://github.com/haggardj2/KaraokeDock/blob/main/README.md">https://github.com/haggardj2/KaraokeDock/blob/main/README.md</a></td></tr><tr><td>Version</td><td>4.2.2</td></tr></table>
+<h2>Removing the app and its data</h2>
+<p>Uninstall the app in the App Center. This keeps the data folder, so a reinstall continues where you left off. To delete everything, also delete <code>/Volume&lt;N&gt;/DockerAppData/plainkit-karaokedock/</code> in File Manager.</p>
+<h2>Privacy and support</h2>
+<p>See the <a href="../privacy/">privacy policy</a>. Questions and problems: <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">https://github.com/xietoutou/plainkit-tos7-apps/issues</a></p>
+<footer>PlainKit packages for TerraMaster TOS 7 · <a href="https://github.com/xietoutou/plainkit-tos7-apps">Source</a> · <a href="https://github.com/xietoutou/plainkit-tos7-apps/issues">Support</a></footer></body></html>
