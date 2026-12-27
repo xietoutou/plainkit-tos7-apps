@@ -1,0 +1,121 @@
+version: "3.8"
+
+services:
+  # Makes the database password on first start (random, kept in the secrets
+  # folder), then idles.
+  plainkit-skylite-ux-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-skylite-ux-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-skylite-ux/secrets:/secrets
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-skylite-ux-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-skylite-ux-db
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-skylite-ux-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-skylite-ux/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-skylite-ux/secrets:/secrets:ro
+    tmpfs:
+      - /var/run/postgresql:mode=1777
+    environment:
+      - POSTGRES_DB=skylite
+      - POSTGRES_USER=skylite
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U skylite -d skylite"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-skylite-ux:
+    image: wetzel402/skylite-ux:2026.12.0
+    container_name: plainkit-skylite-ux
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-skylite-ux-db:
+        condition: service_healthy
+    ports:
+      - "18252:3000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-skylite-ux/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-skylite-ux/config:/config
+    tmpfs:
+      - /tmp
+    environment:
+      - NODE_ENV=production
+      - HOST=0.0.0.0
+      - PORT=3000
+      - HOME=/tmp
+      - NPM_CONFIG_CACHE=/tmp/.npm
+      - NPM_CONFIG_UPDATE_NOTIFIER=false
+      - CHECKPOINT_DISABLE=1
+      - PRISMA_HIDE_UPDATE_MESSAGE=1
+      - NUXT_TELEMETRY_DISABLED=1
+      - NUXT_PUBLIC_LOG_LEVEL=warn
+    entrypoint:
+      - sh
+      - -c
+      - |
+        DBP="$$(cat /secrets/db_password)"
+        [ -n "$$DBP" ] || { echo "database password missing"; exit 1; }
+        export DATABASE_URL="postgresql://skylite:$$DBP@plainkit-skylite-ux-db:5432/skylite"
+        unset DBP
+        # Time zone of the calendar, meals and shifts: config/timezone.txt
+        # (UTC at first), checked at each start.
+        [ -e /config/timezone.txt ] || printf 'UTC\n' > /config/timezone.txt
+        TZ="$$(head -n 1 /config/timezone.txt | tr -d '\r \t')"
+        node -e 'try { new Intl.DateTimeFormat("en-US", { timeZone: process.argv[1] }) } catch (e) { process.exit(1) }' "$$TZ" || {
+          echo "PlainKit: config/timezone.txt has an unknown time zone (use a name like Europe/Berlin or Asia/Shanghai)"
+          exit 2
+        }
+        export TZ NUXT_PUBLIC_TZ="$$TZ"
+        prisma migrate deploy || exit 1
+        exec node .output/server/index.mjs
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18252
+    protocol: http
