@@ -1,0 +1,251 @@
+version: "3.8"
+
+services:
+  # Makes the database and Redis passwords, the signing key and the setup
+  # password on first start (random, kept in the secrets and login folders),
+  # then idles.
+  plainkit-horilla-crm-secrets:
+    image: alpine:3.25.0
+    container_name: plainkit-horilla-crm-secrets
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /Volume1/DockerAppData/plainkit-horilla-crm/secrets:/secrets
+      - /Volume1/DockerAppData/plainkit-horilla-crm/login:/login
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        for f in db_password redis_password; do
+          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        done
+        [ -s /secrets/secret_key ] || head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/secret_key
+        if [ ! -s /login/setup-password.txt ]; then
+          umask 022
+          P="$$(head -c 18 /dev/urandom | base64 | tr -d '\n/+=')"
+          printf '%s\n' "$$P" > /login/setup-password.txt.tmp
+          mv /login/setup-password.txt.tmp /login/setup-password.txt
+        fi
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/redis_password && test -s /secrets/secret_key && test -s /login/setup-password.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-horilla-crm-db:
+    image: postgres:16.16-alpine3.25
+    container_name: plainkit-horilla-crm-db
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-horilla-crm-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-horilla-crm/db:/var/lib/postgresql/data
+      - /Volume1/DockerAppData/plainkit-horilla-crm/secrets:/secrets:ro
+    tmpfs:
+      - /var/run/postgresql:mode=1777
+    environment:
+      - POSTGRES_DB=horilla
+      - POSTGRES_USER=horilla
+      - POSTGRES_PASSWORD_FILE=/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U horilla -d horilla"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  plainkit-horilla-crm-redis:
+    image: valkey/valkey:9.2.2-alpine3.25
+    container_name: plainkit-horilla-crm-redis
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-horilla-crm-secrets:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-horilla-crm/redis:/data
+      - /Volume1/DockerAppData/plainkit-horilla-crm/secrets:/secrets:ro
+    # --ignore-warnings ARM64-COW-BUG: on arm64 Valkey tests the kernel for an old
+    # copy-on-write bug at start and exits when the test fails, which stops the app.
+    entrypoint:
+      - sh
+      - -c
+      - exec valkey-server --appendonly yes --dir /data --requirepass "$$(cat /secrets/redis_password)" --ignore-warnings ARM64-COW-BUG
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /secrets/redis_password)\" valkey-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  plainkit-horilla-crm:
+    image: horilla/horilla-crm:1.20.0
+    container_name: plainkit-horilla-crm
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-horilla-crm-db:
+        condition: service_healthy
+      plainkit-horilla-crm-redis:
+        condition: service_healthy
+    ports:
+      - "18251:8000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-horilla-crm/media:/app/media
+      - /Volume1/DockerAppData/plainkit-horilla-crm/secrets:/secrets:ro
+      - /Volume1/DockerAppData/plainkit-horilla-crm/login:/login:ro
+    tmpfs:
+      - /tmp
+    environment: &horilla-env
+      - DEBUG=0
+      - ENVIRONMENT=production
+      - SECRET_KEY_FILE=/secrets/secret_key
+      - TRUSTED_PROXIES=
+      - HOME=/tmp
+      # numpy (pulled in by reports and data import) would start one busy math thread per
+      # CPU core in every process, the CRM does not need them.
+      - OPENBLAS_NUM_THREADS=1
+      - OMP_NUM_THREADS=1
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        DBP="$$(cat /secrets/db_password)"
+        RP="$$(cat /secrets/redis_password)"
+        export DATABASE_URL="postgres://horilla:$$DBP@plainkit-horilla-crm-db:5432/horilla"
+        export REDIS_URL="redis://:$$RP@plainkit-horilla-crm-redis:6379/0"
+        export CELERY_BROKER_URL="$$REDIS_URL" CELERY_RESULT_BACKEND="$$REDIS_URL"
+        export DB_INIT_PASSWORD="$$(head -n 1 /login/setup-password.txt | tr -d '\r\n')"
+        [ -n "$$DB_INIT_PASSWORD" ] || { echo "login/setup-password.txt is empty"; exit 1; }
+        # Upstream 1.20.0 demo data has phone numbers longer than the 15
+        # characters PostgreSQL allows, so "Load Demo Data" stops at users.json.
+        # Spaces are removed from those numbers (same digits) before start.
+        python -c '
+        import json
+        p = "/app/horilla/contrib/core/load_data/users.json"
+        d = json.load(open(p, encoding="utf-8"))
+        n = 0
+        for o in d:
+            f = o.get("fields") or {}
+            c = f.get("contact_number")
+            if isinstance(c, str) and len(c) > 15:
+                f["contact_number"] = c.replace(" ", "")[:15]
+                n += 1
+        if n:
+            json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+            print("demo data: shortened", n, "phone numbers")
+        ' || echo "demo data check skipped"
+        exec /entrypoint.sh uvicorn horilla.asgi:application --host 0.0.0.0 --port 8000 --workers 2 --ws-ping-interval 20 --ws-ping-timeout 20 --timeout-worker-healthcheck 60 --lifespan off --log-level info
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8000/health/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 30s
+      retries: 3
+      start_period: 3600s
+
+  plainkit-horilla-crm-worker:
+    image: horilla/horilla-crm:1.20.0
+    container_name: plainkit-horilla-crm-worker
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-horilla-crm:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-horilla-crm/media:/app/media
+      - /Volume1/DockerAppData/plainkit-horilla-crm/secrets:/secrets:ro
+    tmpfs:
+      - /tmp
+    environment: *horilla-env
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        DBP="$$(cat /secrets/db_password)"
+        RP="$$(cat /secrets/redis_password)"
+        export DATABASE_URL="postgres://horilla:$$DBP@plainkit-horilla-crm-db:5432/horilla"
+        export REDIS_URL="redis://:$$RP@plainkit-horilla-crm-redis:6379/0"
+        export CELERY_BROKER_URL="$$REDIS_URL" CELERY_RESULT_BACKEND="$$REDIS_URL"
+        # Only the web service runs the setup wizard. This random value keeps the
+        # app from trying to write an .init_password file into the image.
+        export DB_INIT_PASSWORD="$$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+        exec celery -A horilla worker --loglevel=info --concurrency=2
+    healthcheck:
+      test: ["CMD-SHELL", "tr '\\0' ' ' < /proc/1/cmdline | grep -q 'celery -A horilla worker'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  plainkit-horilla-crm-beat:
+    image: horilla/horilla-crm:1.20.0
+    container_name: plainkit-horilla-crm-beat
+    restart: unless-stopped
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-horilla-crm:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-horilla-crm/secrets:/secrets:ro
+    tmpfs:
+      - /tmp
+    environment: *horilla-env
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -e
+        DBP="$$(cat /secrets/db_password)"
+        RP="$$(cat /secrets/redis_password)"
+        export DATABASE_URL="postgres://horilla:$$DBP@plainkit-horilla-crm-db:5432/horilla"
+        export REDIS_URL="redis://:$$RP@plainkit-horilla-crm-redis:6379/0"
+        export CELERY_BROKER_URL="$$REDIS_URL" CELERY_RESULT_BACKEND="$$REDIS_URL"
+        # Only the web service runs the setup wizard. This random value keeps the
+        # app from trying to write an .init_password file into the image.
+        export DB_INIT_PASSWORD="$$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+        exec celery -A horilla beat --loglevel=info --schedule /tmp/celerybeat-schedule
+    healthcheck:
+      test: ["CMD-SHELL", "tr '\\0' ' ' < /proc/1/cmdline | grep -q 'celery -A horilla beat'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18251
+    protocol: http
