@@ -25,7 +25,13 @@ a NAS.
 - Password reset. If a file named `reset-admin-password` exists in the `login` folder, the next start runs Joomla's
   own `cli/joomla.php user:reset-password` for `admin` with the password from the file and deletes the marker. This
   is described in the app description.
-- Healthcheck: `curl /`.
+- Healthcheck: `curl /`, start period 600 s. The database check has a start period of 600 s too.
+- Slow first start (6.2.2.2). The Joomla container no longer waits for compose to report the database healthy: it
+  starts with the database and waits itself (up to 10 minutes, the log says "PlainKit: waiting for the database")
+  until MariaDB accepts the `joomla` account, then installs. If the first database setup was cut off (the data folder
+  has the `mysql` system schema but no `joomla` schema, so the account was never created), the database container
+  empties `db` and runs the setup again ("PlainKit: the first database setup did not finish"). A finished database
+  always has the `joomla` schema, so this never touches an existing site.
 
 ## Results
 
@@ -48,6 +54,21 @@ a NAS.
 | Memory | about 90 MB for Joomla and 150 MB for MariaDB at rest. Image size: about 740 MB for `joomla` |
 | Logs | no error or warning lines |
 | Outbound requests | server: update.joomla.org and downloads.joomla.org (update checks, and language or extension installs started by the administrator). The statistics plugin sends nothing unless the administrator agrees (the test answered "No"). Browser: none (checked on the site, dashboard, articles, media and configuration) |
+
+## 6.2.2.2: aarch64 start-up fix
+
+Version 6.2.2.1 aarch64 was reported as "web UI unreachable" after installation. Reproduced with the arm64 images
+under QEMU emulation: the first MariaDB setup was slower than the compose health window, so compose gave up and the
+Joomla container stayed in the Created state (never started). The image's own entrypoint also stops when its
+temporary server needs more than 30 s, which left a database without the `joomla` account after the restart.
+
+| Check (6.2.2.2) | Result |
+|---|---|
+| aarch64 fresh install (QEMU) | arm64 images (`docker image inspect`), Joomla waited for the database, installed itself, healthy; `uname -m` aarch64, uid 1000. `/` and `/administrator/` answer 200. Browser: `admin` with the password file opens the Home Dashboard and Users lists admin, a wrong password is rejected |
+| x86_64 fresh install | `docker compose up -d`: healthy after 27 s, `/` and `/administrator/` 200, uid 1000 |
+| Restarts | database restarted, then Joomla restarted: healthy again after 6 s, pages 200 |
+| Upgrade from 6.2.2.1 | site installed with the 6.2.2.1 compose file (76 tables), then started with 6.2.2.2: healthy after 12 s, still 76 tables, the database was not emptied, the old password file login works in the browser and a wrong password is rejected |
+| Cut-off first setup | `db` holding only a `mysql` folder and no `joomla` schema: the log shows "the first database setup did not finish", the setup runs again and creates the `joomla` user, healthy after 13 s, pages 200 |
 
 ## Notes for users and reviewers
 
