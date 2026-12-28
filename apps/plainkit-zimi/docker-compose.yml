@@ -1,0 +1,63 @@
+version: "3.8"
+
+services:
+  plainkit-zimi:
+    image: epheterson/zimi:1.16.4
+    container_name: plainkit-zimi
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    init: true
+    stop_grace_period: 30s
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18253:8899"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-zimi/config:/config
+      - /Volume1/DockerAppData/plainkit-zimi/zims:/zims
+    tmpfs:
+      - /tmp
+    environment:
+      - HOME=/tmp
+      - ZIM_DIR=/zims
+      - ZIMI_DATA_DIR=/config
+      - ZIMI_MANAGE=1
+      # The App Center updates the app, so Zimi does not look for its own releases.
+      - ZIMI_UPDATE_CHECK=never
+      # ZIMs are downloaded over HTTPS from the Kiwix mirrors; no BitTorrent
+      # engine, so nothing is uploaded to other people.
+      - ZIMI_TORRENT=0
+    entrypoint:
+      - sh
+      - -c
+      - |
+        # First start: a random admin password, kept in config/admin-password.txt
+        # (sign in as admin, change it in Settings, Access, then delete the file).
+        if [ ! -e /config/password ]; then
+          python3 -c '
+        import os, secrets
+        from zimi.manage import _hash_pw
+        pw = secrets.token_urlsafe(15)
+        for name, text in (("admin-password.txt", pw + "\n"), ("password", _hash_pw(pw) + "\nadmin")):
+            fd = os.open("/config/" + name + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(text)
+            os.replace("/config/" + name + ".tmp", "/config/" + name)
+        ' || exit 1
+          echo "PlainKit: admin password written to config/admin-password.txt"
+        fi
+        exec python3 -m zimi serve --port 8899
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8899/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 600s
+
+x-app-meta:
+  web:
+    port: 18253
+    protocol: http
