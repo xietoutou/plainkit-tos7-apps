@@ -1,0 +1,90 @@
+version: "3.8"
+
+services:
+  plainkit-duplistatus:
+    image: wsjbr/duplistatus:1.6.0
+    container_name: plainkit-duplistatus
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    stop_grace_period: 30s
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18254:9666"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-duplistatus/data:/app/data
+      - /Volume1/DockerAppData/plainkit-duplistatus/login:/login
+    tmpfs:
+      - /tmp
+      - /app/.next/cache:uid=1000,gid=1000
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+    # First start: the database is built while the server listens only inside
+    # the container, the default admin password is replaced by a random one
+    # (login/admin-password.txt), and the ntfy server address is left empty so
+    # no notification goes to the public ntfy.sh until you enter a server.
+    # This runs once (marker data/.plainkit-initialized), so deleting the
+    # password file later never changes the password.
+    # Password reset: a file named reset-admin-password in the login folder
+    # makes the next start set admin back to the password in the file.
+    entrypoint:
+      - /sbin/tini
+      - --
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        cd /app
+        # The database (password hashes, settings) and the logs are for uid 1000 only.
+        umask 077
+        pwfile=/login/admin-password.txt
+        if [ ! -e data/.plainkit-initialized ]; then
+          echo "PlainKit: first start, preparing the database"
+          HOSTNAME=127.0.0.1 node server.js > /tmp/first-start.log 2>&1 &
+          pid=$$!
+          n=0
+          until [ "$$(sqlite3 data/backups.db "SELECT count(*) FROM users WHERE username = 'admin'" 2>/dev/null)" = 1 ] && curl -fs http://127.0.0.1:9666/api/health > /dev/null; do
+            n=$$((n + 1))
+            if [ "$$n" -ge 600 ] || ! kill -0 "$$pid" 2>/dev/null; then
+              echo "PlainKit: the first start failed"; cat /tmp/first-start.log; exit 1
+            fi
+            sleep 1
+          done
+          pw=""
+          until printf '%s' "$$pw" | grep -q '[A-Z]' && printf '%s' "$$pw" | grep -q '[a-z]' && printf '%s' "$$pw" | grep -q '[0-9]'; do
+            pw="$$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-20)"
+          done
+          /app/admin-recovery admin "$$pw" > /dev/null
+          sqlite3 data/backups.db "UPDATE configurations SET value = json_set(value, '$$.url', '') WHERE key = 'ntfy_config'"
+          kill -TERM "$$pid"
+          wait "$$pid" || true
+          rm -f /tmp/first-start.log
+          (umask 022 && printf 'duplistatus administrator (http://NAS-IP:18254)\nUsername: admin\nPassword: %s\n' "$$pw" > "$$pwfile.tmp")
+          mv "$$pwfile.tmp" "$$pwfile"
+          touch data/.plainkit-initialized
+          echo "PlainKit: admin password written to login/admin-password.txt, ntfy server left empty"
+        elif [ -e /login/reset-admin-password ]; then
+          pw="$$(sed -n 's/^Password: //p' "$$pwfile")"
+          if /app/admin-recovery admin "$$pw" > /dev/null; then
+            rm -f /login/reset-admin-password
+            echo "PlainKit: the password of admin was reset to the one in login/admin-password.txt"
+          else
+            echo "PlainKit: password reset failed (is there still a user named admin, and does the password have upper and lower case letters and a number?)"
+          fi
+        fi
+        exec /app/docker-entrypoint.sh
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /app/data/.plainkit-initialized && curl -fs -o /dev/null http://127.0.0.1:9666/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 300s
+
+x-app-meta:
+  web:
+    port: 18254
+    protocol: http
