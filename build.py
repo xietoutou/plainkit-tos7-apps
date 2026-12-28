@@ -126,19 +126,27 @@ def readme(meta, compose):
     user_row = (f"| User: `1000:1000` (non-root); `{rs['service']}` starts as root only to {rs['why']}, then switches "
                 f"to `1000:1000` (capabilities SETUID and SETGID only, no-new-privileges) | Isolated service execution |"
                 if rs else "| User: `1000:1000` (non-root) | Isolated service execution |")
+    if meta.get("original"):
+        intro = (f"[{meta['name']}]({meta['upstream_repo']}) is an original app written by {PUBLISHER} for the TOS 7 App Center.\n"
+                 f"Source code: {meta['upstream_repo']} ({meta['upstream_license']} license). Images: {images} (Docker Hub, built from that source).\n"
+                 f"{icon_note}")
+        lic = (f"- Application: {meta['name']}, {meta['upstream_license']} license, written by {PUBLISHER}, source code and Dockerfile at {meta['upstream_repo']}.")
+    else:
+        intro = (f"Docker app package of [{meta['name']}]({meta['upstream_repo']}) for the TOS 7 App Center.\n"
+                 f"Upstream project: {meta['upstream_repo']} ({meta['upstream_license']} license). Images: {images} (Docker Hub).\n"
+                 f"This package only adds the TOS 7 packaging files (config.ini, language file, icon, docker-compose.yml);\n"
+                 f"the application itself is the unmodified upstream image. {icon_note}")
+        lic = (f"- Application: {meta['upstream_name'] if meta.get('upstream_name') else meta['name']}, {meta['upstream_license']} license, source code at {meta['upstream_repo']}.\n"
+               f"  The upstream copyright and license notices are kept unchanged inside the upstream images.")
     return f"""# {meta['name']} for TerraMaster TOS 7
 
-Docker app package of [{meta['name']}]({meta['upstream_repo']}) for the TOS 7 App Center.
-Upstream project: {meta['upstream_repo']} ({meta['upstream_license']} license). Images: {images} (Docker Hub).
-This package only adds the TOS 7 packaging files (config.ini, language file, icon, docker-compose.yml);
-the application itself is the unmodified upstream image. {icon_note}
+{intro}
 
 Packaged by {PUBLISHER}. Support and feedback: {SUPPORT}
 
 ## License and source
 
-- Application: {meta['upstream_name'] if meta.get('upstream_name') else meta['name']}, {meta['upstream_license']} license, source code at {meta['upstream_repo']}.
-  The upstream copyright and license notices are kept unchanged inside the upstream images.
+{lic}
 - Packaging files in this folder: MIT license (see the repository root), build script `build.py` in this repository.
 
 ## Permissions

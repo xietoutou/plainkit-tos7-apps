@@ -1,0 +1,35 @@
+version: "3.8"
+
+services:
+  plainkit-appglance:
+    image: plainkit/appglance:1.0.0
+    container_name: plainkit-appglance
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    stop_grace_period: 15s
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18255:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-appglance/data:/data
+      - /Volume1/DockerAppData/plainkit-appglance/login:/login
+    environment:
+      - TZ=UTC
+    # AppGlance is an original PlainKit app (source: github.com/xietoutou/appglance).
+    # It finds the App Center apps by checking ports 8000-19999 of the NAS through
+    # the container's default gateway (the NAS itself) and needs no extra rights.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=4).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18255
+    protocol: http
