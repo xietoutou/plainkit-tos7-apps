@@ -1,0 +1,209 @@
+version: "3.8"
+
+services:
+  # Helper (same image, uid 1000, no network): makes the folders, writes the
+  # first admin password to login/admin-password.txt and, when a password reset
+  # was asked (login/reset-admin-password), turns the password in that file into
+  # an Argon2id hash with AsterDrive's own hash-password command. Then it only
+  # waits (healthy once this is done).
+  plainkit-asterdrive-init:
+    image: e1saps/asterdrive:v0.7.4
+    container_name: plainkit-asterdrive-init
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    volumes:
+      - /Volume1/DockerAppData/plainkit-asterdrive/data:/data
+      - /Volume1/DockerAppData/plainkit-asterdrive/login:/login
+    tmpfs:
+      - /tmp
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        umask 077
+        mkdir -p /data/uploads /data/.tmp /data/.uploads
+        pwfile=/login/admin-password.txt
+        if [ ! -s "$$pwfile" ]; then
+          pw="Ad-$$(head -c 15 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          (umask 022 && printf 'AsterDrive administrator (http://NAS-IP:18257)\nUsername: admin\nPassword: %s\n' "$$pw" > "$$pwfile.tmp")
+          mv "$$pwfile.tmp" "$$pwfile"
+          echo "PlainKit: admin password written to login/admin-password.txt"
+        fi
+        rm -f /data/.plainkit-reset-hash /data/.plainkit-reset-hash.new
+        if [ -e /login/reset-admin-password ] && [ -e /data/.plainkit-initialized ]; then
+          pw="$$(sed -n 's/^Password: //p' "$$pwfile" | head -n 1)"
+          if [ -z "$$pw" ]; then
+            rm -f /login/reset-admin-password
+            echo "PlainKit: no 'Password: ' line in login/admin-password.txt, nothing reset"
+          else
+            printf '%s' "$$pw" | /usr/local/bin/aster_drive hash-password > /data/.plainkit-reset-hash.new
+            mv /data/.plainkit-reset-hash.new /data/.plainkit-reset-hash
+            echo "PlainKit: password reset requested"
+          fi
+        fi
+        touch /tmp/ready
+        trap 'exit 0' TERM INT
+        while :; do sleep 3600 & wait $$!; done
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /tmp/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Helper (sqlite3 shell, uid 1000, no network): when the helper above has
+  # left a new hash, writes it to the first administrator, signs out that
+  # account's other sessions and deletes the reset request. Otherwise it waits.
+  plainkit-asterdrive-reset:
+    image: keinos/sqlite3:3.54.1
+    container_name: plainkit-asterdrive-reset
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    depends_on:
+      plainkit-asterdrive-init:
+        condition: service_healthy
+    volumes:
+      - /Volume1/DockerAppData/plainkit-asterdrive/data:/data
+      - /Volume1/DockerAppData/plainkit-asterdrive/login:/login
+    tmpfs:
+      - /tmp
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        umask 077
+        H=/data/.plainkit-reset-hash
+        q() { sqlite3 -cmd ".timeout 60000" /data/asterdrive.db "$$1"; }
+        apply() {
+          if ! grep -q '^[$$]argon2id[$$]' "$$H"; then
+            echo "PlainKit: password reset failed, the hash command gave no Argon2id hash"
+          else
+            n="$$(q "UPDATE users SET password_hash = trim(CAST(readfile('$$H') AS TEXT), char(9, 10, 13, 32)), session_version = session_version + 1, must_change_password = 0, status = 'active', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = (SELECT min(id) FROM users WHERE role = 'admin'); SELECT changes();")"
+            if [ "$$n" = 1 ]; then
+              u="$$(q "SELECT username FROM users WHERE id = (SELECT min(id) FROM users WHERE role = 'admin')")"
+              echo "PlainKit: the password of $$u was reset to the one in login/admin-password.txt (other sessions signed out)"
+            else
+              echo "PlainKit: password reset failed, no administrator found"
+            fi
+          fi
+          rm -f "$$H" /login/reset-admin-password
+        }
+        touch /tmp/ready
+        trap 'exit 0' TERM INT
+        while :; do
+          [ -s "$$H" ] && apply
+          sleep 2 & wait $$!
+        done
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /tmp/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # AsterDrive (uid 1000, read-only image). Upstream lets the first visitor of
+  # the setup page become the administrator and opens public sign-up. Here the
+  # first start runs AsterDrive on 127.0.0.1 inside the container, creates the
+  # administrator admin (login/admin-password.txt) through the setup API, adds
+  # the local storage policy (files in data/uploads) and then turns public
+  # sign-up off and clears the site address the setup call records. Only then
+  # does it listen on the network. This runs once (marker
+  # data/.plainkit-initialized).
+  plainkit-asterdrive:
+    image: e1saps/asterdrive:v0.7.4
+    container_name: plainkit-asterdrive
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    stop_grace_period: 30s
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      plainkit-asterdrive-reset:
+        condition: service_healthy
+    ports:
+      - "18257:3000"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-asterdrive/data:/data
+      - /Volume1/DockerAppData/plainkit-asterdrive/login:/login:ro
+    tmpfs:
+      - /tmp
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - ASTER__DATABASE__URL=sqlite:///data/asterdrive.db?mode=rwc
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        # The database, the generated secrets in config.toml and the files are for uid 1000 only.
+        umask 077
+        A=/usr/local/bin/aster_drive
+        U=http://127.0.0.1:3000/api/v1
+        if [ ! -e /data/.plainkit-initialized ]; then
+          echo "PlainKit: first start, setting up AsterDrive"
+          pw="$$(sed -n 's/^Password: //p' /login/admin-password.txt | head -n 1)"
+          [ -n "$$pw" ] || { echo "PlainKit: no 'Password: ' line in login/admin-password.txt"; exit 1; }
+          jpw="$$(printf '%s' "$$pw" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+          ASTER__SERVER__HOST=127.0.0.1 "$$A" > /tmp/first-start.log 2>&1 &
+          pid=$$!
+          n=0
+          until wget -q -O /dev/null http://127.0.0.1:3000/health 2>/dev/null; do
+            n=$$((n + 1))
+            if [ "$$n" -ge 600 ] || ! kill -0 "$$pid" 2>/dev/null; then
+              echo "PlainKit: the first start failed"; cat /tmp/first-start.log; exit 1
+            fi
+            sleep 1
+          done
+          post() {
+            if [ -n "$${3:-}" ]; then
+              wget -q -O - --header 'Content-Type: application/json' --header "Authorization: Bearer $$3" --post-data "$$2" "$$U$$1"
+            else
+              wget -q -O - --header 'Content-Type: application/json' --post-data "$$2" "$$U$$1"
+            fi
+          }
+          if post /auth/check '{}' | grep -q '"setup_state":"needs_admin"'; then
+            post /auth/setup "{\"username\":\"admin\",\"email\":\"admin@example.com\",\"password\":\"$$jpw\"}" > /dev/null
+          fi
+          tok="$$(wget -S -q -O /dev/null --header 'Content-Type: application/json' --post-data "{\"identifier\":\"admin\",\"password\":\"$$jpw\"}" "$$U/auth/login" 2>&1 | sed -n 's/.*[Ss]et-[Cc]ookie: aster_access=\([^;]*\).*/\1/p' | head -n 1)"
+          [ -n "$$tok" ] || { echo "PlainKit: could not sign in as admin"; cat /tmp/first-start.log; exit 1; }
+          if post /auth/check '{}' | grep -q '"setup_state":"needs_storage"'; then
+            post /admin/policies '{"name":"NAS local storage","connection":{"connector_config":{"format_version":1,"connector_id":"asterdrive.storage.local","schema_version":1,"values":{"base_path":"/data/uploads"}},"credential":{"mode":"none"},"behavior":{}},"max_file_size":0,"chunk_size":5242880,"is_default":true}' "$$tok" > /dev/null
+          fi
+          post /auth/check '{}' | grep -q '"setup_state":"ready"' || { echo "PlainKit: setup did not finish"; cat /tmp/first-start.log; exit 1; }
+          kill -TERM "$$pid"
+          wait "$$pid" || true
+          "$$A" config --database-url "$$ASTER__DATABASE__URL" set --key auth_allow_user_registration --value false --yes > /dev/null
+          "$$A" config --database-url "$$ASTER__DATABASE__URL" set --key public_site_url --value '[]' --yes > /dev/null
+          rm -f /tmp/first-start.log
+          touch /data/.plainkit-initialized
+          echo "PlainKit: admin created, local storage in data/uploads, public sign-up off"
+        fi
+        exec "$$A"
+    healthcheck:
+      test: ["CMD-SHELL", "test -e /data/.plainkit-initialized && wget -q -O /dev/null http://127.0.0.1:3000/health/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 300s
+
+x-app-meta:
+  web:
+    port: 18257
+    protocol: http
