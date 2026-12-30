@@ -11,8 +11,9 @@ another machine through the host's LAN IP over plain HTTP, the way users open it
 ## Packaging notes
 
 - Four containers: `-secrets` (BusyBox, writes a random Laravel application key, a Meilisearch master key and the
-  first password of the account `admin@barassistant.local`, owner-only, plus `login/admin-password.txt`, mode 644,
-  readable with File Manager), `-search` (Meilisearch), `-api` (the Bar Assistant server, PHP-FPM) and the main
+  first password of the account `admin@barassistant.local`, owner-only, plus `login/admin-password.txt`, mode 600 in a
+  700 folder, and makes `storage/bar-assistant` as uid 1000 before the next container starts: that container binds the
+  folder on its own, and Docker creates a bind source that does not exist yet as root), `-search` (Meilisearch), `-api` (the Bar Assistant server, PHP-FPM) and the main
   container `plainkit-barassistant` (the Salt Rim web app, nginx). All run as `user: 1000:1000` with a read-only root
   filesystem, all capabilities dropped and `no-new-privileges`. Only the main container publishes a port (8080 as
   18130).
@@ -46,6 +47,7 @@ another machine through the host's LAN IP over plain HTTP, the way users open it
 | Check | Result |
 |---|---|
 | TOSAppSelfTestingTool 1.0.3 `-c` | check passed (x86_64 and aarch64 packages) |
+| Install with only the first-level data folders present, as the App Center installer leaves them (package 6.16.0.2) | 6.16.0.1 failed here like in the review (`storage/bar-assistant` made by Docker as root, `-api` unhealthy). 6.16.0.2: all four containers healthy, `storage/bar-assistant` owned by 1000 (700), `login/admin-password.txt` 600 in a 700 folder, sign-in 200, wrong password 400, `/profile` 200 with the token and 401 without, healthy again after down/up |
 | Start-up | fresh install: all four containers healthy. Migrations run, starter media published, Meilisearch keys set up, "account admin@barassistant.local created". `id` in `-api` is `uid=1000` |
 | Sign-in | from the LAN IP: `admin@barassistant.local` with the password file opens the app. A wrong password is refused (400). `window.isSecureContext` is false, no browser errors, and nothing the app needs depends on it |
 | Anonymous access | `/profile`, `/bars`, `/cocktails` and `/ingredients` answer 401 without a token. Sign-up answers 404 while it is off |

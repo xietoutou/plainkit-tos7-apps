@@ -14,25 +14,31 @@ services:
     volumes:
       - /Volume1/DockerAppData/plainkit-barassistant/secrets:/secrets
       - /Volume1/DockerAppData/plainkit-barassistant/login:/login
+      - /Volume1/DockerAppData/plainkit-barassistant/storage:/storage
     # Random secrets on the first start: the Meilisearch master key, the
     # Laravel application key and the password of the first account, which is
-    # also written to login/admin-password.txt for File Manager.
+    # also written to login/admin-password.txt (600, folder 700).
+    # It also makes storage/bar-assistant as uid 1000 before the API starts:
+    # the API binds that folder on its own, and a bind source that does not
+    # exist yet is created by Docker as root, which the API cannot write.
     command:
       - sh
       - -c
       - |
         umask 077
+        mkdir -p /storage/bar-assistant
+        chmod 700 /login
         [ -s /secrets/meili_master_key ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/meili_master_key
         [ -s /secrets/app_key ] || printf 'base64:%s' "$$(head -c 32 /dev/urandom | base64)" > /secrets/app_key
         [ -s /secrets/admin_password ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/admin_password
         if [ ! -s /login/admin-password.txt ]; then
           printf 'Bar Assistant (http://NAS-IP:18130)\nE-mail: admin@barassistant.local\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
-          chmod 644 /login/admin-password.txt
         fi
+        chmod 600 /login/admin-password.txt
         trap 'exit 0' TERM INT
         while :; do sleep 3600 & wait $$!; done
     healthcheck:
-      test: ["CMD-SHELL", "test -s /secrets/meili_master_key && test -s /secrets/app_key && test -s /secrets/admin_password && test -s /login/admin-password.txt"]
+      test: ["CMD-SHELL", "test -s /secrets/meili_master_key && test -s /secrets/app_key && test -s /secrets/admin_password && test -s /login/admin-password.txt && test -d /storage/bar-assistant"]
       interval: 10s
       timeout: 5s
       retries: 5

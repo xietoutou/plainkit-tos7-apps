@@ -1,7 +1,7 @@
 {
   "id": "plainkit-solidtime",
   "app_version": "0.24.0",
-  "pkg_rev": "1",
+  "pkg_rev": "2",
   "image": "solidtime/solidtime:0.24.0",
   "images": [
     "solidtime/solidtime:0.24.0",

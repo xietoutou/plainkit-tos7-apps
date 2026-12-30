@@ -11,8 +11,9 @@ another machine through the host's LAN IP over plain HTTP, the way users open it
 ## Packaging notes
 
 - Three containers: `-secrets` (BusyBox, writes a random database password, the Laravel application key and the
-  first password of the account `admin@solidtime.local`, owner-only, plus `login/admin-password.txt`, mode 644,
-  readable with File Manager), `-db` (PostgreSQL 18) and solidtime. All run as `user: 1000:1000` with
+  first password of the account `admin@solidtime.local`, owner-only, plus `login/admin-password.txt`, mode 600 in a
+  700 folder, and makes `storage/app/public` as uid 1000 before the next container starts: that container binds the
+  folder on its own, and Docker creates a bind source that does not exist yet as root), `-db` (PostgreSQL 18) and solidtime. All run as `user: 1000:1000` with
   `no-new-privileges`. `-secrets` also has a read-only root filesystem and all capabilities dropped. Only solidtime publishes a port (8000 as 18129).
 - One solidtime container runs the three processes the upstream example spreads over three containers: the web
   server (Laravel Octane on FrankenPHP, 4 workers, recycled after 500 requests), the queue worker (organization
@@ -47,6 +48,7 @@ another machine through the host's LAN IP over plain HTTP, the way users open it
 | Check | Result |
 |---|---|
 | TOSAppSelfTestingTool 1.0.3 `-c` | check passed (x86_64 and aarch64 packages) |
+| Install with only the first-level data folders present, as the App Center installer leaves them (package 0.24.0.2) | 0.24.0.1 started but `storage/app` and `storage/app/public` were made by Docker as root (not writable for uploads). 0.24.0.2: all three containers healthy, both folders owned by 1000 and writable from the app, `login/admin-password.txt` 600 in a 700 folder, sign-in 302 to `/dashboard` (200), healthy again after down/up |
 | Start-up | fresh install healthy after about 15 seconds: migrations run, "password set for admin@solidtime.local", supervisord starts octane, worker and scheduler. `id` is `uid=1000` |
 | Sign-in | from the LAN IP: `admin@solidtime.local` with the password file opens the dashboard. A wrong password is refused. Session and XSRF cookies have no `Secure` flag, `window.isSecureContext` is false and nothing in the app needs it |
 | Anonymous access | `/api/v1/users/me` answers 401 without a session. `/register` shows the form, but registration is refused by upstream ("Registration is disabled") |

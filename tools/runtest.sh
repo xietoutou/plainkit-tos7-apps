@@ -6,7 +6,9 @@ SRC=/mnt/c/Users/xieto/Desktop/claude/tos7/apps/$APP
 W=$HOME/tos7test/$APP
 rm -rf "$W"; mkdir -p "$W/data"
 sed "s#/Volume1/DockerAppData/$APP#$W/data#g" "$SRC/docker-compose.yml" > "$W/docker-compose.yml"
-grep -o "$W/data[^:]*" "$W/docker-compose.yml" | sort -u | while read d; do mkdir -p "$d"; done
+# Like the App Center installer: only the first-level folders under the app's data root exist before the start
+# (a deeper bind source is created by Docker as root:root when its container starts, see the Bar Assistant review).
+grep -o "$W/data/[^/:\"]*" "$W/docker-compose.yml" | sort -u | while read d; do mkdir -p "$d"; done
 chown -R 1000:1000 "$W/data"
 cd "$W"
 docker compose -p "$APP" pull -q && docker compose -p "$APP" create && docker compose -p "$APP" start || exit 1

@@ -1,7 +1,7 @@
 {
   "id": "plainkit-barassistant",
   "app_version": "6.16.0",
-  "pkg_rev": "1",
+  "pkg_rev": "2",
   "image": "barassistant/server:6.16.0",
   "images": [
     "barassistant/server:6.16.0",

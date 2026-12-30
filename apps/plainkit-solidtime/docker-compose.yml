@@ -14,25 +14,31 @@ services:
     volumes:
       - /Volume1/DockerAppData/plainkit-solidtime/secrets:/secrets
       - /Volume1/DockerAppData/plainkit-solidtime/login:/login
+      - /Volume1/DockerAppData/plainkit-solidtime/storage:/storage
     # Random secrets on the first start: the database password, the Laravel
     # application key and the password of the first account, which is also
-    # written to login/admin-password.txt for File Manager.
+    # written to login/admin-password.txt (600, folder 700).
+    # It also makes storage/app/public as uid 1000 before the app starts: the
+    # app binds that folder on its own, and a bind source that does not exist
+    # yet is created by Docker as root, which the app cannot write.
     command:
       - sh
       - -c
       - |
         umask 077
+        mkdir -p /storage/app/public
+        chmod 700 /login
         [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
         [ -s /secrets/app_key ] || printf 'base64:%s' "$$(head -c 32 /dev/urandom | base64)" > /secrets/app_key
         [ -s /secrets/admin_password ] || head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/admin_password
         if [ ! -s /login/admin-password.txt ]; then
           printf 'solidtime (http://NAS-IP:18129)\nE-mail: admin@solidtime.local\nPassword: %s\n' "$$(cat /secrets/admin_password)" > /login/admin-password.txt
-          chmod 644 /login/admin-password.txt
         fi
+        chmod 600 /login/admin-password.txt
         trap 'exit 0' TERM INT
         while :; do sleep 3600 & wait $$!; done
     healthcheck:
-      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/app_key && test -s /secrets/admin_password && test -s /login/admin-password.txt"]
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/app_key && test -s /secrets/admin_password && test -s /login/admin-password.txt && test -d /storage/app/public"]
       interval: 10s
       timeout: 5s
       retries: 5
