@@ -1,0 +1,139 @@
+version: "3.8"
+
+services:
+  plainkit-wordyme:
+    image: teamcoderz/wordyme:1.4.0
+    container_name: plainkit-wordyme
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    stop_grace_period: 20s
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18259:8080"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-wordyme/storage:/app/storage
+      - /Volume1/DockerAppData/plainkit-wordyme/login:/login
+      - /Volume1/DockerAppData/plainkit-wordyme/config:/config
+    tmpfs:
+      - /tmp
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      # Accept the address the browser uses (NAS IP, host name or domain). The
+      # Origin must still match the Host, so other sites are refused.
+      - TRUST_HOST=true
+      # New versions come through the App Center, so GitHub is not asked.
+      - UPDATE_CHECK=false
+    # Upstream gives the only account to the first visitor who signs up. Here
+    # the account is made before the server listens, with the email address and
+    # a random password in login/login.txt, so sign-up is never open. WordyMe
+    # has no page to change them: edit login.txt and restart the app, the
+    # script below then updates the account and signs out all browsers.
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        umask 077
+        cd /app
+        chmod 700 /login /config storage
+        if [ ! -s /config/auth-secret ]; then
+          head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /config/auth-secret.new
+          mv /config/auth-secret.new /config/auth-secret
+        fi
+        BETTER_AUTH_SECRET="$$(cat /config/auth-secret)"
+        export BETTER_AUTH_SECRET
+        node run-migrations.mjs
+        node --input-type=module - <<'JS'
+        import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+        import { randomBytes } from 'node:crypto';
+        import { createServer } from 'node:http';
+        import { auth } from './dist/lib/auth.js';
+        import { db, configureDatabase, checkpointDatabase } from './dist/lib/db.js';
+        import { initializeSocket } from './dist/lib/socket.js';
+        import { dbWritesQueue } from './dist/queues/db-writes.js';
+
+        const FILE = '/login/login.txt';
+        const log = (text) => console.log('PlainKit: ' + text);
+        const write = (email, password) => {
+          writeFileSync(FILE + '.new',
+            'WordyMe sign-in (http://NAS-IP:18259)\n' +
+            'To change it, edit the two lines below and restart the app.\n' +
+            'Email: ' + email + '\nPassword: ' + password + '\n', { mode: 0o600 });
+          renameSync(FILE + '.new', FILE);
+        };
+        const read = () => {
+          if (!existsSync(FILE)) return null;
+          chmodSync(FILE, 0o600);
+          const lines = readFileSync(FILE, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/);
+          const get = (key) => {
+            const line = lines.find((l) => l.trim().toLowerCase().startsWith(key));
+            return line ? line.trim().slice(key.length).trim() : '';
+          };
+          const email = get('email:').toLowerCase();
+          const password = get('password:');
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: 'the Email line is not an email address' };
+          if (password.length < 8 || password.length > 128) return { error: 'the password must have 8 to 128 characters' };
+          return { email, password };
+        };
+
+        await configureDatabase();
+        const client = db.$$client;
+        const users = (await client.execute('select id, email from users')).rows;
+        const login = read();
+
+        if (users.length === 0) {
+          const email = login?.email ?? 'admin@wordyme.local';
+          const password = login?.password ?? randomBytes(15).toString('base64url');
+          // Saved first, so the password is known even if this start is interrupted.
+          if (!login?.email) write(email, password);
+          // The sign-up hook needs the socket server. This one never listens.
+          initializeSocket(createServer());
+          await auth.api.signUpEmail({ body: { email, password, name: 'Admin' } });
+          await dbWritesQueue.onIdle();
+          await client.execute('delete from sessions');
+          log('account created, the sign-in is in login/login.txt');
+        } else if (!login) {
+          log('login/login.txt is missing, the account stays as it is');
+        } else if (login.error) {
+          log('login/login.txt was not used: ' + login.error + '. The account stays as it is.');
+        } else if (users.length === 1) {
+          const user = users[0];
+          const row = (await client.execute({
+            sql: "select id, password from accounts where user_id = ? and provider_id = 'credential'",
+            args: [user.id],
+          })).rows[0];
+          const { password: tool } = await auth.$$context;
+          const samePassword = row && await tool.verify({ hash: row.password, password: login.password });
+          if (row && (!samePassword || user.email !== login.email)) {
+            const hash = samePassword ? row.password : await tool.hash(login.password);
+            await client.batch([
+              { sql: 'update accounts set password = ?, updated_at = ? where id = ?', args: [hash, Date.now(), row.id] },
+              { sql: 'update users set email = ?, updated_at = ? where id = ?', args: [login.email, Date.now(), user.id] },
+              'delete from sessions',
+            ], 'write');
+            log('sign-in changed to the one in login/login.txt, all browsers are signed out');
+          }
+        }
+        if ((await client.execute('select count(*) as n from users')).rows[0].n < 1) {
+          throw new Error('no account, not starting with open sign-up');
+        }
+        await checkpointDatabase();
+        process.exit(0);
+        JS
+        exec node dist/index.js
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/health/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
+x-app-meta:
+  web:
+    port: 18259
+    protocol: http
