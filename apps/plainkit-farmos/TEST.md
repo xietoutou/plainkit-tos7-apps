@@ -13,8 +13,8 @@ another machine through the host's LAN IP over plain HTTP, the way users open it
 - Three containers, all `user: 1000:1000`; the secrets and app containers have a read-only root filesystem, all
   capabilities dropped and `no-new-privileges`:
   - `plainkit-farmos-secrets` (alpine): on the first start writes the database password to `secrets/db_password`
-    (mode 600) and a random administrator password to `login/admin-password.txt` (mode 644, readable with File
-    Manager). Then it idles.
+    and a random administrator password to `login/admin-password.txt` (both mode 600, folders `secrets` and `login`
+    mode 700, owner uid 1000, readable with File Manager as the NAS administrator). Then it idles.
   - `plainkit-farmos-db` (postgres): `POSTGRES_PASSWORD_FILE` from `secrets/`.
   - `plainkit-farmos`: Apache + PHP 8.3 as uid 1000. A non-root Apache cannot listen on port 80, so the wrapper
     copies `/etc/apache2` to `/tmp` and changes `Listen 80` and the virtual host to 8080 (same method as the
@@ -22,7 +22,11 @@ another machine through the host's LAN IP over plain HTTP, the way users open it
     farmOS code stays in the read-only image; only these folders are volumes: `web/sites` (filled from the image's
     `/var/farmOS/web/sites` on the first start, as the upstream entrypoint does for an empty folder), `private`
     (private file system: photos and files attached to records), `keys` (OAuth2 key pair for the API).
-    Healthcheck: `curl` on `http://127.0.0.1:8080/user/login`.
+    Healthcheck: `curl` on `http://127.0.0.1:8080/user/login`, only after the wrapper has started Apache.
+- Start-up page (since 3.5.13.2). The first start installs farmOS before Apache can start, which took 25 seconds to
+  a few minutes depending on the CPU. Meanwhile PHP's built-in server (from the same image) answers on port 8080 with
+  a static "farmOS is starting" page that reloads every 10 seconds, so the address opens right after installation
+  instead of refusing the connection. The wrapper stops it before Apache starts; it serves only that page.
 - Install without the web installer. Upstream asks the owner to open `/core/install.php` and fill in the database
   and the first account; on a NAS anybody on the network could do it first. The wrapper waits for PostgreSQL, puts
   the private file path (`/opt/drupal/private`) and the config sync folder into `settings.php` (upstream requires
@@ -43,7 +47,8 @@ another machine through the host's LAN IP over plain HTTP, the way users open it
 | Check | Result |
 |---|---|
 | TOSAppSelfTestingTool 1.0.3 `-c` (both architectures) | check passed |
-| Start-up | the first start runs the installer before Apache starts (the healthcheck allows 180 seconds); later starts were healthy after about 30 seconds; `drush status`: Drupal 10.6.23, database connected, profile `farm`, private files `/opt/drupal/private`. `id` in the app container is `uid=1000 gid=1000`; writing to `/opt/drupal/web` and `/etc` fails (read-only). `secrets/db_password`, `sites/default/settings.php`, `keys/private.key` and `keys/public.key` are mode 600. Only port 8080 listens (plus Docker's internal DNS on 127.0.0.11) |
+| Start-up | the first start runs the installer before Apache starts (the healthcheck allows 180 seconds, then 5 more tries 30 seconds apart); later starts were healthy after about 30 seconds; `drush status`: Drupal 10.6.23, database connected, profile `farm`, private files `/opt/drupal/private`. `id` in the app container is `uid=1000 gid=1000`; writing to `/opt/drupal/web` and `/etc` fails (read-only). `secrets/db_password`, `sites/default/settings.php`, `keys/private.key` and `keys/public.key` are mode 600. Only port 8080 listens (plus Docker's internal DNS on 127.0.0.11) |
+| 3.5.13.2 start-up page (review of 3.5.13.1 x86: "could not be opened after installation") | a fresh install was polled every second on `/user/login`: x86 showed the "farmOS is starting" page after 22 seconds and the sign-in page after 72 seconds; aarch64 (QEMU) showed the start-up page after 27 seconds and the sign-in page after 232 seconds, so on a slow CPU the address answers long before the install ends. Later starts: the page after 18 seconds, sign-in after 21 seconds (x86) and 55 seconds (aarch64). After the switch only Apache runs in the container (no `php -S` process left). Healthy, uid 1000, wrong password refused, `admin` signs in (303 to `/user/1`). `secrets/` and `login/` are mode 700, `db_password` and `admin-password.txt` mode 600, owner 1000. `docker stop` 1.5 seconds (x86) and 1.4 seconds (aarch64), exit code 0. TOSAppSelfTestingTool `-c` passed on both architectures |
 | Status report | `drush core:requirements` shows one error, "Trusted Host Settings: Not enabled" (the NAS address is not known in advance; the description says where to set it), and the warning "No update data available" before the first update check |
 | Exposed files | `/sites/default/settings.php` 403, `/update.php` 403, `/core/install.php` shows "Drupal already installed", the keys are outside the web root (`/keys/private.key` 404) |
 | Sign-in | a wrong password shows "Unrecognized username or password"; `admin` with the password from `login/admin-password.txt` signs in (screenshot 01 is the sign-in page) |

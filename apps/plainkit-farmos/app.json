@@ -1,7 +1,7 @@
 {
   "id": "plainkit-farmos",
   "app_version": "3.5.13",
-  "pkg_rev": "1",
+  "pkg_rev": "2",
   "image": "farmos/farmos:3.5.13",
   "images": [
     "farmos/farmos:3.5.13",
@@ -29,6 +29,7 @@
     "secrets -> /secrets (database password, generated on first start)",
     "login -> /login (password of the first administrator, generated on first start)"
   ],
+  "privacy_note": "farmOS keeps its data on the NAS: the PostgreSQL database in db/ (assets, logs, quantities, users and their password hashes), the photos and files attached to records in private/, the site settings in sites/, the OAuth2 key pair for the API in keys/, and the generated passwords in secrets/ and login/ (mode 600, folders 700, uid 1000). Nothing is sent to PlainKit. Third-party services, all from upstream farmOS/Drupal: (1) map tiles from a.tile.openstreetmap.org, b. and c. (OpenStreetMap Foundation, UK, served through a worldwide CDN): the browser requests map images for the area shown, which sends your IP address and the map area. (2) cdn.jsdelivr.net (jsDelivr, worldwide CDN): on the Locations page the browser loads the lodash and inspire-tree scripts, which sends your IP address. (3) updates.drupal.org (Drupal Association, USA): once a day, when cron runs, the server asks for available updates and sends the Drupal and farmOS versions, the list of enabled modules and an anonymous site key. Upstream offers no setting to turn off the map tiles. The update check can be turned off by uninstalling the Update Manager module at /admin/modules/uninstall. Field Kit and other API clients only connect if you turn on an API consumer.",
   "lang": {
     "en-us": {
       "descript": "farmOS is a web application for farm management, planning and record keeping. You draw fields, beds, paddocks and buildings on a map, add assets such as plants, animals, equipment and water sources, and record what happens with logs: seedings, inputs, harvests, observations, activities and maintenance, each with date, quantities, photos and files. The dashboard shows upcoming and late tasks and counts. Users get the role Farm Manager, Farm Worker or Farm Viewer. It has a JSON:API with OAuth2 for scripts and companion apps, and CSV import and export. farmOS is a registered trademark of Michael Stenta. This package is not affiliated with or endorsed by the farmOS project.",

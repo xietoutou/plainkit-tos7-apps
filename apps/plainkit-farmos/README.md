@@ -35,6 +35,12 @@ All runtime data is written under `/Volume<N>/DockerAppData/plainkit-farmos/`:
 
 No files are written outside the application data root.
 
+## Privacy
+
+The packaging files add no analytics or telemetry, and PlainKit receives no data from your NAS.
+farmOS keeps its data on the NAS: the PostgreSQL database in db/ (assets, logs, quantities, users and their password hashes), the photos and files attached to records in private/, the site settings in sites/, the OAuth2 key pair for the API in keys/, and the generated passwords in secrets/ and login/ (mode 600, folders 700, uid 1000). Nothing is sent to PlainKit. Third-party services, all from upstream farmOS/Drupal: (1) map tiles from a.tile.openstreetmap.org, b. and c. (OpenStreetMap Foundation, UK, served through a worldwide CDN): the browser requests map images for the area shown, which sends your IP address and the map area. (2) cdn.jsdelivr.net (jsDelivr, worldwide CDN): on the Locations page the browser loads the lodash and inspire-tree scripts, which sends your IP address. (3) updates.drupal.org (Drupal Association, USA): once a day, when cron runs, the server asks for available updates and sends the Drupal and farmOS versions, the list of enabled modules and an anonymous site key. Upstream offers no setting to turn off the map tiles. The update check can be turned off by uninstalling the Update Manager module at /admin/modules/uninstall. Field Kit and other API clients only connect if you turn on an API consumer.
+Retention, deletion, your rights and security measures: [Privacy Policy](https://xietoutou.github.io/plainkit-tos7-apps/privacy/).
+
 ## Screenshots
 
 ![01-login](screenshots/01-login.png)

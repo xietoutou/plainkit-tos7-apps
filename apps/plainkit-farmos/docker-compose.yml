@@ -20,8 +20,9 @@ services:
       - |
         umask 077
         [ -s /secrets/db_password ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/db_password
-        umask 022
+        chmod 700 /secrets /login
         [ -s /login/admin-password.txt ] || { printf 'Fo-'; head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n'; echo; } > /login/admin-password.txt
+        chmod 600 /secrets/db_password /login/admin-password.txt
         trap 'exit 0' TERM INT
         while :; do sleep 3600 & wait $$!; done
     healthcheck:
@@ -85,7 +86,9 @@ services:
     # folder, and drush installs farmOS with the admin password from
     # login/admin-password.txt, then Drupal's automated cron is turned on (it
     # runs cron after page requests). Later starts only run pending database
-    # updates.
+    # updates. While that runs, PHP's built-in server answers on port 8080
+    # with a "farmOS is starting" page that reloads itself, so the address
+    # opens right after installation; it is stopped before Apache starts.
     entrypoint:
       - bash
       - -c
@@ -96,6 +99,19 @@ services:
         sed -i 's/<VirtualHost \*:80>/<VirtualHost *:8080>/' /tmp/apache2/sites-available/000-default.conf
         mkdir -p /tmp/php-conf.d
         printf 'upload_max_filesize = 128M\npost_max_size = 128M\nmemory_limit = 512M\nmax_execution_time = 300\n' > /tmp/php-conf.d/zz-plainkit.ini
+        mkdir -p /tmp/wait
+        cat > /tmp/wait/index.html <<'HTML'
+        <!DOCTYPE html>
+        <html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="10">
+        <meta name="viewport" content="width=device-width, initial-scale=1"><title>farmOS is starting</title>
+        <style>body{font-family:sans-serif;background:#f4f6f2;color:#2d3a2e;display:flex;min-height:90vh;align-items:center;justify-content:center;margin:0}div{max-width:32em;padding:2em;text-align:center}h1{font-size:1.4em}</style>
+        </head><body><div><h1>farmOS is starting</h1>
+        <p>The first start installs farmOS and its database, which takes a few minutes. Later starts take about half a minute.</p>
+        <p>This page reloads by itself every 10 seconds and opens the sign-in page when farmOS is ready.</p></div></body></html>
+        HTML
+        printf '<?php\nhttp_response_code(200);\nheader("Content-Type: text/html; charset=utf-8");\nheader("Cache-Control: no-store");\nreadfile("/tmp/wait/index.html");\n' > /tmp/wait/router.php
+        php -S 0.0.0.0:8080 /tmp/wait/router.php >/dev/null 2>&1 &
+        WAITPID=$$!
         S=/opt/drupal/web/sites
         [ -f $$S/default/default.settings.php ] || cp -r /var/farmOS/web/sites/. $$S/
         cd /opt/drupal
@@ -118,9 +134,12 @@ services:
           drush updatedb -y || true
         fi
         chmod 600 $$S/default/settings.php
+        kill $$WAITPID 2>/dev/null || true
+        wait $$WAITPID 2>/dev/null || true
+        touch /tmp/plainkit-ready
         exec docker-entrypoint.sh apache2-foreground -d /tmp/apache2
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf -o /dev/null http://127.0.0.1:8080/user/login || exit 1"]
+      test: ["CMD-SHELL", "test -e /tmp/plainkit-ready && curl -sf -o /dev/null http://127.0.0.1:8080/user/login || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 5
