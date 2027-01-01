@@ -1,0 +1,75 @@
+version: "3.8"
+
+services:
+  plainkit-casvisor:
+    image: casbin/casvisor:2.1.0
+    container_name: plainkit-casvisor
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "18260:19000"
+      # SSH gateway. The web pages show this port in the commands to copy, so it
+      # is the same inside and outside the container.
+      - "18261:18261"
+    volumes:
+      - /Volume1/DockerAppData/plainkit-casvisor/db:/db
+      - /Volume1/DockerAppData/plainkit-casvisor/recordings:/recordings
+      - /Volume1/DockerAppData/plainkit-casvisor/work:/work
+      - /Volume1/DockerAppData/plainkit-casvisor/login:/login
+    tmpfs:
+      - /tmp:mode=1777
+    environment:
+      - HOME=/tmp
+      - TZ=UTC
+      - sshGatewayPort=18261
+      - dataSourceName=/db/casvisor.db
+      - recordingPath=/recordings
+      # Large uploads are buffered on the disk, not in memory.
+      - TMPDIR=/work/upload
+    # First start: a random password for "admin" is written to login/login.txt
+    # before the server runs, instead of being printed in the container log.
+    # Casvisor uses it only while it has no user yet. Later the password is
+    # changed in My Account.
+    # Casvisor writes next to its program files (browser sessions in tmp, RDP
+    # shared folders, clipboard and job files in data). The image stays read-only,
+    # so the server runs in /work, which links back to the program files.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        umask 077
+        chmod 700 /db /recordings /login /work
+        if [ ! -s /login/login.txt ] && [ ! -e /db/casvisor.db ]; then
+          pw="$$(head -c 512 /dev/urandom | tr -dc 'A-HJ-NP-Za-km-z2-9' | head -c 20)"
+          [ "$${#pw}" -eq 20 ]
+          printf 'Username: admin\nPassword: %s\n\nThis is the first password. Change it in Casvisor: My Account.\n' "$$pw" > /login/login.txt.new
+          mv /login/login.txt.new /login/login.txt
+        fi
+        if [ -s /login/login.txt ]; then
+          adminPassword="$$(sed -n 's/^Password:[[:space:]]*//p' /login/login.txt | tr -d '\r' | head -n 1)"
+          export adminPassword
+        fi
+        cd /work
+        mkdir -p data logs tmp upload
+        ln -sfn /conf conf
+        ln -sfn /swagger swagger
+        ln -sfn /web web
+        ln -sfn /data/regexes.yaml data/regexes.yaml
+        exec /server
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:19000/"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18260
+    protocol: http
