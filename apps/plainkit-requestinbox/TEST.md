@@ -1,4 +1,4 @@
-# Request Inbox 1.2.0 for TOS 7: test report
+# Request Inbox 1.2.0 for TOS 7: test report (package 1.2.0.1)
 
 Package: `plainkit-requestinbox` (x86_64 and aarch64). Image, used unmodified and pulled from Docker Hub:
 `jesusnoseq/request-inbox:1.2.0` (the project's own image, Request Inbox: Apache-2.0).
@@ -8,13 +8,25 @@ data directories are owned by 1000:1000, then the image is pulled, the container
 Inbox was used from another machine through the host's LAN IP over plain HTTP, the way users open it on a NAS. The
 inboxes and requests in the tests and screenshots were made by a script for the test (a made-up shop and CI server).
 
+## Changes since package 1.2.0 (review of 2027-01-01, x86_64)
+
+The review said "could not be opened after installation", the aarch64 package of the same files was listed on
+2026-12-30.
+
+| Review item | Change |
+|---|---|
+| Web page not reachable | The web container waited for the API's health check before it started, so nothing answered for that time (11 s on the test PC). Now both start together and nginx looks up the API at request time: `/` answers 200 after 1.3 s, also while the API is down |
+| C2 intellectual property | The store text names the author (jesusnoseq), the license (Apache-2.0) and says the package is unofficial. The icon was drawn for this package. License and source are in the README |
+| C9 description | Each function in the description was checked again in the browser: one click makes an inbox, requests appear live with method, path, headers, body and time, JSON viewer, Copy cURL, own status code, headers and body, callbacks, API page |
+| T1 CVE | 1.2.0 is upstream's newest image (2026-10-23), there is no later one to move to. The findings are in Alpine packages and the Go library of that image. Both containers run as uid 1000 without capabilities on a read-only file system, and curl is not used. The package moves to the next upstream image when it is out |
+
 ## Packaging notes
 
 - Upstream's image starts nginx (the web page) and the API together as root with supervisord. Here the same image
   runs as two containers, both `1000:1000`, all capabilities dropped, `no-new-privileges`, read-only root file
   system, `/tmp` a tmpfs. The API container runs `/app/api` (Badger database in `data/`), the web container runs
-  nginx with a config written to `/tmp` at start: the page, and `/api/` passed to the API container. The web
-  container waits until the API is healthy.
+  nginx with a config written to `/tmp` at start: the page, and `/api/` passed to the API container. Both
+  start together, nginx finds the API through Docker's DNS at request time.
 - Session key: upstream's code has fixed defaults for `JWT_SECRET` and the token salt. Random ones are written to
   `secrets/` (600) on the first start and exported to the API only, so they are not in `docker inspect`.
 - Stop signal: the image's stop signal is SIGQUIT (for nginx). On SIGQUIT the Go API printed its goroutines and
