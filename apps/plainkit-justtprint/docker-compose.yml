@@ -30,7 +30,7 @@ services:
   #   --disable-component-update and a proxy address where nothing listens,
   #   for everything except 127.0.0.1, so these requests go nowhere.
   plainkit-justtprint:
-    image: ace2123/justtprint:10.22.0
+    image: ace2123/justtprint:10.23.2
     container_name: plainkit-justtprint
     restart: unless-stopped
     user: "1000:1000"
@@ -63,11 +63,15 @@ services:
       - -c
       - |
         set -eu
+        # the sign-in and the database are readable by the owner only
+        umask 077
+        chmod 700 /login /data 2>/dev/null || true
         F=/login/login.txt
+        if [ -e "$$F" ]; then chmod 600 "$$F"; fi
         if [ ! -s "$$F" ]; then
           P="Jp$$(head -c 18 /dev/urandom | base64 | tr -d '/+=' | cut -c1-20)7"
           printf 'JusttPrint (http://NAS-IP:18238)\nUsername: admin\nPassword: %s\n\nThe admin account takes this user name and password on every start of the\napp (user name: a letter or digit, then up to 63 letters, digits or . _ @ -,\npassword: 12 to 64 characters, no spaces or quotes). To change the password,\nedit the line and restart the app. Add other users in the app.\n' "$$P" > "$$F.tmp"
-          chmod 644 "$$F.tmp"; mv "$$F.tmp" "$$F"
+          mv "$$F.tmp" "$$F"
           unset P
           echo "PlainKit: a random password was written to login/login.txt"
         fi
@@ -82,7 +86,7 @@ services:
           sleep 30; exit 1
         fi
         # the browser's Upload puts new models into models/Uploads, which the app does not make itself
-        mkdir -p /data/.plainkit /models/Uploads
+        mkdir -p /data/.plainkit; (umask 022; mkdir -p /models/Uploads)
         if [ ! -e /data/.plainkit/defaults ]; then
           node -e '
             const database = require("/app/src/core/database");
@@ -117,6 +121,8 @@ services:
           return compile.call(this, content, filename);
         };
         JS
+        # model files keep the usual permissions, for other apps and File Manager
+        umask 022
         export JUSTTPRINT_USERNAME="$$U" JUSTTPRINT_PASSWORD="$$P"
         unset U P A
         exec node -r /tmp/plainkit-root.js --max-old-space-size=2048 --expose-gc src/server/index.js

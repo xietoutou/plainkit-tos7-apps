@@ -1,7 +1,7 @@
 # JusttPrint for TerraMaster TOS 7
 
 Docker app package of [JusttPrint](https://github.com/ngolston/JusttPrint) for the TOS 7 App Center.
-Upstream project: https://github.com/ngolston/JusttPrint (MIT license). Images: `ace2123/justtprint:10.22.0` (Docker Hub).
+Upstream project: https://github.com/ngolston/JusttPrint (MIT license). Images: `ace2123/justtprint:10.23.2` (Docker Hub).
 This package only adds the TOS 7 packaging files (config.ini, language file, icon, docker-compose.yml);
 the application itself is the unmodified upstream image. The icon was drawn for this package (a 3D printer nozzle over a printed part). It is not the JusttPrint logo.
 
