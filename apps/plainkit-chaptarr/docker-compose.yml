@@ -41,24 +41,28 @@ services:
       - |
         set -eu
         stop() { echo "PlainKit: $$1"; sleep 30; exit 1; }
+        # the sign-in and the settings are readable by the owner only
+        umask 077
+        chmod 700 /config 2>/dev/null || true
         C=/config/config.xml
         F=/config/login.txt
-        mkdir -p /config/.plainkit /data/audiobooks /data/ebooks
+        mkdir -p /config/.plainkit; (umask 022; mkdir -p /data/audiobooks /data/ebooks)
         if [ ! -s "$$C" ]; then
-          umask 077
           printf '<Config>\n  <BindAddress>*</BindAddress>\n  <Port>8789</Port>\n  <LaunchBrowser>False</LaunchBrowser>\n  <ApiKey>%s</ApiKey>\n  <AuthenticationMethod>Forms</AuthenticationMethod>\n  <AuthenticationRequired>Enabled</AuthenticationRequired>\n</Config>\n' "$$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$$C"
           rm -f /config/.plainkit/applied
-          umask 022
         fi
         if [ ! -e "$$F" ]; then
           printf 'Username: admin\nPassword: Ch%s\nNote: The sign-in for http://NAS-IP:18243. To change it, write a new username or password here (password 8 to 64 characters, no spaces) and restart the app. A password changed in Chaptarr (Settings, General) is kept until this file changes.\n' "$$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$$F"
         fi
+        chmod 600 "$$F" "$$C"
         U=$$(sed -n 's/^Username:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
         P=$$(sed -n 's/^Password:[[:space:]]*//p' "$$F" | head -n 1 | tr -d '\r')
         case "$$U$$P" in *[[:space:]]*) stop "the username and password in config/login.txt must not have spaces" ;; esac
         [ -n "$$U" ] && [ $${#U} -le 64 ] || stop "the username in config/login.txt must have 1 to 64 characters"
         [ $${#P} -ge 8 ] && [ $${#P} -le 64 ] || stop "the password in config/login.txt must have 8 to 64 characters"
         H=$$(printf '%s\n%s' "$$U" "$$P" | sha256sum | cut -c1-64)
+        # the library keeps the usual permissions, for other apps and File Manager
+        umask 022
         dotnet /app/Chaptarr.dll -nobrowser -data=/config &
         pid=$$!
         trap 'kill "$$pid" 2>/dev/null; wait "$$pid" 2>/dev/null || true; exit 0' INT TERM
