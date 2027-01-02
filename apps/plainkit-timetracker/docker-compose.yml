@@ -1,8 +1,16 @@
 version: "3.8"
 
 services:
+  # TimeTracker for TOS 7, all containers run as uid 1000.
+  # - The three containers start at the same time. The database and the app wait
+  #   by themselves for the files and for each other, so nothing stays stopped
+  #   when a slow disk makes the first database setup take long.
+  # - While the first start prepares the database, port 18113 already answers
+  #   with a "TimeTracker is starting" page that reloads itself.
+  # - Passwords and keys are random, written on the first start to files only the
+  #   owner can read (600, in folders with mode 700).
   plainkit-timetracker-secrets:
-    image: alpine:3.25.0
+    image: alpine:3.25.1
     container_name: plainkit-timetracker-secrets
     restart: unless-stopped
     user: "1000:1000"
@@ -19,17 +27,19 @@ services:
       - -c
       - |
         umask 077
-        for f in db_password secret_key; do
-          [ -s /secrets/$$f ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f
+        chmod 700 /secrets /login 2>/dev/null || true
+        # written to a temporary name first: the other containers wait for the final one
+        for f in db_password secret_key metrics_token; do
+          [ -s /secrets/$$f ] || { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/$$f.tmp; mv /secrets/$$f.tmp /secrets/$$f; }
         done
         # Fernet key (urlsafe base64 of 32 random bytes) for secrets stored in the database
-        [ -s /secrets/settings_key ] || head -c 32 /dev/urandom | base64 | tr '+/' '-_' > /secrets/settings_key
-        umask 022
-        [ -s /login/admin-password.txt ] || printf 'Tt-%s' "$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.txt
+        [ -s /secrets/settings_key ] || { head -c 32 /dev/urandom | base64 | tr '+/' '-_' > /secrets/settings_key.tmp; mv /secrets/settings_key.tmp /secrets/settings_key; }
+        [ -s /login/admin-password.txt ] || { printf 'Tt-%s' "$$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')" > /login/admin-password.tmp; mv /login/admin-password.tmp /login/admin-password.txt; }
+        chmod 600 /secrets/* /login/admin-password.txt
         trap 'exit 0' TERM INT
         while :; do sleep 3600 & wait $$!; done
     healthcheck:
-      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/secret_key && test -s /secrets/settings_key && test -s /login/admin-password.txt"]
+      test: ["CMD-SHELL", "test -s /secrets/db_password && test -s /secrets/secret_key && test -s /secrets/settings_key && test -s /secrets/metrics_token && test -s /login/admin-password.txt"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -40,9 +50,19 @@ services:
     container_name: plainkit-timetracker-db
     restart: unless-stopped
     user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       plainkit-timetracker-secrets:
-        condition: service_healthy
+        condition: service_started
+    entrypoint:
+      - sh
+      - -c
+      - |
+        until [ -s /secrets/db_password ]; do sleep 1; done
+        exec docker-entrypoint.sh postgres
     volumes:
       - /Volume1/DockerAppData/plainkit-timetracker/db:/var/lib/postgresql/data
       - /Volume1/DockerAppData/plainkit-timetracker/secrets:/secrets:ro
@@ -55,10 +75,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-      start_period: 30s
+      start_period: 300s
 
   plainkit-timetracker:
-    image: drytrix/timetracker:5.24.0
+    image: drytrix/timetracker:5.26.0
     container_name: plainkit-timetracker
     restart: unless-stopped
     user: "1000:1000"
@@ -69,7 +89,7 @@ services:
       - no-new-privileges:true
     depends_on:
       plainkit-timetracker-db:
-        condition: service_healthy
+        condition: service_started
     ports:
       - "18113:8080"
     tmpfs:
@@ -99,24 +119,86 @@ services:
       - CSRF_COOKIE_SAMESITE=Lax
       - PREFERRED_URL_SCHEME=http
     entrypoint:
-      - sh
+      - python
       - -c
       - |
-        set -e
-        export SECRET_KEY="$$(cat /secrets/secret_key)"
-        export DATABASE_URL="postgresql+psycopg2://timetracker:$$(cat /secrets/db_password)@plainkit-timetracker-db:5432/timetracker"
-        mkdir -p /data/uploads /app/app/static/uploads/logos
-        cd /app
-        # Upstream start.py creates the user "admin" without a password, and the first
-        # person to sign in as admin sets it. Before setup is marked complete every page
-        # also redirects to the /setup wizard, which needs no sign-in. Give admin the
-        # generated password and close the wizard before the web server starts, then run
-        # the upstream start sequence unchanged.
-        exec python -c '
-        import importlib.util
+        # Starts upstream's /app/start.py unchanged, with these additions:
+        # - Port 8080 is opened first and a small "is starting" page answers on it.
+        #   gunicorn gets the same open port and the page ends when the app is
+        #   loaded, so there is no moment without an answer, also on a slow CPU.
+        # - Upstream creates the user "admin" without a password (the first person to
+        #   sign in as admin sets it) and sends every page to the /setup wizard, which
+        #   needs no sign-in. Here admin gets the generated password and the wizard is
+        #   closed before the app answers.
+        import http.server, importlib.util, os, signal, socket, sys, time
+        PAGE = b"""<!DOCTYPE html>
+        <html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="5">
+        <meta name="viewport" content="width=device-width, initial-scale=1"><title>TimeTracker is starting</title>
+        <style>body{font-family:sans-serif;background:#f4f6f8;color:#243042;display:flex;min-height:90vh;align-items:center;justify-content:center;margin:0}div{max-width:32em;padding:2em;text-align:center}h1{font-size:1.4em}</style>
+        </head><body><div><h1>TimeTracker is starting</h1>
+        <p>The first start sets up the database, which can take a few minutes on a slow disk.</p>
+        <p>This page reloads by itself and opens the sign-in page when TimeTracker is ready.</p></div></body></html>"""
+        class Page(http.server.BaseHTTPRequestHandler):
+            timeout = 10
+            def do_GET(self):
+                self.send_response(503 if self.path.startswith("/_health") else 200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(PAGE)))
+                self.end_headers()
+                if self.command == "GET":
+                    self.wfile.write(PAGE)
+            do_HEAD = do_GET
+            def log_message(self, *args):
+                pass
+        port = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        port.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        port.bind(("0.0.0.0", 8080))
+        port.listen(128)
+        port.set_inheritable(True)
+        page_pid = os.fork()
+        if page_pid == 0:
+            server = http.server.ThreadingHTTPServer(("0.0.0.0", 8080), Page, bind_and_activate=False)
+            server.socket.close()
+            server.socket = port
+            server.serve_forever()
+            os._exit(0)
+        signal.signal(signal.SIGTERM, lambda *args: os._exit(0))  # a stop during the setup
+
+        def read(path):
+            while not (os.path.exists(path) and os.path.getsize(path)):
+                time.sleep(1)
+            with open(path) as f:
+                return f.read().strip()
+        read("/secrets/settings_key")
+        os.environ["SECRET_KEY"] = read("/secrets/secret_key")
+        # without a token upstream shows /metrics to everybody
+        os.environ["METRICS_TOKEN"] = read("/secrets/metrics_token")
+        os.environ["DATABASE_URL"] = "".join(["postgresql+psycopg2:", "//", "timetracker:", read("/secrets/db_password"), "@plainkit-timetracker-db:5432/timetracker"])
+        first_password = read("/login/admin-password.txt")
+        os.makedirs("/data/uploads", exist_ok=True)
+        os.makedirs("/app/app/static/uploads/logos", exist_ok=True)
+        # the page ends when the first worker has loaded the app
+        with open("/tmp/gunicorn.conf.py", "w") as f:
+            f.write("import os, signal\ndef post_worker_init(worker):\n    try:\n        os.rename('/tmp/page.pid', '/tmp/page.done')\n        os.kill(int(open('/tmp/page.done').read()), signal.SIGTERM)\n    except OSError:\n        pass\n")
+        with open("/tmp/page.pid", "w") as f:
+            f.write(str(page_pid))
+        os.environ["GUNICORN_CMD_ARGS"] = "--config /tmp/gunicorn.conf.py"
+
+        os.chdir("/app")
+        sys.path.insert(0, "/app")
         spec = importlib.util.spec_from_file_location("ttstart", "/app/start.py")
         st = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(st)
+        upstream_argv = st.build_gunicorn_argv
+        def build_gunicorn_argv(*args, **kwargs):
+            argv = upstream_argv(*args, **kwargs)
+            argv[argv.index("--bind") + 1] = "fd://%d" % port.fileno()
+            return argv
+        st.build_gunicorn_argv = build_gunicorn_argv
+        # upstream gives up after 1 minute, a first database setup on a slow disk takes longer
+        upstream_wait = st.wait_for_database
+        st.wait_for_database = lambda: any(upstream_wait() for _ in range(15))
         upstream_defaults = st.ensure_default_data
         def ensure_default_data(app):
             result = upstream_defaults(app)
@@ -125,7 +207,7 @@ services:
             with app.app_context():
                 admin = User.query.filter_by(username="admin").first()
                 if admin is not None and not admin.has_password:
-                    admin.set_password(open("/login/admin-password.txt").read().strip())
+                    admin.set_password(first_password)
                     db.session.commit()
                     print("plainkit: password set for user admin", flush=True)
                 # upstream helper: make admin Super Admin when none exists, so it can
@@ -140,13 +222,12 @@ services:
             return result
         st.ensure_default_data = ensure_default_data
         st.main()
-        '
     healthcheck:
       test: ["CMD", "curl", "-f", "-s", "-o", "/dev/null", "http://127.0.0.1:8080/_health"]
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 120s
+      start_period: 600s
 
 x-app-meta:
   web:

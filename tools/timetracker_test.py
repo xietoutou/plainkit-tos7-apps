@@ -49,7 +49,7 @@ def submit(pg, form_sel="main form"):
 
 
 with sync_playwright() as p:
-    b = p.chromium.launch()
+    b = p.chromium.launch(executable_path=r"C:\Users\xieto\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe")
 
     def ctx(state=None):
         return b.new_context(viewport={"width": 1366, "height": 860}, locale="en-US",

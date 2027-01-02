@@ -1,12 +1,12 @@
 {
   "id": "plainkit-timetracker",
-  "app_version": "5.24.0",
-  "pkg_rev": "1",
-  "image": "drytrix/timetracker:5.24.0",
+  "app_version": "5.26.0",
+  "pkg_rev": "",
+  "image": "drytrix/timetracker:5.26.0",
   "images": [
-    "drytrix/timetracker:5.24.0",
+    "drytrix/timetracker:5.26.0",
     "postgres:16.16-alpine3.25",
-    "alpine:3.25.0"
+    "alpine:3.25.1"
   ],
   "port": 18113,
   "help": "https://github.com/drytrix/TimeTracker/blob/main/docs/admin/deployment/NAS_DEPLOYMENT.md",
@@ -25,7 +25,7 @@
     "db -> /var/lib/postgresql/data (PostgreSQL database)",
     "data -> /data (uploaded files such as avatars and attachments, installation settings)",
     "logos -> /app/app/static/uploads (company logos)",
-    "secrets -> /secrets (database password, session key and settings encryption key, generated on first start)",
+    "secrets -> /secrets (database password, session key, settings encryption key and metrics token, random, generated on first start)",
     "login -> /login (password of the first administrator, generated on first start)"
   ],
   "lang": {
@@ -133,5 +133,6 @@
       "descript": "TimeTracker היא אפליקציה לרישום שעות עבודה לפרילנסרים ולצוותים קטנים. הפעילו ועצרו טיימר או הזינו שעות בדיעבד, סדרו את הזמן לפי לקוח, פרויקט ומשימה, וצפו בו בדוחות ובלוח שנה. יש בה גם לוחות קנבן, הוצאות ועלויות פרויקט, CRM קטן עם אנשי קשר, עסקאות ולידים, הצעות מחיר וחשבוניות PDF, כולל חשבוניות אלקטרוניות Peppol ו-ZUGFeRD. כמה אנשים יכולים לעבוד באותה התקנה עם התפקידים admin, manager, user ו-viewer. הממשק זמין באנגלית, גרמנית, צרפתית, ספרדית, איטלקית, הולנדית, פורטוגזית, פינית, נורווגית, ערבית ועברית.",
       "important": "פתחו את http://NAS-IP:18113 והתחברו עם שם המשתמש admin. הסיסמה נמצאת בקובץ DockerAppData/plainkit-timetracker/login/admin-password.txt (פתחו אותו עם File Manager), ואפשר לשנות אותה ב-http://NAS-IP:18113/change-password. אשף ההפעלה הראשונה מדולג, לכן הגדירו אזור זמן, מטבע ופרטי חברה ב-Admin > Settings, וכבו את מה שלא צריך ב-Admin > Modules. כדי להוסיף אנשים פתחו את Admin > Users > Create User ותמיד מלאו סיסמה, כי חשבון בלי סיסמה שייך למי שמתחבר ראשון עם השם הזה. התפקיד User רואה רק פרויקטים שהוא עצמו יצר, לכן תנו את התפקיד Manager לחברי צוות שרושמים זמן בפרויקטים שלכם. סטטיסטיקות שימוש אנונימיות כבויות. דפי הניהול בודקים גרסאות חדשות ב-GitHub, ושילובים שתגדירו (לוחות שנה, Slack, הנהלת חשבונות, חשבוניות אלקטרוניות) מתחברים לשירותים האלה. האפליקציה עובדת ב-http רגיל ברשת המקומית. לגישה מהאינטרנט השתמשו ב-VPN או ב-reverse proxy עם HTTPS. נתונים: DockerAppData/plainkit-timetracker (db עם מסד הנתונים PostgreSQL, data עם קבצים שהועלו והגדרות, logos עם לוגו החברה, secrets עם המפתחות, login עם סיסמת המנהל הראשונה)."
     }
-  }
+  },
+  "privacy_note": "TimeTracker keeps in db/ (PostgreSQL) the users with password hashes, clients, projects, time entries, expenses, invoices and settings, in data/ and logos/ uploaded files and company logos, and in secrets/ and login/ the random keys and the first administrator password (files mode 600). There are no fixed passwords in the package. Third-party services: when an administrator is signed in, the server asks api.github.com for the latest TimeTracker release (a plain request without account or usage data, sent from your network's public IP address to GitHub, United States). Anonymous usage statistics (analytics.timetracker.drytrix.com) are switched off by the package (ENABLE_TELEMETRY=false). When amounts are converted between currencies, the server asks api.exchangerate.host, allratestoday.com or api.exchangerate-api.com for the rate (currency codes and date only). Everything else is contacted only after an administrator sets it up, with the data that function needs: calendars and mail (Google, Microsoft), Slack, Jira, GitHub, GitLab, Trello, Asana and Linear, accounting (QuickBooks, Xero, Sage), payroll (Gusto, ADP), import from Toggl or Harvest, payment gateways (Stripe and others), e-invoicing (Peppol, SDI), AI providers, e-mail servers, webhooks and sign-in through your own identity provider."
 }
